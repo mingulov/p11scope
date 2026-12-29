@@ -475,15 +475,19 @@ fn rows_keep_raw_bytes_and_skip_short_lines() {
         [
             MountRow {
                 mount_id: b"30",
+                parent_id: b"22",
                 device: b"0:5",
                 mount_point: b"/m\xff",
+                is_shared: true,
                 fstype: b"proc",
                 super_options: Some(b"rw,hidepid=2"),
             },
             MountRow {
                 mount_id: b"31",
+                parent_id: b"22",
                 device: b"8:1",
                 mount_point: b"/d",
+                is_shared: false,
                 fstype: b"ext4",
                 super_options: None,
             },

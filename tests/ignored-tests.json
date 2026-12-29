@@ -807,6 +807,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/identity/covered_layers_tests.rs",
+      "path": "discovery::identity::covered_layers::tests::privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_copy",
+      "reason": "privileged: a tmpfs and overlay mounts, a private copy of the mounts, needs / shared",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/inventory_coordinator/admission/demand_tests.rs",
       "path": "discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library",
       "reason": "privileged: two overlay mounts, a first call in the second one",

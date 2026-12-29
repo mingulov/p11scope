@@ -53,7 +53,7 @@ impl AttachWay {
         files: impl FnOnce() -> std::result::Result<(), String>,
     ) -> Result<Self> {
         host?;
-        crate::discovery::identity::hold_root_without_mounts();
+        crate::discovery::identity::hold_covered_layers();
         let may_set_singles = scopekit_uprobe_multi::may_set_single_hooks;
         Self::choose_with(selection, scope, kernel_multi_pid_filter, || {
             unless_nothing_is_better(files(), may_set_singles)

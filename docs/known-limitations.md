@@ -76,6 +76,11 @@ there, or when the image is on composefs. Then
   of the libraries there, all calls of the others, and a report that begins with
   `CALLS CAN BE MISSING` and names the library: run p11scope as root. With
   `--pid` RHEL 9 lets him set one hook for each function, and he gets the calls.
+  As root, p11scope opens the layers below such overlays once, at its start: if it has
+  to, in a private copy of the mounts that it makes for that moment and takes the
+  overlay off in; the mounts of the system stay as they are. An overlay that is put on
+  its own layer later is not seen through: `--system` leaves its libraries out and
+  names them.
 
 Other tools that use uprobe-multi on such a file can still crash these kernels.
 

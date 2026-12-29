@@ -14,16 +14,16 @@
 //! So the layers are read from the table of mounts, and the kernel itself says
 //! which of the files there is the one that is held open.
 
+use super::covered_layers::{absolute_folders, covered_layers};
 use super::*;
 use scopekit_procfs::fdinfo::fdinfo_mnt_id_text;
 use scopekit_procfs::mountinfo::{
-    MountRow, lower_rooted_candidates_from_mountinfo, rows, unescape_octal,
+    lower_rooted_candidates_from_mountinfo, rows, unescape_octal,
     upper_rooted_candidate_from_mountinfo,
 };
 use scopekit_procfs::stat::{read_stat_path, stat_pair_from_stat};
 use std::cell::OnceCell;
 use std::fs::{File, Metadata};
-use std::os::fd::FromRawFd as _;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -146,7 +146,7 @@ impl BelowOverlay {
     }
 }
 
-fn fd_path(file: &File) -> PathBuf {
+pub(super) fn fd_path(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
@@ -159,6 +159,8 @@ fn links_can_be_unsafe() -> bool {
 /// seen from there, and that is not told.
 struct Viewpoint {
     root: PathBuf,
+    /// The root is this folder, and no other can be found.
+    only: Option<&'static Path>,
     table: PathBuf,
     mounts: OnceCell<String>,
 }
@@ -167,13 +169,14 @@ impl Viewpoint {
     fn new(root: PathBuf, table: PathBuf) -> Self {
         Self {
             root,
+            only: None,
             table,
             mounts: OnceCell::new(),
         }
     }
 
-    /// From here, the host, `process` and its parents, each file system once. The
-    /// last one is this one as it is without the mounts on top.
+    /// From here, the host, `process` and its parents, each file system once. Then the
+    /// layers here that are covered by their own overlay.
     fn all(process: Option<u32>) -> Vec<Self> {
         let own = PathBuf::from("/proc/self/mountinfo");
         let mut all = vec![Self::new("/".into(), own.clone())];
@@ -191,7 +194,10 @@ impl Viewpoint {
                 all.push(Self::new(process.join("root"), process.join("mountinfo")));
             }
         }
-        all.extend(root_without_mounts().map(|root| Self::new(fd_path(root), own)));
+        all.extend(covered_layers().iter().map(|(folder, opened)| Self {
+            only: Some(folder),
+            ..Self::new(fd_path(opened), own.clone())
+        }));
         all
     }
 
@@ -202,8 +208,11 @@ impl Viewpoint {
         })
     }
 
-    fn path(&self, path: &Path) -> PathBuf {
-        self.root.join(path.strip_prefix("/").unwrap_or(path))
+    fn path(&self, path: &Path) -> Option<PathBuf> {
+        match self.only {
+            Some(folder) => (path == folder).then(|| self.root.clone()),
+            None => Some(self.root.join(path.strip_prefix("/").unwrap_or(path))),
+        }
     }
 }
 
@@ -275,7 +284,9 @@ impl Layers {
             });
             above.find(|above| {
                 let folder = above.join(relative);
-                viewpoints.iter().any(|it| it.path(&folder).is_dir())
+                viewpoints
+                    .iter()
+                    .any(|it| it.path(&folder).is_some_and(|it| it.is_dir()))
             })
         });
         let full = |folder: &PathBuf| match &begin {
@@ -287,20 +298,6 @@ impl Layers {
             .filter_map(|(folder, is_upper)| Some((full(folder)?, *is_upper)))
             .collect()
     }
-}
-
-/// The folders that the options of an overlay name in full.
-fn absolute_folders(row: &MountRow<'_>) -> Vec<PathBuf> {
-    let options = std::str::from_utf8(row.super_options.unwrap_or_default());
-    let options = options.unwrap_or_default().split(',');
-    let named = options.filter_map(|option| option.split_once('='));
-    let folders = named.flat_map(|(name, folders)| match name {
-        "lowerdir" => folders.split(':').collect(),
-        "upperdir" | "workdir" | "lowerdir+" => vec![folders],
-        _ => Vec::new(),
-    });
-    let folders = folders.filter(|folder| folder.starts_with('/'));
-    folders.map(unescape_octal).collect()
 }
 
 /// A file in a layer that can be the wanted one.
@@ -346,11 +343,13 @@ impl<'a> Search<'a> {
         for (folder, takes_changes) in layers.full_folders(self.viewpoints) {
             let is_upper = is_upper.unwrap_or(takes_changes);
             for viewpoint in self.viewpoints {
+                let Some(folder) = viewpoint.path(&folder) else {
+                    continue;
+                };
                 if self.opened >= MOST_OPENED {
                     return;
                 }
                 self.opened += 1;
-                let folder = viewpoint.path(&folder);
                 let Ok(file) = open_object(&folder.join(&layers.inside)) else {
                     continue;
                 };
@@ -403,34 +402,14 @@ fn looks_like(one: &Metadata, other: &Metadata) -> bool {
     facts(one) == facts(other)
 }
 
-/// Holds the root file system open as it is without the mounts on top. An overlay
-/// can lie on its own layer, as with a system extension for `/usr` or in a test
-/// guest, and then no path leads to that layer. It takes a right that a capture
-/// gives up once its hooks are set, so whoever chooses the way calls this first.
-pub(crate) fn hold_root_without_mounts() {
+/// Opens them. A capture gives up the right for it once its hooks are set, so whoever
+/// chooses the way calls this first.
+pub(crate) fn hold_covered_layers() {
     if links_can_be_unsafe() {
-        root_without_mounts();
+        covered_layers();
     }
 }
 
-#[allow(
-    clippy::disallowed_methods,
-    reason = "open_tree has no function in libc"
-)]
-fn root_without_mounts() -> Option<&'static File> {
-    static ROOT: OnceLock<Option<File>> = OnceLock::new();
-    let root = ROOT.get_or_init(|| {
-        let flags = libc::OPEN_TREE_CLONE | libc::OPEN_TREE_CLOEXEC;
-        // SAFETY: a string that ends with NUL and plain numbers.
-        let root =
-            unsafe { libc::syscall(libc::SYS_open_tree, libc::AT_FDCWD, c"/".as_ptr(), flags) };
-        // SAFETY: a fresh descriptor that nobody else owns.
-        (root >= 0).then(|| unsafe { File::from_raw_fd(root as i32) })
-    });
-    root.as_ref()
-}
-
-/// Why links are not used: a text for the report, without a path.
 pub(super) const OUT_OF_REACH: &str = "a library is on an overlay, its file in the layers below cannot be found from here, and this \
      kernel can crash when a uprobe-multi hook on an overlay is removed";
 

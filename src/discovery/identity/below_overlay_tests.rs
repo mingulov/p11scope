@@ -4,6 +4,7 @@
 //! the callers give here; the scenes in guests ask the kernel.
 
 use super::*;
+use crate::discovery::identity::covered_layers::tests::Mounts;
 
 /// A folder with a library "on the overlay" and the layers that a test makes.
 struct Lab {
@@ -228,42 +229,6 @@ fn a_failed_search_is_not_repeated_at_once() {
     assert!(below.to_guard(&file).1.is_none());
 }
 
-/// Mounts of a test, taken away in the opposite order.
-struct Mounts(Vec<PathBuf>);
-
-impl Mounts {
-    fn add(&mut self, kind: &str, options: &str, at: &Path) {
-        let mut mount = std::process::Command::new("mount");
-        mount.args(["-t", kind, "-o", options, "none"]).arg(at);
-        assert!(
-            mount.status().unwrap().success(),
-            "{kind} on {}",
-            at.display()
-        );
-        self.0.push(at.to_owned());
-    }
-
-    fn hide_first(&mut self) {
-        let at = self.0.remove(0);
-        let done = std::process::Command::new("umount")
-            .arg("-l")
-            .arg(at)
-            .status();
-        assert!(done.unwrap().success());
-    }
-}
-
-impl Drop for Mounts {
-    fn drop(&mut self) {
-        for at in self.0.iter().rev() {
-            let _ = std::process::Command::new("umount")
-                .arg("-l")
-                .arg(at)
-                .status();
-        }
-    }
-}
-
 /// The whole search with a real overlay: the kernel says which layer has the file,
 /// and nothing is found once the layers cannot be seen, whatever the options say.
 #[test]
@@ -271,8 +236,8 @@ impl Drop for Mounts {
 fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let mut mounts = Mounts(Vec::new());
-    for name in ["disk", "merged", "merged-hidden"] {
+    let mut mounts = Mounts::new();
+    for name in ["disk", "merged", "merged-hidden", "whole"] {
         std::fs::create_dir(root.join(name)).unwrap();
     }
     mounts.add("tmpfs", "mode=755", &root.join("disk"));
@@ -288,6 +253,14 @@ fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
     let hidden = format!("ro,lowerdir={place}/more:{place}/layer");
     mounts.add("overlay", &seen, &root.join("merged"));
     mounts.add("overlay", &hidden, &root.join("merged-hidden"));
+    // Overlays that lie on their own layer: a folder, and a whole file system.
+    mounts.add("tmpfs", "mode=755", &root.join("whole"));
+    for covered in [disk.join("covered"), root.join("whole")] {
+        std::fs::create_dir_all(&covered).unwrap();
+        std::fs::write(covered.join("lib.so"), [0x91; 8192]).unwrap();
+        let on_itself = format!("ro,lowerdir={place}/more:{}", covered.display());
+        mounts.add("overlay", &on_itself, &covered);
+    }
     let search = |name: &str| {
         let library = File::open(root.join(name).join("lib.so")).unwrap();
         BelowOverlay::default().search(&library, &mut BTreeSet::new())
@@ -300,6 +273,11 @@ fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
     assert!(!found.is_upper);
 
     drop(found);
+    for covered in ["disk/covered", "whole"] {
+        let found = search(covered).unwrap_or_else(|| panic!("{covered}: not found"));
+        assert!(!is_on(&found.file, OVERLAYFS_SUPER_MAGIC).unwrap());
+    }
+
     mounts.hide_first();
     assert!(search("merged-hidden").is_none());
 }

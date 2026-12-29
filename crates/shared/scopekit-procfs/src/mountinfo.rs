@@ -64,10 +64,14 @@ fn unescape_text(field: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MountRow<'a> {
     pub mount_id: &'a [u8],
+    /// The mount that this one lies on.
+    pub parent_id: &'a [u8],
     /// `major:minor`.
     pub device: &'a [u8],
     /// Still escaped ([`unescape_octal`]).
     pub mount_point: &'a [u8],
+    /// Mounts on it and taken off it show in other copies of it.
+    pub is_shared: bool,
     pub fstype: &'a [u8],
     pub super_options: Option<&'a [u8]>,
 }
@@ -80,13 +84,17 @@ pub fn rows(table: &[u8]) -> impl Iterator<Item = MountRow<'_>> {
         let mut mount = line[..separator].split(|byte| *byte == b' ');
         let mut source = line[separator + 3..].split(|byte| *byte == b' ');
         let mount_id = mount.next()?;
-        let device = mount.nth(1)?;
+        let parent_id = mount.next()?;
+        let device = mount.next()?;
         let mount_point = mount.nth(1)?;
+        let is_shared = mount.any(|field| field.starts_with(b"shared:"));
         let fstype = source.next().filter(|fstype| !fstype.is_empty())?;
         Some(MountRow {
             mount_id,
+            parent_id,
             device,
             mount_point,
+            is_shared,
             fstype,
             super_options: source.nth(1),
         })

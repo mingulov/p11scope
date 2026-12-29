@@ -22,7 +22,12 @@ mod harness;
 mod matrix;
 use matrix::{Library, Naming};
 
-use harness::*;
+use harness::{
+    ITERS, assert_exact_counts, assert_exact_verdict_causes, assert_loader_discovery_clean,
+    assert_module_only_evidence, build_workload, function_calls, init_token, module_record,
+    read_expected_ledger, record_sha256, spawn_capture, spawn_workload, unique_provider_copy,
+    verdict_causes, wait_ready,
+};
 
 #[test]
 #[ignore = "privileged: module-only profile --pid positive cell"]

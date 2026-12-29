@@ -611,7 +611,7 @@ jobs:
             scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
           # The shared closed-set gate: the same cells on every leg. The
-          # expected failures are the KI-68 rows of tests/known-failing.json.
+          # expected failures are the KI-68 rows of the known-failing list.
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
             --require privileged_profile_pid_module_only_exact_counts \
             --require privileged_profile_pid_module_only_target_exit_ends_capture \

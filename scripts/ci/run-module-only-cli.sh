@@ -15,8 +15,8 @@
 # results.jsonl, summary.txt and one <test>.log per cell.
 #
 # The privileged_every_call_* cells ask one thing of each library and way of
-# naming it: are all its calls counted. The red ones are KI-68 rows in
-# tests/known-failing.json.
+# naming it: are all its calls counted. The red ones are KI-68 rows of the
+# known-failing list.
 #
 # Apt prerequisites on ubuntu-26.04: gcc (the cells compile their runtime
 # workloads), softhsm2 (provider plus token tooling), libnss3, opensc and

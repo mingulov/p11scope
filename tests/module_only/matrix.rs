@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
+//! split-from: tests/module_only_cli.rs
 //! "Every call of the library you name is counted": one cell per library and
 //! way of naming it, each run with `run`, `profile --system` and
 //! `trace --system` against a program that writes down what it called.
@@ -17,7 +18,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::harness::*;
+use super::harness::{
+    bin, function_calls, record_sha256, softhsm_path, spawn_capture_of, verdict_causes, wait_ready,
+};
 
 /// C_GetInfo and C_GetSlotList each, so a program makes 2 * ROUNDS + 3 calls.
 const ROUNDS: u64 = 20;
@@ -140,7 +143,10 @@ struct Setup {
 }
 
 fn setup(kind: Library, dir: &Path) -> Setup {
-    use Library::*;
+    use Library::{
+        ExportsAll, HeapTable, Kryoptic, NssSoftokn, OnlyGetFunctionList, OnlyGetInterface,
+        OnlyGetInterfaceList, OnlyNssNames, OpenSc, P11KitProxy, SoftHsm, TableIntoUnlisted,
+    };
     use std::os::unix::fs::PermissionsExt as _;
     // `run` starts the program as the invoking user: it must reach the
     // files, and write its ledger.

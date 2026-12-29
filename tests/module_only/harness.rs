@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
+//! split-from: tests/module_only_cli.rs
 //! Shared harness for the `--module-only` CLI cells in
 //! `tests/module_only_cli.rs`: the runtime SoftHSM workload, token
 //! setup, guarded child processes and evidence assertions.

@@ -129,7 +129,7 @@ pub(super) fn count_rows(value: &Value, limits: InputLimits) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn read_bounded(source: impl Read, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_bounded(source: impl Read, limit: usize) -> Result<Vec<u8>> {
     let maximum = u64::try_from(limit)?
         .checked_add(1)
         .context("byte limit overflow")?;

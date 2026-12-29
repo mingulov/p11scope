@@ -82,8 +82,8 @@ pub(crate) fn read_report(path: &Path) -> Result<Loaded<SavedReport>> {
     let limits = InputLimits::default();
     let (value, source) = bounded::read_bounded_value(path, limits)?;
     let content = report_from(&value, limits).map_err(|e| match e {
-        Refusal::Schema(error) => error,
-        Refusal::Content(error) => named(path, error),
+        Refused::Schema(error) => error,
+        Refused::Content(error) => named(path, error),
     })?;
     Ok(Loaded { content, source })
 }
@@ -120,30 +120,30 @@ fn inventory_from(value: &Value, limits: InputLimits) -> Result<SavedInventory> 
 
 /// A wrong kind of document is not the file's damage: it is told without the
 /// reader's prefix.
-enum Refusal {
+enum Refused {
     Schema(anyhow::Error),
     Content(anyhow::Error),
 }
 
-fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport, Refusal> {
+fn report_from(value: &Value, limits: InputLimits) -> Result<SavedReport, Refused> {
     let schema = value
         .get("schema")
         .and_then(Value::as_str)
         .context("CBOM input has no schema string")
-        .map_err(Refusal::Schema)?;
+        .map_err(Refused::Schema)?;
     match schema {
         SCHEMA_INVENTORY_V1 => bounded::count_rows(value, limits)
             .and_then(|()| inventory::convert(value))
             .map(|saved| SavedReport::Inventory(Box::new(saved)))
-            .map_err(Refusal::Content),
+            .map_err(Refused::Content),
         SCHEMA_PROFILE_V3 => bounded::count_rows(value, limits)
             .and_then(|()| profile::convert(value))
             .map(SavedReport::Profile)
-            .map_err(Refusal::Content),
-        SCHEMA_PROFILE_V3_METRICS => Err(Refusal::Schema(anyhow::anyhow!(
+            .map_err(Refused::Content),
+        SCHEMA_PROFILE_V3_METRICS => Err(Refused::Schema(anyhow::anyhow!(
             "unsupported CBOM input schema: {SCHEMA_PROFILE_V3_METRICS}: metrics output has no mechanism rows; capture without `--mode metrics`"
         ))),
-        other => Err(Refusal::Schema(anyhow::anyhow!(
+        other => Err(Refused::Schema(anyhow::anyhow!(
             "unsupported CBOM input schema: {}",
             render_found_schema(other)
         ))),
@@ -169,7 +169,7 @@ pub(crate) fn parse_with_limits(bytes: &[u8], limits: InputLimits) -> Result<Sna
 pub(crate) fn parse_report_with_limits(bytes: &[u8], limits: InputLimits) -> Result<SavedReport> {
     let value = bounded::parse_bounded_value(bytes, limits)?;
     report_from(&value, limits).map_err(|e| match e {
-        Refusal::Schema(error) | Refusal::Content(error) => error,
+        Refused::Schema(error) | Refused::Content(error) => error,
     })
 }
 #[cfg(test)]

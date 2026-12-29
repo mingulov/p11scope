@@ -902,14 +902,14 @@ fn concise_unchanged_diff_says_so_briefly() {
 #[test]
 fn diff_out_write_failure_saves_the_report_to_recovery() {
     let (dir, args) = args();
-    let before = super::input::read_snapshot(&args.before).unwrap();
-    let after = super::input::read_snapshot(&args.after).unwrap();
+    let before = super::input::read_inventory(&args.before).unwrap();
+    let after = super::input::read_inventory(&args.after).unwrap();
     let held = crate::inventory::offline::HeldInputs::new(
         super::WORDING,
         &[(&args.before, &before.source), (&args.after, &after.source)],
     )
     .unwrap();
-    let report = super::compare::compare(&before.snapshot, &after.snapshot);
+    let report = super::compare::compare(&before.content, &after.content);
     let out = dir.path().join("report.json");
     let recovered_base = dir.path().join("p11scope-recovered");
     let mut sink = crate::output::AtomicFile::create(&out).unwrap();

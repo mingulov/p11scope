@@ -158,7 +158,7 @@ fn regular_symlink_preserves_open_descriptor() {
     fs::write(&path, FIXTURE.as_slice()).unwrap();
     let alias = dir.path().join("alias");
     std::os::unix::fs::symlink(&path, &alias).unwrap();
-    let loaded = read_snapshot(&alias).unwrap();
+    let loaded = read_inventory(&alias).unwrap();
     let original = loaded.source.metadata().unwrap();
     assert_eq!(loaded.snapshot.scope, "pid:4242");
     fs::remove_file(&path).unwrap();
@@ -214,7 +214,7 @@ fn fifo_without_writer_is_rejected_promptly() {
     }
     let path = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
     let start = Instant::now();
-    let error = read_snapshot(&path).unwrap_err().to_string();
+    let error = read_inventory(&path).unwrap_err().to_string();
     assert!(error.contains("regular file"), "{error}");
     assert!(start.elapsed() < Duration::from_secs(1));
 }
@@ -257,7 +257,7 @@ fn oversized_regular_file_and_directory_are_errors() {
             .contains("byte limit")
     );
     assert!(
-        read_snapshot(dir.path())
+        read_inventory(dir.path())
             .unwrap_err()
             .to_string()
             .contains("regular file")

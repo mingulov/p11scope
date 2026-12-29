@@ -42,7 +42,7 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            "scripts/json_schema.py",
            # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
            "scripts/lib/splitsources.py",
-           "scripts/system-scope-measure.py",
+           "scripts/system-scope-measure.py", "scripts/trace_tail.py",
            # Sourced by the qualifier: the children it started.
            "scripts/owned-children.sh",
            "scripts/qualify_records.py", "scripts/release-matrix-contract.py", _PIN,
@@ -61,6 +61,7 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
 # capacity population compiles the catalog driver; synthetic ones also the
 # version-matrix provider). One mode: a run may take any of these paths.
 _NATIVE = ("scripts/inventory-native-oracle.py", "scripts/qualify-cgroup-trace.py", "scripts/cgroup-trace-oracle.py",
+           "scripts/trace_tail.py",
            _PIN, "tests/fixtures/public-cli/inventory-ledger.c", "tests/fixtures/catalog-driver.c",
            # Shared PKCS#11 types the ledger fixture includes.
            "tests/fixtures/pkcs11-types.h",
@@ -74,7 +75,8 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
     # directory; the object cells run it from the stage.
     "docs/schema/observed-profile-v3.schema.json",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
-    "scripts/check-canary-evidence.py", "scripts/check-capture-evidence.py", "scripts/check-bpf-map-defs.py",
+    "scripts/check-canary-evidence.py", "scripts/trace_tail.py", "scripts/check-capture-evidence.py",
+    "scripts/check-bpf-map-defs.py",
     # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
     "scripts/lib/splitsources.py",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",

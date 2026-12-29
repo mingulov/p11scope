@@ -12,6 +12,7 @@ from collections import Counter, defaultdict, deque
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 
 JSON_STRING = r'"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"'
@@ -24,8 +25,7 @@ ROW = re.compile(
     r'(?P<duration>[0-9]+(?:\.[0-9]+)?(?:ns|us|ms|s))')
 IMAGE_FIELDS = ('image', 'pid', 'start_time', 'path', 'dev', 'ino', 'mtime_ns',
                 'pid_namespace', 'time_namespace')
-TRACE_TOTALS = re.compile(
-    r'\d+ completed calls?; \d+ returned errors?; \d+ entr(?:y|ies) without an observed return\.')
+TRACE_TAIL = runpy.run_path(str(Path(__file__).with_name('trace_tail.py')))
 
 
 def parse_trace(text):
@@ -69,10 +69,8 @@ def parse_trace(text):
                 'Calls on unverified functions are not decoded (names only).',
                 'CAPTURE privacy=allowlisted'):
             continue
-        elif line == 'run with -v for details' or line.startswith('coverage: '):
+        elif TRACE_TAIL['is_tail_line'](line, TRACE_TAIL['libraries_of'](evidence[-1] if evidence else None)):
             # The human summary tail after the machine records.
-            continue
-        elif TRACE_TOTALS.fullmatch(line):
             continue
         else:
             errors.append(f'unexpected trace record: {line[:160]}')

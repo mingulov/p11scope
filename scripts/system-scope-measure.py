@@ -29,6 +29,7 @@ import argparse
 import importlib.util
 import json
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -340,6 +341,7 @@ def resolve_ring_bytes(value):
         raise ValueError(f"unparseable ring_bytes: {value!r}")
 
 
+TRACE_TAIL = runpy.run_path(str(Path(__file__).with_name("trace_tail.py")))
 TRACE_JSON_STRING = r'"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"'
 CALL_PREFIX_RE = re.compile(
     r"^\d{2}:\d{2}:\d{2}\.\d{6} (?:pid \d+ tid \d+|"
@@ -353,24 +355,6 @@ TRACE_CONTEXT_LINES = frozenset((
     "Trace times are UTC.",
     "Calls on unverified functions are not decoded (names only).",
 ))
-TRACE_TOTALS_RE = re.compile(
-    r"^\d+ completed calls?; \d+ returned errors?; \d+ entr(?:y|ies) without an observed return\.$")
-TRACE_TAIL_HINT = "run with -v for details"
-# src/render/verdict/library_gaps.rs early_calls_line, src/provider_sum.rs PASSED_ON_CALLS
-TRACE_EARLY_CALLS_RE = re.compile(
-    r"^Mapped before the watch started, earlier calls are not counted: /.+\.$")
-TRACE_PASSED_ON = (
-    "A call that is passed on from one provider to another counts at each of them, so this can be more than the calls the programs made.")
-
-
-def _is_trace_tail_line(line):
-    """Whether a line past EVIDENCE is the validated human summary tail."""
-    return (
-        line in (TRACE_TAIL_HINT, TRACE_PASSED_ON)
-        or TRACE_EARLY_CALLS_RE.match(line) is not None
-        or line.startswith("coverage: ")
-        or TRACE_TOTALS_RE.match(line) is not None
-    )
 LOST_LINE_RE = re.compile(r"^LOST (\d+) events$")
 TRUNCATED_LINE_RE = re.compile(r"^TRUNCATED at \d+ events")
 
@@ -404,9 +388,7 @@ def parse_trace_stream(lines):
                    if line.startswith("EVIDENCE ")]
     if len(evidence_at) != 1:
         raise ValueError("trace stream must carry exactly one EVIDENCE record")
-    for tail in content[evidence_at[0] + 1:]:
-        if not _is_trace_tail_line(tail):
-            raise ValueError(f"unrecognized trace tail line: {tail!r}")
+    tail_lines = content[evidence_at[0] + 1:]
     content = content[:evidence_at[0] + 1]
     for line in content:
         if line in TRACE_CONTEXT_LINES:
@@ -464,6 +446,10 @@ def parse_trace_stream(lines):
         raise ValueError("trace stream lacks the COUNT_EVIDENCE record")
     if evidence is None:
         raise ValueError("trace stream lacks the EVIDENCE record")
+    libraries = TRACE_TAIL["libraries_of"](evidence)
+    for tail in tail_lines:
+        if not TRACE_TAIL["is_tail_line"](tail, libraries):
+            raise ValueError(f"unrecognized trace tail line: {tail!r}")
     for key in ("stats_entered", "stats_returned", "raw_calls"):
         if not isinstance(count_evidence.get(key), int):
             raise ValueError(f"COUNT_EVIDENCE lacks integer {key!r}")

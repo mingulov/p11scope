@@ -120,6 +120,7 @@ BOUND_SOURCES = (
     "scripts/_loader.py",
     "scripts/system-scope-receipt.py",
     "scripts/system-scope-measure.py",
+    "scripts/trace_tail.py",
     "scripts/check-capture-evidence.py",
 ) + FIXTURE_SOURCES
 REQUIRED_BPF_OBJECTS = ("p11scope-ebpf",)

@@ -703,7 +703,7 @@ class MatrixContract(unittest.TestCase):
         # with its earlier sibling (_loader) so the missing helper, not
         # the loader, is what the import failure names.
         checkers = {"scripts/check-capture-evidence.py": (),
-                    "scripts/check-canary-evidence.py": (),
+                    "scripts/check-canary-evidence.py": ("scripts/trace_tail.py",),
                     "scripts/qualify-e16-surfaces.py": ("scripts/_loader.py",)}
         for checker, siblings in checkers.items():
             with self.subTest(checker=checker), tempfile.TemporaryDirectory() as tmp:

@@ -17,6 +17,7 @@ Subcommands (all unprivileged, all fail closed):
 import argparse
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -35,24 +36,7 @@ def fail(message):
     return ERROR
 
 
-TRACE_TOTALS_RE = re.compile(
-    r"^\d+ completed calls?; \d+ returned errors?; \d+ entr(?:y|ies) without an observed return\.$")
-TRACE_TAIL_HINT = "run with -v for details"
-# src/render/verdict/library_gaps.rs early_calls_line, src/provider_sum.rs PASSED_ON_CALLS
-TRACE_EARLY_CALLS_RE = re.compile(
-    r"^Mapped before the watch started, earlier calls are not counted: /.+\.$")
-TRACE_PASSED_ON = (
-    "A call that is passed on from one provider to another counts at each of them, so this can be more than the calls the programs made.")
-
-
-def _is_trace_tail_line(line):
-    """Whether a line past EVIDENCE is the validated human summary tail."""
-    return (
-        line in (TRACE_TAIL_HINT, TRACE_PASSED_ON)
-        or TRACE_EARLY_CALLS_RE.match(line) is not None
-        or line.startswith("coverage: ")
-        or TRACE_TOTALS_RE.match(line) is not None
-    )
+TRACE_TAIL = runpy.run_path(str(Path(__file__).with_name("trace_tail.py")))
 
 
 def check_profile(path, expected):
@@ -112,9 +96,7 @@ def check_trace(path, expected):
                    if line.startswith("EVIDENCE ")]
     if len(evidence_at) != 1:
         return fail(f"trace stream must carry exactly one EVIDENCE record: {path}")
-    for tail in lines[evidence_at[0] + 1:]:
-        if not _is_trace_tail_line(tail):
-            return fail(f"unrecognized trace tail line {tail!r}: {path}")
+    tail_lines = lines[evidence_at[0] + 1:]
     lines = lines[:evidence_at[0] + 1]
     count_evidence = None
     evidence = None
@@ -141,6 +123,10 @@ def check_trace(path, expected):
         return fail(f"trace stream lacks the EVIDENCE record: {path}")
     if not isinstance(evidence, dict):
         return fail(f"trace EVIDENCE is not an object: {path}")
+    libraries = TRACE_TAIL["libraries_of"](evidence)
+    for tail in tail_lines:
+        if not TRACE_TAIL["is_tail_line"](tail, libraries):
+            return fail(f"unrecognized trace tail line {tail!r}: {path}")
     probes = evidence.get("attached_probes")
     if not isinstance(probes, int) or isinstance(probes, bool):
         return fail(f"trace EVIDENCE lacks integer attached_probes: {path}")

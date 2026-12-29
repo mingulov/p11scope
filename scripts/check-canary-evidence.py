@@ -292,14 +292,8 @@ TRACE_CONTEXT_LINES = frozenset((
     "Trace times are UTC.",
     "Calls on unverified functions are not decoded (names only).",
 ))
-TRACE_TOTALS = re.compile(
-    r"\d+ completed calls?; \d+ returned errors?; \d+ entr(?:y|ies) without an observed return\.")
-# Names the provider file of the workload; the line stays in the scan.
-TRACE_MAPPED_BEFORE = re.compile(
-    r"Mapped before the watch started, earlier calls are not counted: /.+\.")
-TRACE_TAIL_LINES = frozenset((
-    "run with -v for details",
-))
+# These lines stay in the scan: some name the provider file of the workload.
+TRACE_TAIL = runpy.run_path(str(SCRIPT_DIR / "trace_tail.py"))
 
 
 def assert_json_identity_structure(label, value, path="$"):
@@ -339,6 +333,7 @@ def trace_scannable(label, text):
     smuggle an identity past either.
     """
     kept = []
+    libraries = set()
     for line in text.splitlines():
         if line in TRACE_CONTEXT_LINES:
             kept.append(line)
@@ -347,11 +342,10 @@ def trace_scannable(label, text):
             "CAPTURE ", "COUNT_EVIDENCE ", "EVIDENCE ", "LOST "
         )):
             kept.append(line)
+            if line.startswith("EVIDENCE "):
+                libraries = TRACE_TAIL["libraries_of"](json.loads(line.removeprefix("EVIDENCE ")))
             continue
-        if line in TRACE_TAIL_LINES or line.startswith("coverage: "):
-            kept.append(line)
-            continue
-        if TRACE_TOTALS.fullmatch(line) or TRACE_MAPPED_BEFORE.fullmatch(line):
+        if TRACE_TAIL["is_tail_line"](line, libraries):
             kept.append(line)
             continue
         event = TRACE_EVENT.match(line)
@@ -3384,7 +3378,6 @@ def main(argv=None):
             "CAPTURE privacy=allowlisted\n"
             f"00:00:00.000000 pid {LOADER_PAUSE_IDENTITIES['child_pid']} "
             f"tid {LOADER_PAUSE_IDENTITIES['child_tid']} C_Sign -> CKR_OK 100ns\n"
-            "Mapped before the watch started, earlier calls are not counted: /opt/p11.so.\n"
             "LOST 2 events\nEVIDENCE " + clean_aggregate
         )
         assert_no_loader_pause_identity(
@@ -3394,8 +3387,9 @@ def main(argv=None):
             ("trace session identity", "00:00:00.000000 pid 100 tid 1 C_Sign "
                                        f"sess#{LOADER_PAUSE_IDENTITIES['marker']} -> CKR_OK 100ns"),
             ("unfrozen trace line", "loader /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"),
-            ("loader named as mapped before", "Mapped before the watch started, earlier calls "
-             f"are not counted: {LOADER_PAUSE_IDENTITIES['loader_path']}."),
+            ("loader named as mapped before",
+             'EVIDENCE {"discovery":[{"path":"%s"}]}\n' % LOADER_PAUSE_IDENTITIES["loader_path"]
+             + TRACE_TAIL["EARLY_CALLS"][0] + f"{LOADER_PAUSE_IDENTITIES['loader_path']}."),
         ):
             reject(label, lambda line=line: assert_no_loader_pause_identity(
                 "trace output",

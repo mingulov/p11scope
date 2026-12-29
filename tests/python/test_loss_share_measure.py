@@ -10,7 +10,9 @@ Run: python3 -I tests/python/test_loss_share_measure.py -v
 import contextlib
 import io
 import json
+import re
 import runpy
+import subprocess
 import tempfile
 import sys
 import unittest
@@ -19,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MEASURE = runpy.run_path(str(ROOT / "scripts/system-scope-measure.py"))
+TAIL = runpy.run_path(str(ROOT / "scripts/trace_tail.py"))
 
 
 def trace_fixture(*, lost_values=(), truncated=False, functions=(),
@@ -48,6 +51,77 @@ def trace_fixture(*, lost_values=(), truncated=False, functions=(),
     return "\n".join(lines) + "\n"
 
 
+def measure_refusal(text):
+    try:
+        MEASURE["parse_trace_stream"](text.splitlines())
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+def canary_refusal(text):
+    checker = runpy.run_path(str(ROOT / "scripts/check-canary-evidence.py"))
+    try:
+        checker["trace_scannable"]("trace", text)
+    except AssertionError as error:
+        return str(error)
+    return None
+
+
+def cgroup_refusal(text):
+    oracle = runpy.run_path(str(ROOT / "scripts/cgroup-trace-oracle.py"))
+    # Its workloads make no call with a mechanism, so it knows no such row.
+    text = re.sub(r"^.* CKM_.*\n", "", text, flags=re.MULTILINE)
+    errors = oracle["parse_trace"](text)[3]
+    return "; ".join(errors) or None
+
+
+def overhead_refusal(text):
+    returned = json.loads(re.search("^COUNT_EVIDENCE (.*)$", text, re.MULTILINE)[1])["stats_returned"]
+    with tempfile.TemporaryDirectory() as work:
+        trace = Path(work) / "trace.txt"
+        trace.write_text(text, encoding="utf-8")
+        done = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/lane-bench-overhead-oracle-3.py"),
+             "trace", str(trace), str(returned)], capture_output=True, text=True, check=False)
+    return None if done.returncode == 0 else done.stderr
+
+
+class RealTraceTailTests(unittest.TestCase):
+    """What the product wrote, read by each checker that knows every line."""
+    READERS = (measure_refusal, canary_refusal, cgroup_refusal, overhead_refusal)
+    TRACES = {name: (ROOT / "tests/fixtures/trace-tail" / name).read_text(encoding="utf-8")
+              for name in ("used-before-hooks.txt", "mapped-before-start.txt")}
+    LIBRARY = "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"
+
+    def each(self):
+        return [(reader, text) for text in self.TRACES.values() for reader in self.READERS]
+
+    def test_every_checker_reads_a_real_trace(self):
+        for reader, text in self.each():
+            self.assertIsNone(reader(text), reader.__name__)
+
+    def test_a_sentence_must_name_a_library_of_the_evidence(self):
+        for reader, text in self.each():
+            for wrong in ("/usr/lib/other.so", "", f"{self.LIBRARY}, {self.LIBRARY}",
+                          f"{self.LIBRARY}, and 1 more"):
+                self.assertIsNotNone(reader(text.replace(f": {self.LIBRARY}.", f": {wrong}.")),
+                                     (reader.__name__, wrong))
+
+    def test_a_changed_sentence_is_refused(self):
+        for reader, text in self.each():
+            self.assertIsNotNone(reader(text.replace("are not counted: /", "are counted: /")), reader.__name__)
+            self.assertIsNotNone(reader(text.replace("libsofthsm2.so.\n", "libsofthsm2.so. Fine.\n")),
+                                 reader.__name__)
+
+    def test_the_other_sentences_of_the_summary_are_known(self):
+        more = ("At least 3 completed calls; 0 returned errors; 0 entries without an observed return.\n"
+                "mechanism value not in the registry (names unconfirmed): 2\n")
+        for reader, text in self.each():
+            self.assertIsNone(reader(text + more + TAIL["PASSED_ON"] + "\n"), reader.__name__)
+            self.assertIsNotNone(reader(text + "CALLER ERROR REASONS:\n"), reader.__name__)
+
+
 class TraceIdentityConsumerTests(unittest.TestCase):
     def test_singular_human_tail_after_evidence_is_accepted(self):
         text = trace_fixture(functions=["C_Sign"])
@@ -58,9 +132,11 @@ class TraceIdentityConsumerTests(unittest.TestCase):
         self.assertEqual(result["per_function"], {"C_Sign": 1})
 
     def test_a_library_mapped_early_and_passed_on_calls_are_accepted(self):
-        text = trace_fixture(functions=["C_Sign"])
+        text = trace_fixture(functions=["C_Sign"]).replace(
+            '"slots": 68', '"slots": 68, "discovery": [{"path": "/usr/lib/c.so"}, '
+            '{"path": "/usr/lib/b.so"}, {"path": "/usr/lib/a.so"}]')
         text += ("1 completed call; 0 returned errors; 0 entries without an observed return.\n"
-                 + MEASURE["TRACE_PASSED_ON"] + "\n"
+                 + TAIL["PASSED_ON"] + "\n"
                  "coverage: complete since the probes attached\n"
                  "Mapped before the watch started, earlier calls are not counted: "
                  "/usr/lib/a.so, /usr/lib/b.so, /usr/lib/c.so, and 2 more.\n"

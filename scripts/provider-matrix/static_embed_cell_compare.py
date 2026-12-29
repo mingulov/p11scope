@@ -107,13 +107,7 @@ def fail(message):
     return 2
 
 
-def load_json(path, what):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise SystemExit(f"missing {what}: {path}")
-    except (OSError, json.JSONDecodeError) as error:
-        raise SystemExit(f"cannot read {what} {path}: {error}")
+load_json = _BASE.load_json
 
 
 def parse_calls_log(text):

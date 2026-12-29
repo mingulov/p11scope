@@ -276,14 +276,16 @@ fn privileged_inventory_retirement_controlled_churn() -> Result<()> {
         anyhow::bail!("controlled entry575 does not own fd links");
     };
     ensure!(controlled_fds.len() == 1);
-    let controlled_fd = controlled_fds[0]
-        .as_aya()
-        .context("controlled Singles entry575 does not own an Aya fd link")?
-        .id();
-    let mut close = move |fds: &mut Vec<InventoryFd>| {
+    let id_of = |hook: &Hook| {
+        let id = |link: &crate::attach::links::SingleLink| link.as_one().map(|link| link.id());
+        hook.ask(id).flatten()
+    };
+    let controlled_fd = id_of(&controlled_fds[0]);
+    ensure!(controlled_fd.is_some(), "controlled entry575 has no single fd link");
+    let mut close = move |fds: &mut Vec<Hook>| {
         let controlled = fds
             .iter()
-            .any(|fd| fd.as_aya().is_some_and(|link| link.id().eq(&controlled_fd)));
+            .any(|hook| id_of(hook) == controlled_fd);
         close_inventory_fds(fds)?;
         if controlled {
             barrier.wait(Duration::from_secs(30))?;

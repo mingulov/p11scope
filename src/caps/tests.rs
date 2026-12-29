@@ -403,18 +403,16 @@ fn keep_masks_match_command_needs() {
     let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT;
     let set_ids = (1u64 << CAP_SETUID_BIT) | (1u64 << CAP_SETGID_BIT);
     let kill = 1u64 << CAP_KILL_BIT;
-    let run_keep = live | sys_admin | set_ids | kill;
+    // Whatever sets hooks can ask to be told before a library file is written.
+    let hooks = live | sys_admin | (1u64 << CAP_LEASE_BIT);
+    let run_keep = hooks | set_ids | kill;
     // Live capture without `-o`: minimal set plus the singles fallback.
     for argv in [
         vec!["profile", "--pid", "1"],
         vec!["trace", "--pid", "1"],
         vec!["inventory", "--system"],
     ] {
-        assert_eq!(
-            keep_mask_for_command(&parse(&argv)),
-            live | sys_admin,
-            "{argv:?}"
-        );
+        assert_eq!(keep_mask_for_command(&parse(&argv)), hooks, "{argv:?}");
     }
     // `run` without `--user` still drops to the sudo invoker and
     // signals across uids, so it keeps the identity caps always.
@@ -432,7 +430,7 @@ fn keep_masks_match_command_needs() {
     ] {
         assert_eq!(
             keep_mask_for_command(&parse(&argv)),
-            live | sys_admin | file_out,
+            hooks | file_out,
             "{argv:?}"
         );
     }
@@ -515,7 +513,7 @@ fn keep_masks_match_command_needs() {
     ] {
         assert_eq!(
             keep_mask_for_command(&parse(&argv)),
-            live | sys_admin | file_out,
+            hooks | file_out,
             "{argv:?}"
         );
     }
@@ -578,6 +576,7 @@ fn scan_inventory_keeps_witness_caps_for_overlay_proofs() {
     let file_out =
         (1u64 << CAP_CHOWN_BIT) | (1u64 << CAP_DAC_OVERRIDE_BIT) | (1u64 << CAP_FOWNER_BIT);
     let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT;
+    let hooks = live | sys_admin | (1u64 << CAP_LEASE_BIT);
     // Scan in every scope keeps the full live set (r2 F1).
     for argv in [
         vec!["inventory", "--system", "--capture", "scan"],
@@ -626,11 +625,7 @@ fn scan_inventory_keeps_witness_caps_for_overlay_proofs() {
         vec!["inventory", "--system", "--capture", "native"],
         vec!["inventory", "--pid", "1", "--capture", "native"],
     ] {
-        assert_eq!(
-            keep_mask_for_command(&parse(&argv)),
-            live | sys_admin,
-            "{argv:?}"
-        );
+        assert_eq!(keep_mask_for_command(&parse(&argv)), hooks, "{argv:?}");
     }
 }
 

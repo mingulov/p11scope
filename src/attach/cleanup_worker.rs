@@ -11,13 +11,12 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::OwnedFd;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use aya::programs::links::FdLink;
-use aya::programs::uprobe::UProbeLink;
+use p11scope_providers::guard::Hook;
 
 use super::ProducerProgram;
 use crate::semantics_edge::resources::ResourceLease;

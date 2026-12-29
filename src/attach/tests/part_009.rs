@@ -742,7 +742,7 @@ fn counter_bank_multi_append_and_late_failure_preserve_old_groups() {
             .flat_map(|link| match link {
                 RegisteredLink::MultiUProbe { fds, .. } => fds
                     .iter()
-                    .map(std::os::fd::AsRawFd::as_raw_fd)
+                    .map(|hook| hook.ask(|file: &std::fs::File| std::os::fd::AsRawFd::as_raw_fd(file)).unwrap())
                     .collect::<Vec<_>>(),
                 _ => unreachable!(),
             })

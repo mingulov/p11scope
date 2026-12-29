@@ -765,6 +765,8 @@ A stop can disturb a program: it can miss a time limit, another of its
 threads may see one `EINTR` from a blocking call, and a shell or
 supervisor that waits for it sees its child stopped. `profile`, `trace`
 and `inventory` never stop anybody, and neither does `run --pause never`.
+Only a program that writes into a library file with probes in it waits until
+they are out ([KI-60](known-limitations.md#ki-60)); not with `run --pause never`.
 
 `p11scope-discover --module <provider.so> -o manifest.json` is that optional
 offline path. It executes provider code in its own unprivileged process; the
@@ -2887,6 +2889,7 @@ roles, and the exact set depends on the target, attach backend and host policy:
 | `CAP_SYS_PTRACE` | Read a target's memory when ptrace/Yama or cross-UID checks require it. |
 | `CAP_DAC_READ_SEARCH` | Open provider files or traverse target paths otherwise unreadable to the observer. |
 | `CAP_CHECKPOINT_RESTORE` or `CAP_SYS_ADMIN` | Follow target `map_files` for Inventory's past-scan-cap identity proof. |
+| `CAP_LEASE` | Optional: take the probes out of a library file before a program writes into it. Without it they leave about a second after the write ([KI-60](known-limitations.md#ki-60)). |
 | `CAP_SYS_ADMIN` | The `--attach-backend singles` fallback on restrictive `perf_event_paranoid >= 3` hosts (per-probe `perf_event` uprobes); owned `run` keeps it when held and never sheds it (a setcap `run` needs none); and the DaemonSet-style fallback where the narrow BPF/perf/map_files grants are absent. The default non-owned uprobe-multi lane sheds it after setup. Also covers the BPF/perf checks. |
 
 This is a conditional roles list, not one portable minimum or a reason to grant
@@ -3067,8 +3070,9 @@ remain subject to the same ptrace access check. These are host-specific
 measurements, not a portable promise; run
 `p11scope doctor --pid <pid>` against the actual target.
 
-There is no `CAP_LEASE`, `fs.suid_dumpable=0`, or root-owned trusted exec dir
-requirement.
+There is no `fs.suid_dumpable=0` or root-owned trusted exec dir requirement.
+`CAP_LEASE` is not required, but it protects programs when a library file is
+written over during a capture.
 
 ### Run without sudo
 
@@ -3082,6 +3086,11 @@ setcap` row; for a binary at `/usr/local/bin/p11scope` it is:
 ```sh
 sudo setcap 'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' /usr/local/bin/p11scope
 ```
+
+To protect programs also when somebody writes into a library file during a
+capture ([KI-60](known-limitations.md#ki-60)), add `cap_lease` to the list; in a
+container that is `--cap-add LEASE`. Without it p11scope says so once and does
+everything else.
 
 File capabilities follow execution, not the user: anyone who can execute
 the binary captures with those privileges, which include reading other

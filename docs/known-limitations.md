@@ -105,26 +105,42 @@ In 0.8.4 such a call no longer costs the program its rows. What stays:
   rows, but says only that key tracking stopped.
 
 <a id="ki-60"></a>
-### KI-60: Writing over a library file during a capture can break programs
+### KI-60: Writing over a library file during a capture can break programs (fixed in 0.8.4, with the cases below)
 
-When other content is written into the same library file during a capture (as
-`cp new.so library.so` does), the probes are still at the places of the old
-functions and can be in the middle of the new code. A program that then loads
-the file can crash or, worse, get wrong results without any error. With
-`inventory` this lasts until the capture ends; `profile`, `trace`, `run` and
-`metrics` take the probes out at their next check of the file, normally within a
-second. A program that started in that time can stay damaged after the capture:
-start it again. Not affected are a new file put in place of the old one, as
-package managers and `mv` do, and a change of only the times or the mode. To be
-safe, replace the file instead of writing into it, or end the capture first.
+A probe is one byte in the code of a library. When other content is written into
+the same file (as `cp new.so library.so` does), a probe that is still there can
+be in the middle of the new code, and a program that loads the file crashes or
+gets wrong results. p11scope now takes its probes out before the first byte
+changes, with every command: the program that writes waits in its `open` until
+the probes are out, normally some hundredths of a second. Then the file is read
+and hooked again. `touch`, a new mode and a new file put in place of the old
+one, as package managers and `mv` do, hold up nobody.
 
-Measured on x86-64 with a small test library. With `inventory`, programs that
-loaded the new file while the capture ran crashed or got wrong results. With
-`profile`, a program that loaded it right after the write did, and programs that
-loaded it some seconds later were right. `trace`, `run` and `metrics` were not
-run; by the code they behave as `profile`.
+A program that asks the kernel not to let it wait gets an error instead, and
+does not write: `tar --overwrite` says `Resource temporarily unavailable`. It
+works after the capture, or without `--overwrite`, which makes a new file.
 
-Since: 0.8.2 behaves the same. A repair is planned for a later version.
+The probes leave only after the write, normally within about a second, and
+programs that load the file in that time can break, when
+
+- p11scope has no `CAP_LEASE`. Root has it; with file capabilities or in a
+  container add it to the others;
+- the file system has no leases, as some network file systems, or somebody has
+  the file open for writing when it is hooked. p11scope says so for these and
+  for a missing `CAP_LEASE`, once on standard error;
+- the capture runs with `run --pause never`, which holds up nobody;
+- somebody writes directly into the upper folder of a container's overlay, not
+  through the container;
+- p11scope itself is stopped (`SIGSTOP`) for more than 45 seconds, the time
+  after which the kernel lets the writer go on
+  (`/proc/sys/fs/lease-break-time`), or it needs more than 10 seconds to take
+  the probes of one file out. If it is killed, the probes are out at once.
+
+A program that is broken stays so after the capture: start it again. To be safe
+in these cases, replace the file instead of writing into it.
+
+Since: all versions before 0.8.4 have the fault in all cases; `inventory` left
+its probes in the file until the capture ended.
 
 <a id="ki-70"></a>
 ### KI-70: A manifest with wrong places can end the watched program
@@ -1309,11 +1325,10 @@ cannot tell whether the functions are still where they were. It checks every
 file once a second, in `trace` five times a second (or as often as
 `--drain-interval-ms` says), also when nothing happens. New
 times or a new mode alone change nothing: the bytes are read again, in steps,
-and the probes stay when they are the same. In `profile`, `trace`, `run` and
-`metrics`, other bytes take the probes out of the file at once, and then the
-new bytes are read and hooked as a new file. `inventory` leaves its probes in
-the file until the capture ends, which can break programs that load it
-([KI-60](#ki-60)).
+and the probes stay when they are the same. Other bytes take the probes out of
+the file, and then the new bytes are read and hooked as a new file. A program
+that opens the file for writing makes them leave before it writes, also when it
+then changes nothing ([KI-60](#ki-60)).
 Calls between the change and the check can stand under the old file. The
 report shows the calls before and after the change apart, names the gap
 between them, and reads PARTIAL. A file that is rewritten again and again is

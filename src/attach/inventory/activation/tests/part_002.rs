@@ -158,23 +158,23 @@ impl InventoryLinkIo for LinkIo {
             },
             InventoryAttachRequest::Entry {
                 program,
-                path,
+                file,
                 file_offset,
                 cookie,
             } => Request::Entry {
                 program: program.into(),
-                path: path.into(),
+                path: file.path(),
                 offset: file_offset,
                 cookie,
             },
             InventoryAttachRequest::Return {
                 program,
-                path,
+                file,
                 file_offset,
                 cookie,
             } => Request::Return {
                 program: program.into(),
-                path: path.into(),
+                path: file.path(),
                 offset: file_offset,
                 cookie,
             },
@@ -658,12 +658,10 @@ fn inventory_pin_drift_before_or_during_attach_refuses_success_and_cleans_links(
 /// On an overlay the hook is on the changed file then.
 #[test]
 fn a_hook_set_while_its_file_changed_is_taken_back() {
-    let change = |fixture: &Fixture| {
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&fixture.path)
-            .unwrap();
-        file.write_all(&[0]).unwrap();
+    // Opened before the hook: then nobody holds up the writer.
+    let open = |fixture: &Fixture| {
+        let mut file = std::fs::OpenOptions::new();
+        file.append(true).open(&fixture.path).unwrap()
     };
     for changed in [false, true] {
         // A profile session.
@@ -671,11 +669,12 @@ fn a_hook_set_while_its_file_changed_is_taken_back() {
         let hook = fixture.pins.hook_file(fixture.object).unwrap();
         let mut files = crate::attach::probes_multi::HookFiles::default();
         let path = files.add(hook.clone());
+        let mut writer = open(&fixture);
         let link = files.hook(&path, || {
             if changed {
-                change(&fixture);
+                writer.write_all(&[0])?;
             }
-            Ok(std::fs::File::open("/dev/null")?.into())
+            std::fs::File::open("/dev/null")
         });
         match link {
             Ok(_) => assert!(!changed),
@@ -683,7 +682,7 @@ fn a_hook_set_while_its_file_changed_is_taken_back() {
                 assert!(changed);
                 assert_eq!(error.to_string(), "the file changed while attaching");
                 // Each function is tried alone after this: no hook is set again.
-                let again = files.hook(&path, || panic!("the file is another one"));
+                let again = files.hook(&path, || -> std::io::Result<()> { panic!("hooked again") });
                 assert!(again.is_err());
             }
         }

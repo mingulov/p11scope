@@ -115,6 +115,16 @@ versioned separately and are opaque, exact dispatch keys.
   and its calls were only in a gap ("no mapping ties the caller to this
   module"). The row says `counted_call` for how the mapping is known and
   `uncertain` for whether it is still mapped.
+- Writing other content into a library file during a capture no longer breaks
+  the programs that load it ([KI-60](docs/known-limitations.md#ki-60)). All
+  commands take their probes out before the first byte changes; the program that
+  writes waits for that, normally some hundredths of a second. This needs
+  `CAP_LEASE`, which root has and which is new in the list of capabilities.
+  Without it, and with `run --pause never`, the probes leave after the write,
+  now also with `inventory`.
+- A library that was only touched, or that was deleted while a program still uses
+  it, as in a package upgrade, keeps its probes also when p11scope could not read
+  everything. Before, `profile`, `trace` and `run` lost its later calls.
 - A library whose only functions to get a table are those of NSS
   (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
   provider when a program opens it during a capture.

@@ -171,6 +171,7 @@ pub(super) fn recheck_pins(
     let is_told = |object: PinnedObjectId| told.contains(&object.0);
     let (checked, next) = state.recheck_pins(book.recheck_after, is_told, deadline);
     book.recheck_after = next;
+    book.note_files_that_count_all(state.links_and_targets().1);
     for (object, answer) in checked {
         let unread = match answer {
             Ok(FileAnswer::Proven | FileAnswer::Reading) => continue,

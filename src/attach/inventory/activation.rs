@@ -17,15 +17,14 @@ use crate::process::PidPin;
 use anyhow::{Context as _, Result, bail, ensure};
 use aya::maps::{Array, PerCpuArray};
 use aya::programs::links::FdLink;
-use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink, UProbeScope};
+use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeScope};
 use aya::programs::{RawTracePoint, UProbe};
 use p11scope_ebpf_common::{DiscoveryRecord, ThreadOwnerControl};
+use p11scope_providers::guard::Hook;
 use scopekit_elf::ElfAbi;
 use scopekit_uprobe_multi::BisectHalt;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::fd::OwnedFd;
-use std::path::Path;
 use std::{fmt, time::Instant};
 
 mod retirement;

@@ -365,8 +365,13 @@ impl PinnedObjects {
                 relation: Relation::between(known, seen),
                 // Its key, or a name that still leads to it.
                 found_by: FoundBy::Number,
-                // One that was written over is not held any more.
-                hooks: Hooks::Count,
+                // One that was written over is not held any more. Somebody can
+                // have opened it for writing and written nothing.
+                hooks: if known.names.have_no_hooks() {
+                    Hooks::Stopped
+                } else {
+                    Hooks::Count
+                },
             })
             .collect()
     }

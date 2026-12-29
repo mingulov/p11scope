@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::attach::ProbeSide;
+use crate::attach::links::{SingleLink, attach_single};
 use crate::bpf_maps::map_key;
+use crate::discovery::identity::HookFile;
 
 pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
     Lifecycle {
@@ -13,7 +15,7 @@ pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
     },
     Entry {
         program: &'static str,
-        path: &'a Path,
+        file: &'a HookFile,
         file_offset: u64,
         cookie: u64,
     },
@@ -21,7 +23,7 @@ pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
     /// an info endpoint's site, attempted after its entry links.
     Return {
         program: &'static str,
-        path: &'a Path,
+        file: &'a HookFile,
         file_offset: u64,
         cookie: u64,
     },
@@ -32,7 +34,7 @@ pub(in crate::attach::inventory) enum InventoryAttachRequest<'a> {
 /// link is an immutable offset set: it is created once and closed whole.
 pub(in crate::attach::inventory) struct InventoryGroupRequest<'a> {
     pub(in crate::attach::inventory) program: &'static str,
-    pub(in crate::attach::inventory) path: &'a Path,
+    pub(in crate::attach::inventory) file: &'a HookFile,
     pub(in crate::attach::inventory) sites: &'a [(u64, u64)],
 }
 
@@ -51,7 +53,7 @@ impl<L> InventoryGroupAttach<L> {
     pub(in crate::attach::inventory) fn unless_changed(
         mut self,
         io: &mut impl InventoryLinkIo<Link = L>,
-        hook: &crate::discovery::identity::HookFile,
+        hook: &HookFile,
         sites: usize,
     ) -> Self {
         if let Err(changed) = hook.check() {
@@ -312,20 +314,19 @@ fn attach_published_site_with<I: InventoryLinkIo>(
         .check_pin(entry.object)
         .with_context(|| format!("before Inventory {noun} {}", entry.id))?;
     let hook = pin.renewed().hook_file().clone();
-    let path = hook.path();
     let cookie =
         (u64::from(p11scope_ebpf_common::INVENTORY_COOKIE_TAG) << 32) | u64::from(entry.id);
     let mut handle = io
         .attach(match side {
             ProbeSide::Entry => InventoryAttachRequest::Entry {
                 program,
-                path: &path,
+                file: &hook,
                 file_offset: entry.file_offset,
                 cookie,
             },
             ProbeSide::Return => InventoryAttachRequest::Return {
                 program,
-                path: &path,
+                file: &hook,
                 file_offset: entry.file_offset,
                 cookie,
             },
@@ -386,9 +387,9 @@ pub(super) fn stop_inventory_links_with<I: InventoryLinkIo>(
 /// Ordinary cookies require Aya's fd-backed perf link path. Keep an unexpected
 /// representation or registry-transfer error owned and explicitly quarantined.
 pub(in crate::attach::inventory) enum KernelInventoryLink {
-    Fds(Vec<InventoryFd>),
-    #[expect(dead_code, reason = "held: dropping it detaches the link")]
-    UnexpectedUProbe(UProbeLink),
+    Fds(Vec<Hook>),
+    /// A probe that is not held by one descriptor.
+    UnexpectedUProbe(#[expect(dead_code, reason = "held: dropping it detaches the link")] Hook),
     RegistryUncertain {
         program: &'static str,
         error: String,
@@ -457,7 +458,7 @@ impl AyaInventoryLinkIo<'_> {
     pub(super) fn attach_uprobe(
         ebpf: &mut Ebpf,
         program: &'static str,
-        path: &Path,
+        file: &HookFile,
         file_offset: u64,
         cookie: u64,
         entry_scope: UProbeScope,
@@ -467,18 +468,12 @@ impl AyaInventoryLinkIo<'_> {
             location: UProbeAttachLocation::AbsoluteOffset(file_offset),
             cookie: Some(cookie),
         };
-        let id = probe.attach([point], path, entry_scope)?;
-        Ok(match probe.take_link(id) {
-            Ok(link) => match link.into_fd_links() {
-                Ok(links) => {
-                    KernelInventoryLink::Fds(links.into_iter().map(InventoryFd::Aya).collect())
-                }
-                Err(link) => KernelInventoryLink::UnexpectedUProbe(link),
-            },
-            Err(error) => KernelInventoryLink::RegistryUncertain {
-                program,
-                error: error.to_string(),
-            },
+        let hook = file.hook(|path| attach_single(probe, point, path, entry_scope))?;
+        // None: it is out again already, for somebody who writes into the file.
+        let is_one = hook.ask(|link: &SingleLink| link.as_one().is_some());
+        Ok(match is_one {
+            Some(true) | None => KernelInventoryLink::Fds(vec![hook]),
+            Some(false) => KernelInventoryLink::UnexpectedUProbe(hook),
         })
     }
 
@@ -492,7 +487,7 @@ impl AyaInventoryLinkIo<'_> {
         use std::os::fd::{AsFd as _, AsRawFd as _};
         let InventoryGroupRequest {
             program,
-            path,
+            file,
             sites,
         } = request;
         // Both sides' group programs are loaded for uprobe-multi; a missing or
@@ -532,16 +527,18 @@ impl AyaInventoryLinkIo<'_> {
         let (links, refused) = scopekit_uprobe_multi::bisect_attach_counted(
             &mut |slice| {
                 let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
-                scopekit_uprobe_multi::attach_group(
-                    prog_fd, pid, path, &offsets, &cookies, is_return,
-                )
+                file.hook(|path| {
+                    scopekit_uprobe_multi::attach_group(
+                        prog_fd, pid, path, &offsets, &cookies, is_return,
+                    )
+                })
             },
             sites,
         )?;
         Ok(InventoryGroupAttach {
             links: links
                 .into_iter()
-                .map(|fd| KernelInventoryLink::Fds(vec![InventoryFd::Multi(fd)]))
+                .map(|hook| KernelInventoryLink::Fds(vec![hook]))
                 .collect(),
             refused: refused
                 .into_iter()
@@ -579,7 +576,7 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
                     .try_into()?;
                 let id = probe.attach(tracepoint)?;
                 Ok(match probe.take_link(id) {
-                    Ok(link) => KernelInventoryLink::Fds(vec![InventoryFd::Aya(link.into())]),
+                    Ok(link) => KernelInventoryLink::Fds(vec![Hook::unguarded(FdLink::from(link))]),
                     Err(error) => KernelInventoryLink::RegistryUncertain {
                         program,
                         error: error.to_string(),
@@ -590,19 +587,19 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
             // attach the same way, at the same site and cookie.
             InventoryAttachRequest::Entry {
                 program,
-                path,
+                file,
                 file_offset,
                 cookie,
             }
             | InventoryAttachRequest::Return {
                 program,
-                path,
+                file,
                 file_offset,
                 cookie,
             } => Self::attach_uprobe(
                 self.ebpf,
                 program,
-                path,
+                file,
                 file_offset,
                 cookie,
                 self.entry_scope,
@@ -616,11 +613,7 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
 
     fn attachment_error(&self, link: &Self::Link) -> Option<String> {
         match link {
-            KernelInventoryLink::Fds(links) if links.len() == 1 => None,
-            KernelInventoryLink::Fds(links) => Some(format!(
-                "Inventory Singles created {} FD links",
-                links.len()
-            )),
+            KernelInventoryLink::Fds(_) => None,
             KernelInventoryLink::UnexpectedUProbe(_) => {
                 Some("Inventory cookie attachment returned a non-FD link".into())
             }

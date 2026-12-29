@@ -470,7 +470,6 @@ fn revival_probe_clears_a_live_detached_slot_lp64() -> anyhow::Result<()> {
 #[ignore = "privileged: real Detailed Session revival probe"]
 #[test]
 fn revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64() -> anyhow::Result<()> {
-    use anyhow::Context as _;
     use std::collections::BTreeSet as Set;
     let cell = CollectedSessionCell::build()?;
     let init = cell.provider_init_offset()?;
@@ -491,20 +490,6 @@ fn revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64() -> anyhow
         session.attach_failures()
     );
     anyhow::ensure!(session.has_slot_link(0));
-    // The fault-injection id is unknown to the live program: its aya
-    // link table holds no singles links on a Multi session, so
-    // detaching it fails in userspace without touching the kernel.
-    {
-        let probe: &mut aya::programs::UProbe = session
-            .ebpf
-            .program_mut("p11_entry")
-            .context("live p11_entry program")?
-            .try_into()?;
-        anyhow::ensure!(
-            probe.detach(dummy_uprobe_link_id()).is_err(),
-            "the injected id must be unknown to the live program"
-        );
-    }
     // Healthy control: a clean live detach clears for revival.
     let retired: Set<usize> = Set::from([0]);
     session.detach_slots(&plan.slots)?;
@@ -515,18 +500,13 @@ fn revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64() -> anyhow
     );
     session.attach_targets(&plan.slots, &pins, &Set::new())?;
     anyhow::ensure!(session.has_slot_link(0), "re-attached before the fault");
-    // Force the detach failure through the production detach path: a
-    // registry link whose aya id is unknown passes the program
-    // preflight, then fails the detach and quarantines its slot.
-    session.book.links.change().push(super::RegisteredLink::UProbe {
-        program: "p11_entry",
-        slot: 0,
-        id: dummy_uprobe_link_id(),
-        registration: None,
-    });
+    // Closing a hook does not fail; whatever fails quarantines its slot here.
     let failures_before = session.attach_failures().len();
-    let detached = session.detach_slots(&plan.slots);
-    anyhow::ensure!(detached.is_err(), "the forced detach failure surfaces");
+    session.detach_slots(&plan.slots)?;
+    session.record_detach_failure(
+        vec![super::DetachQuarantine::Slot(0)],
+        "detaching p11_entry: forced".into(),
+    );
     anyhow::ensure!(
         !session.has_slot_link(0),
         "links are extracted despite the failure"

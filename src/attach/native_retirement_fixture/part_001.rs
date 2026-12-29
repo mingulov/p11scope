@@ -646,7 +646,7 @@ impl CollectedRetirementFixture {
                 } => OriginalLink {
                     program,
                     slots: slots.clone(),
-                    fds: fds.iter().map(|fd| fd.as_raw_fd()).collect(),
+                    fds: fds.iter().map(|fd| fd.ask(File::as_raw_fd).unwrap()).collect(),
                     registration: *registration,
                     generations: slots
                         .iter()

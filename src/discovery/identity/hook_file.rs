@@ -3,6 +3,9 @@
 //! The opened file that a hook is set through.
 
 use super::*;
+use p11scope_providers::guard::{Asks, Hook, hooked_file};
+use scopekit_heldfile::hash::RunningDigest;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Chosen once, so that the path that is hooked, the file that is kept and the
 /// check afterwards are about one opened file. An object can have more than one:
@@ -13,6 +16,7 @@ pub(crate) struct HookFile {
     proof: FileProof,
     digest: String,
     readable_again: bool,
+    names: Names,
 }
 
 impl HookFile {
@@ -23,6 +27,7 @@ impl HookFile {
             file: name.file,
             proof: name.proof,
             digest: entry.sha256.clone(),
+            names: entry.names.clone(),
         }
     }
 
@@ -32,6 +37,30 @@ impl HookFile {
 
     pub(crate) fn file(&self) -> &Arc<std::fs::File> {
         self.file.arc()
+    }
+
+    /// Sets a hook with `attach`, which gets the path. It is closed again if the
+    /// file changed meanwhile. A file that changed before gets none: after a
+    /// refusal each function is tried alone, and setting and closing a hook for
+    /// each took seconds, in which programs stood still.
+    pub(crate) fn hook<L: Send + 'static, E: From<std::io::Error>>(
+        &self,
+        attach: impl FnOnce(&Path) -> Result<L, E>,
+    ) -> Result<Hook, E> {
+        self.check()?;
+        let (names, proof, held) = (self.names.clone(), self.proof.clone(), self.file().clone());
+        let digest = self.digest.clone();
+        let asks = Asks {
+            has_other_bytes: Box::new(move |file| has_other_bytes(file, &digest)),
+            on_leave: Box::new(move |in_time| {
+                // New times mean that somebody may have written before.
+                names.hooks_have_left(&proof, in_time && proof.stands(&held))
+            }),
+        };
+        let file = hooked_file(self.file(), asks);
+        let hook = file.hook(|| attach(&self.path()))?;
+        self.check()?;
+        Ok(hook)
     }
 
     /// After a hook was set: whether it is on the file that was meant. On an
@@ -48,5 +77,56 @@ impl HookFile {
                 Err(std::io::Error::other("the file changed while attaching"))
             }
         }
+    }
+}
+
+/// Reads the file from its beginning. Bytes that nobody can tell are others.
+fn has_other_bytes(file: &std::fs::File, digest: &str) -> bool {
+    let mut read = RunningDigest::default();
+    let mut buffer = vec![0; 256 * 1024];
+    let mut at = 0;
+    loop {
+        match file.read_at(&mut buffer, at) {
+            Ok(0) => return digest.is_empty() || read.finish() != digest,
+            Ok(length) => {
+                read.update(&buffer[..length]);
+                at += length as u64;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return true,
+        }
+    }
+}
+
+/// What happened to the hooks of a file when somebody wrote into it.
+#[derive(Debug, Default)]
+pub(super) struct HooksLeft {
+    /// They were taken out for him.
+    has_no_hooks: AtomicBool,
+    /// Before he wrote: every call that they saw is one of the known bytes.
+    all_calls_count: AtomicBool,
+}
+
+impl Names {
+    /// From now on the file is a changed one by all its names, whatever it
+    /// holds, so that it is read again and gets new hooks.
+    pub(super) fn hooks_have_left(&self, proof: &FileProof, in_time: bool) {
+        self.left()
+            .all_calls_count
+            .store(in_time, Ordering::Relaxed);
+        self.left().has_no_hooks.store(true, Ordering::Relaxed);
+        proof.lose();
+        for name in self.list().iter() {
+            name.proof.lose();
+        }
+    }
+
+    /// Whether the hooks saw no call of other bytes, and will see none.
+    pub(super) fn all_calls_count(&self) -> bool {
+        self.left().all_calls_count.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn have_no_hooks(&self) -> bool {
+        self.left().has_no_hooks.load(Ordering::Relaxed)
     }
 }

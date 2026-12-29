@@ -221,7 +221,6 @@ impl Session {
             .counter_banks
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
-        let ebpf = &mut self.ebpf;
         self.book.begin_collected(
             step.owner(),
             q,
@@ -229,7 +228,7 @@ impl Session {
             ticket,
             step.worker,
             |original| {
-                take_collected_owned_link(ebpf, original)
+                take_collected_owned_link(original)
                     .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
             },
             || step.events_cut(),

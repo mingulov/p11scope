@@ -244,28 +244,26 @@ impl Session {
         } else {
             None
         };
-        let id = match multi {
-            Some(fd) => IndividualLinkId::Multi(fd),
+        // Nobody writes over the program that is running.
+        let hook = match multi {
+            Some(fd) => IndividualHook::Multi(Hook::unguarded(fd)),
             None => {
                 let probe: &mut UProbe = self
                     .ebpf
                     .program_mut("p11_entry")
                     .context("diagnostic p11_entry program")?
                     .try_into()?;
-                let id = probe.attach(
-                    [UProbeAttachPoint {
-                        location: UProbeAttachLocation::AbsoluteOffset(offset),
-                        cookie: None,
-                    }],
-                    path,
-                    UProbeScope::CallingProcess,
-                )?;
-                IndividualLinkId::Perf(id)
+                let point = UProbeAttachPoint {
+                    location: UProbeAttachLocation::AbsoluteOffset(offset),
+                    cookie: None,
+                };
+                let link = attach_single(probe, point, path, UProbeScope::CallingProcess)?;
+                IndividualHook::Perf(Hook::unguarded(link))
             }
         };
         self.book.adopt([RegisteredLink::DiagnosticUProbe {
             program: "p11_entry",
-            id,
+            hook,
         }]);
         Ok(())
     }

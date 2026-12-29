@@ -5,6 +5,7 @@
 use super::*;
 use crate::discovery::identity::{PinnedObjectId, test_fixture};
 use p11scope_ebpf_common::SlotSemantics;
+use p11scope_providers::guard::Hook;
 use scopekit_elf::ElfAbi;
 use std::fs::File;
 
@@ -43,7 +44,7 @@ pub(in crate::attach) fn pair(book: &mut PairBook) -> Vec<RegisteredLink> {
         .map(|program| RegisteredLink::MultiUProbe {
             program,
             slots: vec![0],
-            fds: vec![File::open("/dev/null").unwrap().into()],
+            fds: vec![Hook::unguarded(File::open("/dev/null").unwrap())],
             registration: book.register(),
         })
         .collect()

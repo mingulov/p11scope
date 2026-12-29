@@ -5,7 +5,9 @@
 
 use super::*;
 use crate::discovery::identity::test_fixture::{module, real_scan_pin};
-use crate::discovery::identity::{FileAnswer, ScriptedAnswer, let_kernel_say_for_test};
+use crate::discovery::identity::{
+    FileAnswer, ScriptedAnswer, join_newly_opened, let_kernel_say_for_test,
+};
 use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
 
 /// The file has new times, which a file gets only some milliseconds later.
@@ -181,6 +183,37 @@ fn hooks_leave_a_file_for_other_bytes_and_not_for_new_times() {
         let changed = held.file_answer_until(crate::clock::now() + time) == Ok(FileAnswer::Changed);
         assert_eq!(changed, is_in_a_container);
         assert!(!held.hooks_leave(time) && pins.keeps_its_hooks(id));
+
+        // Somebody opened it for writing, and the hooks made way: they come back
+        // only when the file is taken for a changed one, by all who hold it.
+        let mut twin = pin_as_manifest_object(&library.display().to_string());
+        join_newly_opened(&mut twin);
+        let other = twin.retain_inventory_target(twin.pinned().next().unwrap().id);
+        let other = other.unwrap();
+        let hook = other.hook_file().hook(|_| std::io::Result::Ok(())).unwrap();
+        assert!(!other.hooks_leave(time) && hook.ask(|()| ()).is_some());
+        drop(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&library)
+                .unwrap(),
+        );
+        assert!(
+            hook.ask(|()| ()).is_none(),
+            "the writer waited for the hook"
+        );
+        let until = crate::clock::now() + time;
+        while !other.hooks_leave(time) && crate::clock::now() < until {}
+        assert!(other.hooks_leave(time) && !other.stands());
+        assert!(other.hook_file().hook(|_| std::io::Result::Ok(())).is_err());
+        // The next look finds the same bytes and times, and hooks the file again.
+        let mut next = pin_as_manifest_object(&library.display().to_string());
+        join_newly_opened(&mut next);
+        let next = next.retain_inventory_target(next.pinned().next().unwrap().id);
+        let next = next.unwrap();
+        assert!(next.stands() && !next.hooks_leave(time) && other.hooks_leave(time));
+        let hook = next.hook_file().hook(|_| std::io::Result::Ok(())).unwrap();
+        assert!(hook.ask(|()| ()).is_some());
 
         given_up.end();
         assert!(given_up.hooks_leave(time), "it has new hooks");

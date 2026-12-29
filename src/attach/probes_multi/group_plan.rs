@@ -270,7 +270,7 @@ pub(in crate::attach) fn retain_counter_multi_leaf(
     program: &'static str,
     sites: &[(u64, u64)],
     slots_by_cookie: &BTreeMap<u64, u32>,
-    attach: impl FnOnce() -> io::Result<OwnedFd>,
+    attach: impl FnOnce() -> io::Result<Hook>,
 ) -> io::Result<()> {
     if sites.is_empty()
         || !matches!(
@@ -353,7 +353,7 @@ pub(in crate::attach) fn group_site_failure(
 
 /// One attached group side: the program, its member slots, and the live
 /// links (one per bisect leaf). Generic over the link handle so the
-/// orchestration unit-tests without fds; production uses `OwnedFd`.
+/// orchestration unit-tests without fds; production uses [`Hook`].
 #[derive(Debug)]
 pub(in crate::attach) struct MultiLinkBundle<T> {
     pub(in crate::attach) program: &'static str,
@@ -366,7 +366,7 @@ pub(in crate::attach) struct MultiLinkBundle<T> {
 pub(in crate::attach) fn publish_kept_multi_bundles(
     links: &mut Vec<RegisteredLink>,
     retained: &mut BTreeMap<u32, RetainedStaticTarget>,
-    bundles: Vec<MultiLinkBundle<OwnedFd>>,
+    bundles: Vec<MultiLinkBundle<Hook>>,
     targets: &[RetainedStaticTarget],
     pairs: &mut pid_continuity::PairBook,
 ) {

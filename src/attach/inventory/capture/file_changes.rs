@@ -7,7 +7,8 @@
 //! - Being read again: the reading is put back. The next one has the same
 //!   absolute counts and more, so nothing is lost and nothing is counted early.
 //! - Changed: the counts read before stay with the file. What came later is
-//!   told apart as [`CallsAfterChange`].
+//!   told apart as [`CallsAfterChange`]. When the hooks left before anybody could
+//!   write, there is nothing later: all counts are of the file.
 
 use super::super::callers::{CallerCountsRead, CallerRowsRead};
 use super::*;
@@ -98,7 +99,8 @@ impl CaptureBook {
     ) {
         let asked = crate::clock::now();
         // Once changed is changed, whatever is asked or answered later.
-        let changed: BTreeSet<u32> = self.changed_objects.iter().map(|one| one.index()).collect();
+        let ended = self.changed_objects.iter().map(|one| one.index());
+        let changed: BTreeSet<u32> = ended.filter(|one| !self.counts_all(*one)).collect();
         let objects: BTreeSet<u32> = rows
             .rows
             .iter()
@@ -171,6 +173,17 @@ impl CaptureBook {
                 unread: self.unread_objects.get(&object).copied(),
             });
         }
+    }
+
+    fn counts_all(&self, object: u32) -> bool {
+        self.all_calls_count.contains(&PinnedObjectId(object))
+    }
+
+    /// To be asked after the files were: a file is not seen changed before this
+    /// is known about it.
+    pub(super) fn note_files_that_count_all(&mut self, targets: &InventoryTargets) {
+        let all = targets.files().filter(|(_, file)| file.all_calls_count());
+        self.all_calls_count.extend(all.map(|(object, _)| object));
     }
 
     /// The file is not proven any more, for good. Told in the batch that finds

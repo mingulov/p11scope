@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use aya::programs::ProgramError;
+use aya::programs::links::FdLink;
 use aya_obj::generated::{bpf_cmd, bpf_link_type};
 use scopekit_elf::ElfAbi;
 
@@ -18,6 +19,7 @@ use super::privileged_tests::{
     task4_emit_link_capability,
 };
 use super::{InventoryLinkIdentity, InventoryState, KernelInventoryLink};
+use crate::attach::links::SingleLink;
 
 #[derive(Default, Debug)]
 pub(super) struct OwnedIds {
@@ -182,9 +184,10 @@ impl OwnedIds {
             };
             ensure!(fds.len() == 1);
             let info = fds[0]
-                .as_aya()
-                .context("a Singles link is an Aya link")?
-                .info()?;
+                .ask(|link: &SingleLink| link.as_one().map(FdLink::info))
+                .flatten()
+                .or_else(|| fds[0].ask(FdLink::info))
+                .context("a Singles link is an Aya link")??;
             ensure!(id_exists(bpf_cmd::BPF_LINK_GET_NEXT_ID, info.id())?);
             self.links.insert(info.id());
             let observed = raw_infos

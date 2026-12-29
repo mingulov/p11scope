@@ -91,7 +91,7 @@ fn counter_keepalive_survives_failed_quarantined_and_abandoned_payloads() {
     );
     healthy.submit(
         vec![(
-            OwnedLink::Multi(vec![owned.into()]).retain_counter(held),
+            OwnedLink::Multi(vec![Hook::unguarded(owned)]).retain_counter(held),
             ProducerProgram::UProbe("p11_counter_bank_entry"),
         )],
         Arc::default(),

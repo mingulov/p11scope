@@ -1,59 +1,49 @@
 
-/// E07 negative control: a deleted provider file retires safely. The mapping
-/// is gone from the namespace, the scan verifies absence, the targets
-/// detach with the refusal as evidence.
+/// A program goes on using a library file that was deleted, as in a package
+/// upgrade, and its calls are true. The hooks stay, also when the scan did not
+/// see everything, and a row names the file that has no path any more.
 #[test]
-fn e07_deleted_provider_file_retires_safely_with_evidence() {
-    const TEST: &str =
-        "discovery::engine::tests::e07_deleted_provider_file_retires_safely_with_evidence";
+fn e07_a_deleted_provider_file_keeps_its_hooks() {
+    const TEST: &str = "discovery::engine::tests::e07_a_deleted_provider_file_keeps_its_hooks";
     if !crate::test_support::isolation::enter(TEST, "e07-deleted-provider-file") {
         return;
     }
     let (provider, mut engine, _, mut loader) = e07_planted();
 
     loader.rescan(&mut engine);
-    assert!(!e07_active_targets(&engine).is_empty());
+    let hooked = e07_active_targets(&engine);
+    assert!(!hooked.is_empty());
 
     std::fs::remove_file(&provider.path).unwrap();
-    let outcome = loader.rescan(&mut engine);
-    assert!(outcome.changed(), "the deleted file detaches its targets");
-    assert!(
-        e07_active_targets(&engine).is_empty(),
-        "unavailable identity retires"
-    );
-    assert!(
-        !engine.publish.counters.object_skips.is_empty(),
-        "the refusal stays explicit evidence"
-    );
+    loader.rescan(&mut engine);
+    assert_eq!(e07_active_targets(&engine), hooked);
+    assert!(!engine.publish.counters.object_skips.is_empty(), "the row");
+    assert!(!engine.budget.charge(u64::MAX), "the budget stops");
+    loader.rescan(&mut engine);
+    assert_eq!(e07_active_targets(&engine), hooked);
+    assert_eq!(loader.session.detached_slots.iter().sum::<usize>(), 0);
 }
 
-/// E07 negative control: retention requires revalidation. An incomplete
-/// rescan over a replaced (deleted) file must NOT retain: the pins no
-/// longer validate, so the stale targets retire.
+/// Other bytes take the hooks out, however little the scan saw.
 #[test]
-fn e07_incomplete_rescan_over_replaced_files_does_not_retain() {
-    const TEST: &str =
-        "discovery::engine::tests::e07_incomplete_rescan_over_replaced_files_does_not_retain";
-    if !crate::test_support::isolation::enter(TEST, "e07-incomplete-replaced") {
+fn e07_incomplete_rescan_takes_the_hooks_out_of_a_file_written_over() {
+    const TEST: &str = "discovery::engine::tests::e07_incomplete_rescan_takes_the_hooks_out_of_a_file_written_over";
+    if !crate::test_support::isolation::enter(TEST, "e07-incomplete-written-over") {
         return;
     }
-    let (provider, mut engine, view_id, mut loader) = e07_planted();
+    use std::os::unix::fs::FileExt as _;
+    let (provider, mut engine, _, mut loader) = e07_planted();
 
     loader.rescan(&mut engine);
     assert!(!e07_active_targets(&engine).is_empty());
 
-    std::fs::remove_file(&provider.path).unwrap();
+    let length = std::fs::metadata(&provider.path).unwrap().len();
+    let mut file = std::fs::OpenOptions::new();
+    let file = file.write(true).open(&provider.path).unwrap();
+    file.write_all_at(b"other", length).unwrap();
     assert!(!engine.budget.charge(u64::MAX), "the budget stops");
-    assert!(
-        !engine.view_pins_unchanged(view_id),
-        "the deleted file fails revalidation"
-    );
     let outcome = loader.rescan(&mut engine);
-    assert!(
-        e07_active_targets(&engine).is_empty(),
-        "failed revalidation must not retain stale targets"
-    );
-    assert!(outcome.changed());
+    assert!(e07_active_targets(&engine).is_empty() && outcome.changed());
 }
 
 /// Late-route pin revalidation: a complete rescan that finds exactly the

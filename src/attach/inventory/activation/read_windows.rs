@@ -100,27 +100,6 @@ pub(super) struct InventoryUsageRead {
     pub(super) deadline_reached: bool,
 }
 
-/// One owned kernel link descriptor: an Aya fd link (a Singles entry or a
-/// lifecycle root) or a raw uprobe-multi link (one attach group's leaf).
-/// Closing either is dropping it.
-pub(in crate::attach::inventory) enum InventoryFd {
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests read it"))]
-    Aya(FdLink),
-    #[expect(dead_code, reason = "held: dropping it detaches the link")]
-    Multi(OwnedFd),
-}
-
-impl InventoryFd {
-    /// The Aya link, for link-info inspection (Singles and roots).
-    #[cfg(test)]
-    pub(in crate::attach::inventory) fn as_aya(&self) -> Option<&FdLink> {
-        match self {
-            InventoryFd::Aya(link) => Some(link),
-            InventoryFd::Multi(_) => None,
-        }
-    }
-}
-
 #[derive(Debug, Default, Clone)]
 pub(in crate::attach::inventory) struct InventoryHealthSnapshot {
     pub(in crate::attach::inventory) discovery_counters: Option<[u64; 5]>,

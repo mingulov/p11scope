@@ -70,28 +70,20 @@ fn empty_quarantine_admits_everything() {
         .expect("diagnostics admit with no failures");
 }
 
-/// A dummy aya uprobe link id for identity-projection tests. Never
-/// attached; only `DetachQuarantine::of_link` (which ignores the id)
-/// reads these links, plus one privileged probe that detaches one as
-/// an unknown-id lookup (a userspace table miss, no kernel call).
-/// SAFETY: `UProbeLinkId` (aya 0.14.0-p2) is a plain id value: nested
-/// enums over `RawFd` integers, no `Drop`, no kernel ownership. All-zero
-/// bytes select each enum's first variant (`One`/`FdLinkId`) with fd 0,
-/// a valid (if meaningless) value that is safe to create, match, and
-/// drop. These dummies never reach real attach/detach.
-fn dummy_uprobe_link_id() -> UProbeLinkId {
-    unsafe { std::mem::MaybeUninit::<UProbeLinkId>::zeroed().assume_init() }
+/// For tests that never look at the hook itself.
+fn dummy_hook() -> Hook {
+    Hook::unguarded(())
 }
 
-/// A dummy aya raw-tracepoint link id, same contract as
-/// [`dummy_uprobe_link_id`]: `RawTracePointLinkId` wraps `FdLinkId`
-/// (`RawFd`), so all-zero bytes are the valid id 0.
+/// A dummy aya raw-tracepoint link id. Never attached; only
+/// `DetachQuarantine::of_link`, which ignores the id, reads these links. SAFETY:
+/// a plain id value without `Drop` or kernel ownership.
 fn dummy_raw_link_id() -> RawTracePointLinkId {
     unsafe { std::mem::MaybeUninit::<RawTracePointLinkId>::zeroed().assume_init() }
 }
 
 /// A dummy aya btf-tracepoint link id, same contract as
-/// [`dummy_uprobe_link_id`]: `BtfTracePointLinkId` wraps `FdLinkId`
+/// [`dummy_raw_link_id`]: `BtfTracePointLinkId` wraps `FdLinkId`
 /// (`RawFd`), so all-zero bytes are the valid id 0.
 fn dummy_btf_link_id() -> BtfTracePointLinkId {
     unsafe { std::mem::MaybeUninit::<BtfTracePointLinkId>::zeroed().assume_init() }
@@ -102,7 +94,7 @@ fn quarantine_of_link_maps_a_single_uprobe_to_its_slot() {
     let link = RegisteredLink::UProbe {
         program: "p11_return",
         slot: 7,
-        id: dummy_uprobe_link_id(),
+        hook: dummy_hook(),
         registration: None,
     };
     assert_eq!(
@@ -180,7 +172,7 @@ fn revival_detached_from_skips_a_covered_slot() {
     let link = RegisteredLink::UProbe {
         program: "p11_return",
         slot: 0,
-        id: dummy_uprobe_link_id(),
+        hook: dummy_hook(),
         registration: None,
     };
     let retired: std::collections::BTreeSet<usize> = std::collections::BTreeSet::from([0, 1]);
@@ -203,7 +195,7 @@ fn quarantine_of_link_maps_a_dynamic_hook_to_its_identity() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: Some(HookAbi::FunctionList),
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     assert_eq!(
         DetachQuarantine::of_link(&link),
@@ -222,8 +214,7 @@ fn quarantine_of_link_maps_a_dynamic_hook_to_its_identity() {
 /// identity.
 #[test]
 fn quarantine_of_link_ignores_the_dynamic_link_id_variant() {
-    use super::IndividualLinkId;
-    let multi_fd = || -> std::os::fd::OwnedFd { std::fs::File::open("/dev/null").unwrap().into() };
+    use super::IndividualHook;
     let perf = RegisteredLink::DynamicUProbe {
         program: "dl_debug_state",
         context: LoaderContextId::from_case_id(0),
@@ -231,7 +222,7 @@ fn quarantine_of_link_ignores_the_dynamic_link_id_variant() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: None,
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     let multi = RegisteredLink::DynamicUProbe {
         program: "dl_debug_state",
@@ -240,7 +231,7 @@ fn quarantine_of_link_ignores_the_dynamic_link_id_variant() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: None,
-        id: IndividualLinkId::Multi(multi_fd()),
+        hook: IndividualHook::Multi(dummy_hook()),
     };
     assert_eq!(
         DetachQuarantine::of_link(&perf),
@@ -262,7 +253,7 @@ fn quarantine_of_link_shares_one_identity_across_loader_and_export_programs() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: None,
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     let export = RegisteredLink::DynamicUProbe {
         program: "function_list_return",
@@ -271,7 +262,7 @@ fn quarantine_of_link_shares_one_identity_across_loader_and_export_programs() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: Some(HookAbi::FunctionList),
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     assert_eq!(
         DetachQuarantine::of_link(&loader),
@@ -283,7 +274,7 @@ fn quarantine_of_link_shares_one_identity_across_loader_and_export_programs() {
 fn quarantine_of_link_maps_unattributed_links_globally() {
     let diagnostic = RegisteredLink::DiagnosticUProbe {
         program: "p11_entry",
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     let raw = RegisteredLink::RawTracePoint {
         program: "sched_process_exec",
@@ -360,7 +351,7 @@ fn quarantine_record_then_partition_refuses_only_the_failed_slot() {
     let link = RegisteredLink::UProbe {
         program: "p11_return",
         slot: 7,
-        id: dummy_uprobe_link_id(),
+        hook: dummy_hook(),
         registration: None,
     };
     let keys = DetachQuarantine::of_link(&link);
@@ -398,7 +389,7 @@ fn quarantine_record_then_admit_refuses_only_the_failed_dynamic_hook() {
         file_offset: 0x1000,
         cookie: 0x5555,
         abi: None,
-        id: IndividualLinkId::Perf(dummy_uprobe_link_id()),
+        hook: IndividualHook::Perf(dummy_hook()),
     };
     let keys = DetachQuarantine::of_link(&link);
     let mut quarantine = std::collections::BTreeSet::new();

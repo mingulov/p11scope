@@ -301,8 +301,9 @@ fn read_asking(
 ) -> (Vec<(u32, u64)>, Vec<u64>) {
     let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
-    let ask = |objects: &BTreeSet<u32>, until| {
-        let answer = |one: &u32| (*one, held[one].file_answer_until(until).unwrap());
+    let ask = |objects: &BTreeSet<u32>, until: Instant| {
+        let left = until.saturating_duration_since(Instant::now());
+        let answer = |one: &u32| (*one, held[one].answer_for_calls(left).unwrap());
         objects.iter().map(answer).collect()
     };
     read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &ask);
@@ -349,6 +350,40 @@ fn calls_count_again_after_a_noticed_change_was_undone() {
     assert_eq!(read, (vec![(1, 1)], vec![6]));
     let read = read_asking(&mut harness.book, &mut rows, &held);
     assert_eq!(read, (vec![], vec![]));
+}
+
+/// Calls that were not read yet when somebody opened the library for writing: the
+/// hooks left before he wrote, so all of them are in the row of the old file.
+#[test]
+fn calls_before_a_write_count_also_when_they_are_read_after_it() {
+    for is_told_first in [false, true] {
+        let mut fixture = SetFixture::new(16);
+        let mut harness = Harness::new(16, None);
+        let mut rows = FakeRows::default();
+        let mut held = HeldTargets::new();
+        let delta = fixture.pass("lib.so", 2);
+        hook(&mut harness, &mut held, &fixture, delta);
+        rows.insert(key(1, 0), Some(value(40, 0)));
+        let read = read_asking(&mut harness.book, &mut rows, &held);
+        assert_eq!(read, (vec![(0, 1)], vec![]));
+
+        let target = &held[&0];
+        let _hook = target.hook_file().hook(|_| std::io::Result::Ok(())).unwrap();
+        set_count(&mut rows, 1, 5);
+        std::thread::sleep(Duration::from_millis(40));
+        std::fs::write(&fixture.paths[0], "other bytes, and more of them").unwrap();
+        if is_told_first {
+            let (checked, _) = harness.targets.recheck(None, |_| false, Instant::now());
+            assert_eq!(checked, [(PinnedObjectId(0), Ok(FileAnswer::Changed))]);
+            let object = harness.book.published[&0];
+            harness.book.changed_objects.insert(object);
+        }
+        harness.book.note_files_that_count_all(&harness.targets);
+        let read = read_asking(&mut harness.book, &mut rows, &held);
+        assert_eq!(read, (vec![(0, 5)], vec![]), "{is_told_first}");
+        harness.take_hooks_off();
+        assert!(!harness.book.stuck_hooks);
+    }
 }
 
 impl Harness {

@@ -38,7 +38,7 @@ impl CollectedRetirementFixture {
                     program: "p11_return",
                     fds,
                     ..
-                } => Some(fds[0].as_raw_fd()),
+                } => Some(fds[0].ask(File::as_raw_fd).unwrap()),
                 _ => None,
             })
             .unwrap()

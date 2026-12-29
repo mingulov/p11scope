@@ -18,10 +18,9 @@ pub(in crate::attach::inventory) struct RetiredInventory {
 #[must_use]
 pub(in crate::attach::inventory) struct RetiringInventory {
     pub(super) state: Option<InventoryState>,
-    pub(super) job: Option<RetirementJob<Vec<InventoryFd>>>,
-    pub(super) unstarted: Option<RetirementWork<Vec<InventoryFd>>>,
-    pub(super) empty_worker:
-        Option<std::thread::JoinHandle<Option<RetirementWork<Vec<InventoryFd>>>>>,
+    pub(super) job: Option<RetirementJob<Vec<Hook>>>,
+    pub(super) unstarted: Option<RetirementWork<Vec<Hook>>>,
+    pub(super) empty_worker: Option<std::thread::JoinHandle<Option<RetirementWork<Vec<Hook>>>>>,
     pub(super) cleanup: Option<InventoryCleanupReceipt>,
     pub(super) control_error: Option<String>,
     /// Keymeta Task 7 (spec §17.4): the bounded INFO_START scrub
@@ -42,7 +41,7 @@ impl RetiringInventory {
 
     pub(super) fn begin_with_close(
         mut state: InventoryState,
-        close: impl Fn(&mut Vec<InventoryFd>) -> Result<()> + Send + Sync + 'static,
+        close: impl Fn(&mut Vec<Hook>) -> Result<()> + Send + Sync + 'static,
     ) -> Self {
         let work = state.take_retirement_work();
         let mut retiring = Self {

@@ -7,7 +7,7 @@ fn counter_bank_multi_refuses_partial_published_rebuild() {
         .map(|program| RegisteredLink::MultiUProbe {
             program,
             slots: vec![0, 1],
-            fds: vec![tempfile::tempfile().unwrap().into()],
+            fds: vec![Hook::unguarded(tempfile::tempfile().unwrap())],
             registration: pairs.register(),
         })
         .collect();
@@ -16,7 +16,7 @@ fn counter_bank_multi_refuses_partial_published_rebuild() {
         .flat_map(|link| match link {
             RegisteredLink::MultiUProbe { fds, .. } => fds
                 .iter()
-                .map(std::os::fd::AsRawFd::as_raw_fd)
+                .map(|hook| hook.ask(|file: &std::fs::File| std::os::fd::AsRawFd::as_raw_fd(file)).unwrap())
                 .collect::<Vec<_>>(),
             _ => unreachable!(),
         })
@@ -599,7 +599,7 @@ fn static_sides_stride_agrees_with_the_side_set() {
     let multi = |program: &'static str, slots: Vec<u32>| RegisteredLink::MultiUProbe {
         program,
         slots,
-        fds: vec![File::open("/dev/null").unwrap().into()],
+        fds: vec![Hook::unguarded(File::open("/dev/null").unwrap())],
         registration: None,
     };
     let links = vec![
@@ -608,19 +608,19 @@ fn static_sides_stride_agrees_with_the_side_set() {
         RegisteredLink::UProbe {
             program: "p11_entry",
             slot: 200,
-            id: dummy_uprobe_link_id(),
+            hook: dummy_hook(),
             registration: None,
         },
         RegisteredLink::UProbe {
             program: "p11_return",
             slot: 200,
-            id: dummy_uprobe_link_id(),
+            hook: dummy_hook(),
             registration: None,
         },
         RegisteredLink::UProbe {
             program: "p11_entry",
             slot: 201,
-            id: dummy_uprobe_link_id(),
+            hook: dummy_hook(),
             registration: None,
         },
     ];
@@ -680,7 +680,7 @@ fn pid_continuity_attach_start_precedes_first_return_and_completion() {
                 calls.borrow_mut().push((program, slot.index));
                 links.push(RegisteredLink::MultiUProbe {
                     program, slots: vec![slot.index],
-                    fds: vec![File::open("/dev/null")?.into()], registration: pairs.register(),
+                    fds: vec![Hook::unguarded(File::open("/dev/null")?)], registration: pairs.register(),
                 });
                 Ok(())
             }), |_| Some(55)).unwrap();

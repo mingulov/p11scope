@@ -310,7 +310,7 @@ pub(super) fn retry_info_returns<I: InventoryLinkIo>(
                 };
                 let attached = io.attach_return_group(InventoryGroupRequest {
                     program: "p11_info_return",
-                    path: &hook.path(),
+                    file: &hook,
                     sites: &staged_points,
                 });
                 let attached = attached

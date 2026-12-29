@@ -25,6 +25,7 @@ pub(super) use self::question::KERNEL_NOT_ASKED;
 use self::question::{
     Question, first_of_each, may_be_one_file, numbers_leave_it_open, taken_for_one_row,
 };
+use super::hook_file::HooksLeft;
 use super::*;
 use crate::discovery::instances::MappedFileIdentity;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,6 +159,7 @@ struct Known {
     first: OnceLock<(MappingFileKey, u64, Pin)>,
     /// The kernel said that two of the names are one file.
     joined: AtomicBool,
+    left: HooksLeft,
 }
 
 impl Names {
@@ -185,6 +187,10 @@ impl Names {
                 .iter()
                 .any(|other| name.same_as(other) && name.mapping == other.mapping)
         })
+    }
+
+    pub(super) fn left(&self) -> &HooksLeft {
+        &self.0.left
     }
 
     pub(crate) fn are_several(&self) -> bool {
@@ -253,6 +259,9 @@ impl Entry {
         own: FileAnswer,
         ask: impl Fn(&Name) -> Result<FileAnswer, String>,
     ) -> FileAnswer {
+        if self.names.have_no_hooks() {
+            return FileAnswer::Changed;
+        }
         if own == FileAnswer::Proven || !self.has_names() {
             return own;
         }
@@ -481,13 +490,20 @@ impl Entry {
         self.names.0.first.get().copied().unwrap_or(own)
     }
 
+    /// Whether the object can be found to be the same as another one: not without
+    /// its bytes, and not after its hooks had to leave.
+    pub(super) fn can_have_names(&self) -> bool {
+        !self.sha256.is_empty() && !self.names.have_no_hooks()
+    }
+
     pub(super) fn has_names(&self) -> bool {
         self.names.are_several()
     }
 
     /// Takes over every name of `other`, which is the same file.
     pub(super) fn take_names(&self, other: &Entry) {
-        if self.names.is(&other.names) {
+        let can_have = self.can_have_names() && other.can_have_names();
+        if !can_have || self.names.is(&other.names) {
             return;
         }
         self.names.add(Name::of(self));
@@ -772,12 +788,15 @@ impl Candidate {
 }
 
 impl Seen {
+    /// The files with these bytes, but none that the hooks had to leave: when it
+    /// is opened again it is a new file, also if nothing was written into it.
     fn known(&mut self, sha256: &str) -> Vec<Names> {
         self.known.retain(|(_, names)| names.strong_count() > 0);
         self.known
             .iter()
             .filter(|(digest, _)| digest == sha256)
             .filter_map(|(_, names)| names.upgrade().map(Names))
+            .filter(|names| !names.have_no_hooks())
             .collect()
     }
 
@@ -820,7 +839,7 @@ impl Seen {
 /// opened file, and those that the kernel says are the same.
 fn name_objects(pinned: &mut PinnedObjects) -> Rows {
     for entry in pinned.by_id.values_mut() {
-        if entry.sha256.is_empty() {
+        if !entry.can_have_names() {
             continue;
         }
         let known = with_seen(|seen| seen.known(&entry.sha256));
@@ -868,7 +887,7 @@ fn name_objects(pinned: &mut PinnedObjects) -> Rows {
         }
     }
     for entry in pinned.by_id.values() {
-        if entry.sha256.is_empty() {
+        if !entry.can_have_names() {
             continue;
         }
         if entry.names.list().is_empty() {

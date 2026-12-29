@@ -219,7 +219,7 @@ impl super::Entry {
     pub(super) fn answer_for_hooks(&self, time: Duration) -> FileAnswer {
         match self.ask_bytes(time) {
             Ok(FileAnswer::Proven) => FileAnswer::Proven,
-            Ok(answer) if !self.pre_copy_up => answer,
+            Ok(answer) if !self.pre_copy_up || self.names.have_no_hooks() => answer,
             Ok(_) | Err(_) => FileAnswer::Unreadable,
         }
     }
@@ -293,6 +293,13 @@ impl FileProof {
     /// Whether the file is known to be changed, or not readable, for good.
     pub(super) fn is_lost(&self) -> bool {
         self.standing().lost.is_some()
+    }
+
+    /// The file is a changed one for good.
+    pub(super) fn lose(&self) {
+        let mut standing = self.standing();
+        standing.lost = Some(FileAnswer::Changed);
+        standing.reading = None;
     }
 
     /// Whether two openings stand on the same metadata.

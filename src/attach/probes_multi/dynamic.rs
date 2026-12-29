@@ -123,31 +123,37 @@ pub(in crate::attach) fn multi_prog_fd(ebpf: &mut Ebpf, program: &'static str) -
     Ok(fd.as_fd().as_raw_fd())
 }
 
-/// One dynamic (loader/export) hook through an uprobe-multi link: the
-/// target pid filters the link (exact only where [`dynamic_multi_links`]
-/// said the filter is proven), one offset, the hook cookie. The program
-/// must have loaded with the multi flag; preparation and every dynamic
-/// attach read the same `dynamic_multi` decision, so they cannot disagree.
-/// The pid must be non-zero (both callers refuse zero first, as the perf
-/// path always has); `attach_group` asserts it.
-pub(in crate::attach) fn dynamic_multi_attach(
+/// One dynamic (loader/export) hook at `(file offset, cookie)`. With `multi` it
+/// is a uprobe-multi link whose pid filter is exact only where
+/// [`dynamic_multi_links`] said that the filter is proven; the program must have
+/// loaded with the multi flag. Preparation and every dynamic attach read the
+/// same `dynamic_multi` decision, so they cannot disagree.
+pub(in crate::attach) fn dynamic_attach(
     ebpf: &mut Ebpf,
+    multi: bool,
     program: &'static str,
-    pid: u32,
-    path: &Path,
-    file_offset: u64,
-    cookie: u64,
+    scope: UProbeScope,
+    file: &HookFile,
+    (file_offset, cookie): (u64, u64),
     is_return: bool,
-) -> Result<OwnedFd> {
-    let prog_fd = multi_prog_fd(ebpf, program)?;
-    Ok(attach_group(
-        prog_fd,
-        pid,
-        path,
-        std::slice::from_ref(&file_offset),
-        std::slice::from_ref(&cookie),
-        is_return,
-    )?)
+) -> Result<IndividualHook> {
+    if multi {
+        let prog_fd = multi_prog_fd(ebpf, program)?;
+        let pid = multi_link_pid(scope);
+        let hook = file
+            .hook(|path| attach_group(prog_fd, pid, path, &[file_offset], &[cookie], is_return))?;
+        return Ok(IndividualHook::Multi(hook));
+    }
+    let probe: &mut UProbe = ebpf
+        .program_mut(program)
+        .with_context(|| format!("program {program} missing from object"))?
+        .try_into()?;
+    let point = UProbeAttachPoint {
+        location: UProbeAttachLocation::AbsoluteOffset(file_offset),
+        cookie: Some(cookie),
+    };
+    let hook = file.hook(|path| attach_single(probe, point, path, scope))?;
+    Ok(IndividualHook::Perf(hook))
 }
 
 /// PID filter for a uprobe-multi `link_create` (DR-CLASSIC-PID0): the
@@ -202,7 +208,6 @@ impl Session {
         let hook_file = objects
             .hook_file(object)
             .map_err(|error| DynamicLoaderAttachFailure::Registry(anyhow!(error)))?;
-        let path = hook_file.path();
         let program = "dl_debug_state";
         // Presence and type are checked once for both mechanisms, with the
         // same errors as before: only a kernel refusal degrades the
@@ -222,62 +227,25 @@ impl Session {
         if pid == 0 {
             return Err(DynamicLoaderAttachFailure::InvalidPid);
         }
-        let id = if self.setup.dynamic_multi() {
-            let fd = record_dynamic_attach_with(
-                &mut self.ebpf,
-                &mut self.dynamic_attach_evidence,
-                true,
-                |ebpf| dynamic_multi_attach(ebpf, program, pid, &path, file_offset, cookie, false),
-            )
-            .map_err(|error| {
-                DynamicLoaderAttachFailure::KernelUnavailable(anyhow!(
-                    "{program} at object {object:?}+{file_offset:#x}: {error:#}"
-                ))
-            })?;
-            IndividualLinkId::Multi(fd)
-        } else {
-            let point = UProbeAttachPoint {
-                location: UProbeAttachLocation::AbsoluteOffset(file_offset),
-                cookie: Some(cookie),
-            };
-            let probe: &mut UProbe = self
-                .ebpf
-                .program_mut(program)
-                .ok_or(DynamicLoaderAttachFailure::ProgramMissing)?
-                .try_into()
-                .map_err(|error| {
-                    DynamicLoaderAttachFailure::ProgramType(anyhow::Error::from(error))
-                })?;
-            let scope = UProbeScope::OneProcess(
-                std::num::NonZeroU32::new(pid).ok_or(DynamicLoaderAttachFailure::InvalidPid)?,
-            );
-            let id = record_dynamic_attach_with(
-                probe,
-                &mut self.dynamic_attach_evidence,
-                false,
-                |probe| probe.attach([point], &path, scope),
-            )
-            .map_err(|error| {
-                DynamicLoaderAttachFailure::KernelUnavailable(anyhow!(
-                    "{program} at object {object:?}+{file_offset:#x}: {}",
-                    error_chain(&error)
-                ))
-            })?;
-            IndividualLinkId::Perf(id)
-        };
-        if let Err(changed) = hook_file.check() {
-            self.unhook(
-                program,
-                id,
-                DetachQuarantine::Dynamic {
-                    context: context.get(),
-                    object,
-                    file_offset,
-                    cookie,
-                },
-            );
-            return Err(DynamicLoaderAttachFailure::Provenance(changed.into()));
-        }
+        let multi = self.setup.dynamic_multi();
+        let scope = UProbeScope::OneProcess(
+            std::num::NonZeroU32::new(pid).ok_or(DynamicLoaderAttachFailure::InvalidPid)?,
+        );
+        let hook = record_dynamic_attach_with(
+            &mut self.ebpf,
+            &mut self.dynamic_attach_evidence,
+            multi,
+            |ebpf| {
+                let point = (file_offset, cookie);
+                dynamic_attach(ebpf, multi, program, scope, &hook_file, point, false)
+            },
+        )
+        .map_err(|error| match hook_file.check() {
+            Err(changed) => DynamicLoaderAttachFailure::Provenance(changed.into()),
+            Ok(()) => DynamicLoaderAttachFailure::KernelUnavailable(anyhow!(
+                "{program} at object {object:?}+{file_offset:#x}: {error:#}"
+            )),
+        })?;
         self.book.adopt([RegisteredLink::DynamicUProbe {
             program,
             context,
@@ -285,28 +253,9 @@ impl Session {
             file_offset,
             cookie,
             abi: None,
-            id,
+            hook,
         }]);
         Ok(true)
-    }
-
-    /// Takes back a hook that is not registered yet.
-    fn unhook(&mut self, program: &'static str, id: IndividualLinkId, key: DetachQuarantine) {
-        let IndividualLinkId::Perf(id) = id else {
-            // A multi link detaches by drop.
-            return;
-        };
-        let detached = self
-            .ebpf
-            .program_mut(program)
-            .with_context(|| format!("program {program} missing during detach"))
-            .and_then(|program| {
-                let probe: &mut UProbe = program.try_into()?;
-                probe.detach(id).map_err(Into::into)
-            });
-        if let Err(error) = detached {
-            self.record_detach_failure(vec![key], format!("detaching {program}: {error:#}"));
-        }
     }
 
     pub(crate) fn attach_dynamic_export(
@@ -339,126 +288,46 @@ impl Session {
         stopped_attachment_admission(self.mutation_stopped(), "dynamic")?;
         self.admit_dynamic(context.get(), object, file_offset, cookie)?;
         let hook_file = objects.hook_file(object).map_err(anyhow::Error::msg)?;
-        let path = hook_file.path();
         if pid == 0 {
             bail!("dynamic export PID must be non-zero");
         }
-        let point = || UProbeAttachPoint {
-            location: UProbeAttachLocation::AbsoluteOffset(file_offset),
-            cookie: Some(cookie),
-        };
         let scope = UProbeScope::OneProcess(
             std::num::NonZeroU32::new(pid).context("dynamic export PID must be non-zero")?,
         );
-        let dynamic_multi = self.setup.dynamic_multi();
-        let mut partial_detach_failures = Vec::new();
-        let outcome = attach_dynamic_export_with(
+        let multi = self.setup.dynamic_multi();
+        let (entry, return_) = attach_dynamic_export_with(
             &mut self.ebpf,
             &mut self.dynamic_attach_evidence,
-            dynamic_multi,
+            multi,
             |ebpf, is_return| {
                 let program = if is_return {
                     return_program
                 } else {
                     entry_program
                 };
-                if dynamic_multi {
-                    return dynamic_multi_attach(
-                        ebpf,
+                let point = (file_offset, cookie);
+                dynamic_attach(ebpf, multi, program, scope, &hook_file, point, is_return)
+                    .with_context(|| format!("{program} at object {object:?}+{file_offset:#x}"))
+            },
+            // Detach is drop.
+            |_, return_| drop(return_),
+        )?;
+        // Register entry first so selective and terminal drains stop new state
+        // before removing the matching return consumer.
+        self.book
+            .adopt(
+                [(entry_program, entry), (return_program, return_)].map(|(program, hook)| {
+                    RegisteredLink::DynamicUProbe {
                         program,
-                        pid,
-                        &path,
-                        file_offset,
-                        cookie,
-                        is_return,
-                    )
-                    .map(IndividualLinkId::Multi)
-                    .map_err(|error| {
-                        anyhow!("{program} at object {object:?}+{file_offset:#x}: {error:#}")
-                    });
-                }
-                let probe: &mut UProbe = ebpf
-                    .program_mut(program)
-                    .with_context(|| format!("program {program} missing from object"))?
-                    .try_into()?;
-                probe
-                    .attach([point()], &path, scope)
-                    .map(IndividualLinkId::Perf)
-                    .map_err(|error| {
-                        anyhow!(
-                            "{program} at object {:?}+{file_offset:#x}: {}",
-                            object,
-                            error_chain(&error)
-                        )
-                    })
-            },
-            |ebpf, return_id| {
-                match return_id {
-                    IndividualLinkId::Perf(return_id) => {
-                        let result = ebpf
-                            .program_mut(return_program)
-                            .with_context(|| {
-                                format!("program {return_program} missing during partial detach")
-                            })
-                            .and_then(|program| {
-                                let probe: &mut UProbe = program.try_into()?;
-                                probe.detach(return_id).map_err(Into::into)
-                            });
-                        if let Err(error) = result {
-                            partial_detach_failures
-                                .push(format!("detaching partial {return_program}: {error:#}"));
-                        }
-                    }
-                    // A multi link detaches by drop.
-                    IndividualLinkId::Multi(fd) => drop(fd),
-                }
-            },
-        );
-        // A failed partial detach quarantines this hook's own identity,
-        // recorded before the outcome propagates so the failure is kept
-        // even when the attach itself fails too.
-        for message in partial_detach_failures {
-            self.record_detach_failure(
-                vec![DetachQuarantine::Dynamic {
-                    context: context.get(),
-                    object,
-                    file_offset,
-                    cookie,
-                }],
-                message,
-            );
-        }
-        let (entry_id, return_id) = outcome?;
-        if let Err(changed) = hook_file.check() {
-            for (program, id) in [(entry_program, entry_id), (return_program, return_id)] {
-                self.unhook(
-                    program,
-                    id,
-                    DetachQuarantine::Dynamic {
-                        context: context.get(),
+                        context,
                         object,
                         file_offset,
                         cookie,
-                    },
-                );
-            }
-            return Err(changed.into());
-        }
-        // Register entry first so selective and terminal drains stop new state
-        // before removing the matching return consumer.
-        self.book.adopt(
-            [(entry_program, entry_id), (return_program, return_id)].map(|(program, id)| {
-                RegisteredLink::DynamicUProbe {
-                    program,
-                    context,
-                    object,
-                    file_offset,
-                    cookie,
-                    abi: Some(abi),
-                    id,
-                }
-            }),
-        );
+                        abi: Some(abi),
+                        hook,
+                    }
+                }),
+            );
         Ok((true, monotonic_ns()))
     }
 

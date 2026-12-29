@@ -40,6 +40,9 @@ pub const CAP_SYS_PTRACE_BIT: u32 = 19;
 /// `CAP_SYS_ADMIN` (`linux/capability.h`): only the per-probe singles
 /// fallback still needs it (paranoid 3+). Never in the file set.
 pub const CAP_SYS_ADMIN_BIT: u32 = 21;
+/// `CAP_LEASE` (`linux/capability.h`): a lease on a file of another user, to
+/// hear of a write before it happens.
+pub const CAP_LEASE_BIT: u32 = 28;
 /// `CAP_PERFMON` (`linux/capability.h`): the BPF/perf half of program load.
 pub const CAP_PERFMON_BIT: u32 = 38;
 /// `CAP_BPF` (`linux/capability.h`): load BPF programs and attach links.

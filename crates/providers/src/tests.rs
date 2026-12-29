@@ -317,3 +317,18 @@ fn two_files_have_one_relation() {
         }
     }
 }
+
+/// Not for new times, not for a file nobody can read, and also when the bytes of
+/// a file that was given up are right.
+#[test]
+fn hooks_leave_for_other_bytes_and_when_they_were_given_up() {
+    use FileAnswer::{Changed, Proven, Reading, Unreadable};
+    for bytes in [Proven, Reading, Unreadable] {
+        assert!(!hooks_leave(bytes, Hooks::Count), "{bytes:?}");
+        assert!(!hooks_leave(bytes, Hooks::Stopped), "{bytes:?}");
+        assert!(hooks_leave(bytes, Hooks::Ended), "{bytes:?}");
+    }
+    for hooks in [Hooks::Count, Hooks::Stopped, Hooks::Ended] {
+        assert!(hooks_leave(Changed, hooks), "{hooks:?}");
+    }
+}

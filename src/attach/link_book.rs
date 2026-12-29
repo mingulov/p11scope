@@ -86,7 +86,7 @@ impl LinkBook {
         program: &'static str,
         sites: &[(u64, u64)],
         slots_by_cookie: &BTreeMap<u64, u32>,
-        attach: impl FnOnce() -> io::Result<OwnedFd>,
+        attach: impl FnOnce() -> io::Result<Hook>,
     ) -> io::Result<()> {
         retain_counter_multi_leaf(
             self.links.change(),
@@ -146,7 +146,7 @@ impl LinkBook {
     pub(super) fn publish_kept(
         &mut self,
         _: &MayComeIn,
-        bundles: Vec<MultiLinkBundle<OwnedFd>>,
+        bundles: Vec<MultiLinkBundle<Hook>>,
         members: &[RetainedStaticTarget],
     ) {
         publish_kept_multi_bundles(

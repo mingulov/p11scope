@@ -18,14 +18,52 @@ pub(crate) enum ProbeSide {
     Entry,
 }
 
-/// How one individually attached (dynamic loader/export, diagnostic)
-/// hook is linked: a perf `uprobe` in aya's link table, or a raw
-/// uprobe-multi link fd outside it. The program, hook identity and
-/// registry handling are identical; only the link lifetime differs (aya
-/// detach vs drop).
-pub(super) enum IndividualLinkId {
-    Perf(UProbeLinkId),
-    Multi(OwnedFd),
+/// How one individually attached (dynamic loader/export, diagnostic) hook is
+/// linked: through a perf event or a uprobe-multi link.
+pub(super) enum IndividualHook {
+    Perf(Hook),
+    Multi(Hook),
+}
+
+impl IndividualHook {
+    fn into_owned(self) -> OwnedLink {
+        match self {
+            Self::Perf(hook) => OwnedLink::Single(hook),
+            Self::Multi(hook) => OwnedLink::Multi(vec![hook]),
+        }
+    }
+}
+
+/// What keeps one probe that Aya set through a perf event.
+pub(in crate::attach) enum SingleLink {
+    Fds(Vec<FdLink>),
+    /// Aya's own form for kernels without links for perf events.
+    Perf(#[expect(dead_code, reason = "held: dropping it detaches the probe")] UProbeLink),
+}
+
+impl SingleLink {
+    /// The descriptor, where it is one.
+    pub(in crate::attach) fn as_one(&self) -> Option<&FdLink> {
+        match self {
+            Self::Fds(links) => links.first().filter(|_| links.len() == 1),
+            Self::Perf(_) => None,
+        }
+    }
+}
+
+/// Sets one probe and takes it out of Aya's table, so that it can be closed
+/// without Aya.
+pub(in crate::attach) fn attach_single(
+    probe: &mut UProbe,
+    point: UProbeAttachPoint<'_>,
+    path: &Path,
+    scope: UProbeScope,
+) -> std::result::Result<SingleLink, aya::programs::ProgramError> {
+    let id = probe.attach([point], path, scope)?;
+    Ok(match probe.take_link(id)?.into_fd_links() {
+        Ok(links) => SingleLink::Fds(links),
+        Err(link) => SingleLink::Perf(link),
+    })
 }
 
 /// The links a session owns, with a revision that moves on every change. A
@@ -70,7 +108,7 @@ pub(super) enum RegisteredLink {
     UProbe {
         program: &'static str,
         slot: u32,
-        id: UProbeLinkId,
+        hook: Hook,
         registration: Option<pid_continuity::RegistrationId>,
     },
     /// One attached multi group side outside Aya's link table: the
@@ -79,7 +117,7 @@ pub(super) enum RegisteredLink {
     MultiUProbe {
         program: &'static str,
         slots: Vec<u32>,
-        fds: Vec<OwnedFd>,
+        fds: Vec<Hook>,
         registration: Option<pid_continuity::RegistrationId>,
     },
     RawTracePoint {
@@ -92,7 +130,7 @@ pub(super) enum RegisteredLink {
     },
     DiagnosticUProbe {
         program: &'static str,
-        id: IndividualLinkId,
+        hook: IndividualHook,
     },
     DynamicUProbe {
         program: &'static str,
@@ -101,7 +139,7 @@ pub(super) enum RegisteredLink {
         file_offset: u64,
         cookie: u64,
         abi: Option<HookAbi>,
-        id: IndividualLinkId,
+        hook: IndividualHook,
     },
 }
 
@@ -378,52 +416,24 @@ pub(crate) fn is_pinned_provider_changed(error: &anyhow::Error) -> bool {
     })
 }
 
-/// One static original transfers as one owning payload. Keep the native
-/// legacy perf representation intact instead of flattening per-CPU leaves.
-pub(super) fn take_collected_owned_link(
-    ebpf: &mut Ebpf,
-    original: RegisteredLink,
-) -> Result<OwnedLink> {
+/// One static original transfers as one owning payload.
+pub(super) fn take_collected_owned_link(original: RegisteredLink) -> Result<OwnedLink> {
     match original {
         RegisteredLink::MultiUProbe { fds, .. } => Ok(OwnedLink::Multi(fds)),
-        RegisteredLink::UProbe { program, id, .. } => {
-            let probe: &mut UProbe = ebpf
-                .program_mut(program)
-                .with_context(|| format!("program {program} missing during collected transfer"))?
-                .try_into()?;
-            Ok(OwnedLink::Probe(probe.take_link(id).with_context(
-                || format!("transferring original {program}"),
-            )?))
-        }
+        RegisteredLink::UProbe { hook, .. } => Ok(OwnedLink::Single(hook)),
         _ => bail!("collected retirement cannot transfer a nonstatic registration"),
     }
 }
 
-/// Move one registered link out of Aya into worker-owned values, without
-/// closing anything: singles become `FdLink`s via `take_link` plus
-/// `into_fd_links()` (Inventory precedent `activation.rs:433-466`), multis
-/// move their fds. A single uprobe id can expand to several `FdLink`s.
-/// A link that is not fd-backed detaches synchronously on drop instead
-/// and still counts as closed. On the normal detach path the transfer
-/// runs after publication, never before a held child's resume; the
-/// `Drop` fallback reuses this transfer best-effort and offers no
+/// Moves one registered link into values that a worker owns, without closing
+/// anything. The tracepoints come out of Aya's table; hooks are outside it. On
+/// the normal detach path the transfer runs after publication, never before a
+/// held child's resume; the `Drop` fallback reuses it best-effort and offers no
 /// ordering guarantee.
 pub(super) fn take_owned_links(ebpf: &mut Ebpf, link: RegisteredLink) -> Result<Vec<OwnedLink>> {
     match link {
         RegisteredLink::MultiUProbe { fds, .. } => Ok(vec![OwnedLink::Multi(fds)]),
-        RegisteredLink::UProbe { program, id, .. } => (|| {
-            let probe: &mut UProbe = ebpf
-                .program_mut(program)
-                .with_context(|| format!("program {program} missing during detach"))?
-                .try_into()?;
-            let taken = probe
-                .take_link(id)
-                .with_context(|| format!("detaching {program}"))?;
-            match taken.into_fd_links() {
-                Ok(links) => Ok(links.into_iter().map(OwnedLink::Fd).collect()),
-                Err(link) => Ok(vec![OwnedLink::Probe(link)]),
-            }
-        })(),
+        RegisteredLink::UProbe { hook, .. } => Ok(vec![OwnedLink::Single(hook)]),
         RegisteredLink::RawTracePoint { program, id } => (|| {
             let tracepoint: &mut RawTracePoint = ebpf
                 .program_mut(program)
@@ -444,43 +454,18 @@ pub(super) fn take_owned_links(ebpf: &mut Ebpf, link: RegisteredLink) -> Result<
                 .with_context(|| format!("detaching {program}"))?;
             Ok(vec![OwnedLink::Fd(taken.into())])
         })(),
-        RegisteredLink::DynamicUProbe { program, id, .. }
-        | RegisteredLink::DiagnosticUProbe { program, id } => match id {
-            IndividualLinkId::Perf(id) => (|| {
-                let probe: &mut UProbe = ebpf
-                    .program_mut(program)
-                    .with_context(|| format!("program {program} missing during detach"))?
-                    .try_into()?;
-                let taken = probe
-                    .take_link(id)
-                    .with_context(|| format!("detaching {program}"))?;
-                match taken.into_fd_links() {
-                    Ok(links) => Ok(links.into_iter().map(OwnedLink::Fd).collect()),
-                    Err(link) => Ok(vec![OwnedLink::Probe(link)]),
-                }
-            })(),
-            IndividualLinkId::Multi(fd) => Ok(vec![OwnedLink::Multi(vec![fd])]),
-        },
+        RegisteredLink::DynamicUProbe { hook, .. }
+        | RegisteredLink::DiagnosticUProbe { hook, .. } => Ok(vec![hook.into_owned()]),
     }
 }
 
 pub(super) fn detach_registered_link(ebpf: &mut Ebpf, link: RegisteredLink) -> Result<()> {
     match link {
-        // Detach is drop: closing the last link fd detaches the kernel
-        // link, so moving the fds out here releases every leaf.
-        RegisteredLink::MultiUProbe { fds, .. } => {
-            drop(fds);
-            Ok(())
-        }
-        RegisteredLink::UProbe { program, id, .. } => (|| {
-            let probe: &mut UProbe = ebpf
-                .program_mut(program)
-                .with_context(|| format!("program {program} missing during detach"))?
-                .try_into()?;
-            probe
-                .detach(id)
-                .with_context(|| format!("detaching {program}"))
-        })(),
+        // Detach is drop.
+        RegisteredLink::UProbe { .. }
+        | RegisteredLink::MultiUProbe { .. }
+        | RegisteredLink::DynamicUProbe { .. }
+        | RegisteredLink::DiagnosticUProbe { .. } => Ok(()),
         RegisteredLink::RawTracePoint { program, id } => (|| {
             let tracepoint: &mut RawTracePoint = ebpf
                 .program_mut(program)
@@ -499,23 +484,6 @@ pub(super) fn detach_registered_link(ebpf: &mut Ebpf, link: RegisteredLink) -> R
                 .detach(id)
                 .with_context(|| format!("detaching {program}"))
         })(),
-        RegisteredLink::DynamicUProbe { program, id, .. }
-        | RegisteredLink::DiagnosticUProbe { program, id } => match id {
-            IndividualLinkId::Perf(id) => (|| {
-                let probe: &mut UProbe = ebpf
-                    .program_mut(program)
-                    .with_context(|| format!("program {program} missing during detach"))?
-                    .try_into()?;
-                probe
-                    .detach(id)
-                    .with_context(|| format!("detaching {program}"))
-            })(),
-            // Detach is drop: closing the fd detaches the link.
-            IndividualLinkId::Multi(fd) => {
-                drop(fd);
-                Ok(())
-            }
-        },
     }
 }
 

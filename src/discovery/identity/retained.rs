@@ -471,11 +471,24 @@ impl RetainedInventoryTarget {
         self.end.ended.load(Ordering::Relaxed)
     }
 
+    /// Whether the hooks left before anybody wrote: all calls that they counted
+    /// are of this file, also when it is a changed one now.
+    pub(crate) fn all_calls_count(&self) -> bool {
+        self.entry.names.all_calls_count()
+    }
+
+    /// Whether the calls that the hooks counted until now are of the known bytes.
+    pub(crate) fn answer_for_calls(&self, time: std::time::Duration) -> Result<FileAnswer, String> {
+        let answer = self.file_answer_for(time)?;
+        let all = self.all_calls_count();
+        Ok(if all { FileAnswer::Proven } else { answer })
+    }
+
     /// What the hooks of the file are good for.
     pub(crate) fn hooks(&self) -> Hooks {
         if self.has_ended() {
             Hooks::Ended
-        } else if self.is_lost() {
+        } else if self.is_lost() || self.entry.names.have_no_hooks() {
             Hooks::Stopped
         } else {
             Hooks::Count

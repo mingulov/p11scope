@@ -711,7 +711,10 @@ dependencies = [
 name = "p11scope-providers"
 version = "0.0.0"
 dependencies = [
+ "libc",
+ "scopekit-hostenv",
  "scopekit-identity",
+ "tempfile",
 ]
 
 [[package]]

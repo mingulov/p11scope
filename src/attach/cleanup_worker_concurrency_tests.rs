@@ -140,7 +140,7 @@ fn bounded_cleanup_detailed_closes_four_same_rank_payloads_before_advancing_rank
             let Some(OwnedLink::Multi(fds)) = owned.as_ref() else {
                 return Err("unexpected test payload".into());
             };
-            let id = identities[&fds[0].as_raw_fd()];
+            let id = identities[&fds[0].ask(File::as_raw_fd).unwrap()];
             closer_gate.before_close(id);
             drop(owned.take());
             closer_gate.after_close(id);
@@ -223,7 +223,7 @@ fn bounded_cleanup_detailed_closes_four_same_rank_payloads_before_advancing_rank
 }
 
 struct GuardedPoolPayload {
-    fd: Option<OwnedFd>,
+    fd: Option<std::os::fd::OwnedFd>,
     fail: bool,
     _leases: FileLeases,
 }

@@ -162,12 +162,13 @@ fn joint_machine_receipt_model_sizes_and_collect_growth() {
     // +8: the proof that all copies of an opened file share.
     // +8: the kernel's key of the opened file, which all its copies share.
     // +8: what the owners of one hooked file tell each other.
+    // +8: the names of that file, which hear when its hooks have to leave.
     // Re-audited: the worst-case 1,024-partition transaction below
     // still binds within the 160 MiB pool at this size, so the
     // reservation holds.
     assert_eq!(
         size_of::<crate::semantic_capture::CurrentPartitionReceipt>(),
-        720
+        728
     );
     assert_eq!(size_of::<crate::semantic_capture::TickOutcome>(), 784);
     assert_eq!(size_of::<crate::inventory_semantics::LaneNegative>(), 16);

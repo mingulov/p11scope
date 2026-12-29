@@ -33,9 +33,8 @@ impl Drop for Session {
             .counter_banks
             .as_ref()
             .map(|banks| Arc::clone(&banks.keepalive));
-        let ebpf = &mut self.ebpf;
         let hand_over = self.book.abandon(self.detach.worker(), |original| {
-            take_collected_owned_link(ebpf, original)
+            take_collected_owned_link(original)
                 .map(|owned| vec![counter_banks::retain_link(owned, keepalive.as_ref())])
         });
         // Never block on a worker-owned link: leftovers move to the

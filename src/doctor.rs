@@ -30,8 +30,8 @@ mod target_checks;
 #[cfg(test)]
 use crate::caps::in_container;
 use crate::caps::{
-    CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_DAC_READ_SEARCH_BIT, CAP_PERFMON_BIT,
-    CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT, CONTAINER_FLAGS, with_admin_cover,
+    CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_DAC_READ_SEARCH_BIT, CAP_LEASE_BIT,
+    CAP_PERFMON_BIT, CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT, CONTAINER_FLAGS, with_admin_cover,
 };
 use bpf_checks::{
     INVENTORY_PREFLIGHT_ROW, JOURNAL_PAIR_ROW, UPROBE_ATTACH_SELF_ROW, UPROBE_MULTI_ROW,
@@ -169,13 +169,14 @@ fn classify_capability_tier(input: CapabilityTierInput) -> CapabilityTierResult 
 }
 
 /// Named diagnostic bits decoded from `CapEff` in `/proc/self/status`.
-const CAP_BITS: [(u32, &str); 6] = [
+const CAP_BITS: [(u32, &str); 7] = [
     (CAP_DAC_READ_SEARCH_BIT, "CAP_DAC_READ_SEARCH"),
     (CAP_SYS_PTRACE_BIT, "CAP_SYS_PTRACE"),
     (CAP_SYS_ADMIN_BIT, "CAP_SYS_ADMIN"),
     (CAP_PERFMON_BIT, "CAP_PERFMON"),
     (CAP_BPF_BIT, "CAP_BPF"),
     (CAP_CHECKPOINT_RESTORE_BIT, "CAP_CHECKPOINT_RESTORE"),
+    (CAP_LEASE_BIT, "CAP_LEASE"),
 ];
 
 /// Every probe this slice's lanes need. Pure formatting is separate (`render`,

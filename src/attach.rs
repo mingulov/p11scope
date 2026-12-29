@@ -5,7 +5,7 @@
 
 use crate::bpf_maps::Ebpf;
 use crate::discovery::hooks::HookAbi;
-use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
+use crate::discovery::identity::{HookFile, PinnedObjectId, PinnedObjects};
 use crate::discovery::loader::LoaderContextId;
 use crate::discovery::pause::PauseCell;
 use crate::events;
@@ -13,9 +13,10 @@ use crate::plan::{AttachPlan, Slot};
 use crate::run::OwnedChild;
 use anyhow::{Context as _, Result, anyhow, bail};
 use aya::maps::{Array, HashMap, Map, MapType, PerCpuArray, ProgramArray};
+use aya::programs::links::FdLink;
 use aya::programs::raw_trace_point::RawTracePointLinkId;
 use aya::programs::tp_btf::BtfTracePointLinkId;
-use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLinkId, UProbeScope};
+use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink, UProbeScope};
 use aya::programs::{BtfTracePoint, RawTracePoint, UProbe};
 use aya::{Btf, EbpfLoader};
 use p11scope_ebpf_common::object_wire::{ObjectDescriptorWire, publish_object_descriptors};
@@ -32,6 +33,7 @@ use p11scope_ebpf_common::{
     TAIL_CALLS_INTERFACE_WORKER_SLOT, TAIL_CALLS_TEMPLATE_SECOND_SLOT, THREAD_OWNER_LIMIT,
     ThreadOwnerControl, attach_cookie,
 };
+use p11scope_providers::guard::Hook;
 use scopekit_elf::ElfAbi;
 use scopekit_uprobe_multi::{
     BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach,
@@ -154,6 +156,7 @@ use proofs::Proofs;
 use setup_facts::SetupFacts;
 use teardown::Teardown;
 mod clock;
+mod library_guard;
 mod link_book;
 mod links;
 mod load;
@@ -169,6 +172,7 @@ mod snapshot;
 pub(crate) use cleanup_worker::BatchStatus;
 pub use cleanup_worker::CleanupInterrupted;
 pub(crate) use cleanup_worker::{CleanupWorker, DetachOrder, OwnedLink, SINGLE_LINK_CLOSE_MS};
+pub use library_guard::guard_library_files;
 #[cfg(test)]
 mod async_value_flags_tests;
 #[cfg(test)]

@@ -18,8 +18,8 @@ pub(crate) use rights::*;
 pub use scopekit_hostenv::caps::read_effective;
 pub(crate) use scopekit_hostenv::caps::{
     CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_CHOWN_BIT, CAP_DAC_OVERRIDE_BIT,
-    CAP_DAC_READ_SEARCH_BIT, CAP_FOWNER_BIT, CAP_KILL_BIT, CAP_PERFMON_BIT, CAP_SETGID_BIT,
-    CAP_SETUID_BIT, CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT,
+    CAP_DAC_READ_SEARCH_BIT, CAP_FOWNER_BIT, CAP_KILL_BIT, CAP_LEASE_BIT, CAP_PERFMON_BIT,
+    CAP_SETGID_BIT, CAP_SETUID_BIT, CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT,
 };
 pub(crate) use scopekit_hostenv::caps::{CapSets, drop_to_keep, read_sets_via_capget};
 
@@ -265,7 +265,8 @@ pub(crate) fn clear_invoking_effective_for_test() {
 /// handover plus the post-handover chmod): `-o` on every lane plus
 /// inventory `--event-log` and `--diagnostics`, which share the sudo
 /// handover and reopen mid-run, so the bits last the whole run. The
-/// singles fallback needs SYS_ADMIN, `run` always needs
+/// singles fallback needs SYS_ADMIN, the guard of hooked library files needs
+/// LEASE (without it hooks leave a file only after it was written over), `run` always needs
 /// SETUID/SETGID/KILL (the sudo drop runs without `--user`, and the
 /// parent signals the re-owned child across uids). A setcap user never
 /// holds the extras, so the same masks shed
@@ -280,6 +281,7 @@ pub(crate) fn keep_mask_for_command(command: &crate::cli::Command) -> u64 {
     use crate::cli::Command;
     let live = minimal_live_mask();
     let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT;
+    let hooks = live | sys_admin | (1u64 << CAP_LEASE_BIT);
     let out = |out: &Option<std::path::PathBuf>| {
         if out.is_some() {
             (1u64 << CAP_CHOWN_BIT) | (1u64 << CAP_DAC_OVERRIDE_BIT) | (1u64 << CAP_FOWNER_BIT)
@@ -288,7 +290,7 @@ pub(crate) fn keep_mask_for_command(command: &crate::cli::Command) -> u64 {
         }
     };
     match command {
-        Command::Profile(a) | Command::Trace(a) => live | sys_admin | out(&a.out),
+        Command::Profile(a) | Command::Trace(a) => hooks | out(&a.out),
         // Scan keeps the full live set including the BPF pair exactly
         // like inspect: the shared scan loads the kernel identity
         // witness (BPF) for overlay/9p original-file proofs
@@ -296,15 +298,13 @@ pub(crate) fn keep_mask_for_command(command: &crate::cli::Command) -> u64 {
         Command::Inventory(a) if a.capture == crate::cli::CaptureMode::Scan => {
             live | out(&a.out) | out(&a.event_log) | out(&a.diagnostics)
         }
-        Command::Inventory(a) => {
-            live | sys_admin | out(&a.out) | out(&a.event_log) | out(&a.diagnostics)
-        }
+        Command::Inventory(a) => hooks | out(&a.out) | out(&a.event_log) | out(&a.diagnostics),
         Command::Run(a) => {
             // Always: the sudo drop re-owns the child without `--user`
             // (setgroups/setresgid/setresuid need SETGID/SETUID), and the
             // parent signals it across uids (pidfd/kill need KILL).
             let ids = (1u64 << CAP_SETUID_BIT) | (1u64 << CAP_SETGID_BIT) | (1u64 << CAP_KILL_BIT);
-            live | sys_admin | out(&a.out) | ids
+            hooks | out(&a.out) | ids
         }
         // The diagnostic session links its self-probe on multi hosts,
         // so doctor needs no SYS_ADMIN even at paranoid 4; the perf

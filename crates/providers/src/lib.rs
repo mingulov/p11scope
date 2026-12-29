@@ -7,6 +7,7 @@
 
 mod changed;
 mod choice;
+pub mod guard;
 mod refusal;
 mod seen;
 #[cfg(test)]

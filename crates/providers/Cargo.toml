@@ -7,7 +7,7 @@ authors = ["Denis Mingulov <denis@mingulov.com>"]
 edition = "2024"
 rust-version = "1.101"
 license = "GPL-3.0-or-later"
-description = "Which library files p11scope hooks: one rule for all commands, no I/O"
+description = "Which library files p11scope hooks, and when the hooks leave: one rule for all commands"
 publish = false
 
 [lib]
@@ -15,4 +15,9 @@ name = "p11scope_providers"
 path = "src/lib.rs"
 
 [dependencies]
+libc = "0.2"
+scopekit-hostenv = { version = "0.0.0", path = "../shared/scopekit-hostenv" }
 scopekit-identity = { version = "0.0.0", path = "../shared/scopekit-identity" }
+
+[dev-dependencies]
+tempfile = "3"

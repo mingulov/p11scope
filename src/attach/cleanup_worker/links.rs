@@ -4,11 +4,8 @@
 
 use super::*;
 
-/// A link value moved out of Aya by ownership transfer (`take_link` plus
-/// `into_fd_links()` where supported, or the intact legacy owning probe;
-/// the existing fds for multi group links).
-/// Detach is drop: closing the last fd detaches the kernel link. The
-/// payloads are never inspected, only closed.
+/// A link that is only held. Detach is drop: closing the last descriptor takes
+/// the probe out.
 pub(crate) enum OwnedLink {
     #[expect(dead_code, reason = "held: dropping it detaches the link")]
     Fd(FdLink),
@@ -16,10 +13,10 @@ pub(crate) enum OwnedLink {
         not(test),
         expect(dead_code, reason = "held: dropping it detaches the link")
     )]
-    Multi(Vec<OwnedFd>),
+    Multi(Vec<Hook>),
+    /// A probe through a perf event.
     #[expect(dead_code, reason = "held: dropping it detaches the link")]
-    /// Aya's owning legacy perf representation; moved intact, never reopened.
-    Probe(UProbeLink),
+    Single(Hook),
     /// Payload closes before its counter ownership guard. The entire value
     /// travels through submission failure, quarantine and explicit abandon.
     Counter {
@@ -45,12 +42,12 @@ impl OwnedLink {
     }
 
     /// Whether this payload closes as one serial link on the stop path.
-    /// `Fd`/`Probe` singles each serialize a perf-event close on kernels
+    /// `Fd`/`Single` ones each serialize a perf-event close on kernels
     /// without batched uprobe detach; `Multi` groups close fast. Counter
     /// wrappers carry no close of their own, so they defer to the link.
     pub(super) fn is_single(&self) -> bool {
         match self {
-            OwnedLink::Fd(_) | OwnedLink::Probe(_) => true,
+            OwnedLink::Fd(_) | OwnedLink::Single(_) => true,
             OwnedLink::Multi(_) => false,
             OwnedLink::Counter { link, .. } => link.is_single(),
             #[cfg(test)]

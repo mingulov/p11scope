@@ -41,34 +41,24 @@ pub(super) fn export_programs(abi: HookAbi) -> (&'static str, &'static str) {
 
 /// The opened files that one round of attaches hooks, by their paths.
 #[derive(Default)]
-pub(super) struct HookFiles(BTreeMap<PathBuf, crate::discovery::identity::HookFile>);
+pub(super) struct HookFiles(BTreeMap<PathBuf, HookFile>);
 
 impl HookFiles {
-    pub(super) fn add(&mut self, file: crate::discovery::identity::HookFile) -> PathBuf {
+    pub(super) fn add(&mut self, file: HookFile) -> PathBuf {
         let path = file.path();
         self.0.entry(path.clone()).or_insert(file);
         path
     }
 
-    /// Whether the file at `path` is still the one that was to be hooked.
-    pub(super) fn check(&self, path: &Path) -> io::Result<()> {
-        let file = self.0.get(path);
-        file.ok_or_else(|| io::Error::other("no file is held for this path"))?
-            .check()
-    }
-
-    /// Sets a hook and closes it again if the file changed meanwhile. A file that
-    /// changed before gets none: after a refusal each function is tried alone, and
-    /// setting and closing a hook for each took seconds, in which programs stood
-    /// still.
-    pub(super) fn hook(
+    /// Sets a hook in the file at `path`: see [`HookFile::hook`].
+    pub(super) fn hook<L: Send + 'static, E: From<io::Error>>(
         &self,
         path: &Path,
-        attach: impl FnOnce() -> io::Result<OwnedFd>,
-    ) -> io::Result<OwnedFd> {
-        self.check(path)?;
-        let link = attach()?;
-        self.check(path).map(|()| link)
+        attach: impl FnOnce() -> Result<L, E>,
+    ) -> Result<Hook, E> {
+        let file = self.0.get(path);
+        file.ok_or_else(|| io::Error::other("no file is held for this path"))?
+            .hook(|_| attach())
     }
 }
 

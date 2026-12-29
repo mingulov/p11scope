@@ -4,7 +4,7 @@
 
 use super::*;
 
-pub(super) fn close_inventory_fds(links: &mut Vec<InventoryFd>) -> Result<()> {
+pub(super) fn close_inventory_fds(links: &mut Vec<Hook>) -> Result<()> {
     // Aya FdLink::detach has exactly this close-on-drop behavior. This leaf
     // needs neither Ebpf nor the reader; its blocking work belongs off-main.
     links.clear();
@@ -35,7 +35,7 @@ pub(in crate::attach::inventory) struct InventoryState {
 }
 
 impl InventoryState {
-    pub(super) fn take_retirement_work(&mut self) -> RetirementWork<Vec<InventoryFd>> {
+    pub(super) fn take_retirement_work(&mut self) -> RetirementWork<Vec<Hook>> {
         let leases = self
             .targets
             .pins
@@ -77,7 +77,7 @@ impl InventoryState {
 
     pub(super) fn collect_retirement_work(
         &mut self,
-        mut work: RetirementWork<Vec<InventoryFd>>,
+        mut work: RetirementWork<Vec<Hook>>,
     ) -> InventoryCleanupReceipt {
         let (receipt, links) = work.take_result();
         for link in links {
@@ -120,7 +120,7 @@ impl InventoryState {
         }
     }
 
-    pub(super) fn reclaim_unstarted_work(&mut self, mut work: RetirementWork<Vec<InventoryFd>>) {
+    pub(super) fn reclaim_unstarted_work(&mut self, mut work: RetirementWork<Vec<Hook>>) {
         self.fallback.begin_abandonment();
         // Thread creation/transfer has already failed. Last-resort reclamation
         // can service only between closes; it makes no responsiveness or loss
@@ -132,7 +132,7 @@ impl InventoryState {
         let _receipt = self.collect_retirement_work(work);
     }
 
-    pub(super) fn reclaim_job(&mut self, job: RetirementJob<Vec<InventoryFd>>) {
+    pub(super) fn reclaim_job(&mut self, job: RetirementJob<Vec<Hook>>) {
         let evidence = self.fallback.clone();
         let result = abandon_and_reclaim_with(job, &evidence, || {
             self.discovery
@@ -304,8 +304,8 @@ impl InventoryState {
         (checked, next)
     }
 
-    /// Whether the hooked files are proven now. Files that are being read
-    /// again share the time until `deadline`.
+    /// Whether what the hooks of these files counted is of the proven bytes.
+    /// Files that are being read again share the time until `deadline`.
     pub(in crate::attach::inventory) fn file_answers(
         &self,
         objects: impl IntoIterator<Item = PinnedObjectId>,
@@ -316,11 +316,9 @@ impl InventoryState {
         // copy-up leaves as it was, or on the upper one, whose bytes can
         // change in place, and the held file does not tell which.
         answers_by(objects, deadline, |object, time| {
-            self.targets
-                .pins
-                .get(&object)
-                .ok_or("missing Inventory target pin")?
-                .file_answer_for(time)
+            let pin = self.targets.pins.get(&object);
+            let pin = pin.ok_or("missing Inventory target pin")?;
+            pin.answer_for_calls(time)
         })
     }
 

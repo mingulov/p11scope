@@ -84,7 +84,7 @@ pub(super) fn numbers_leave_it_open(candidates: &[Candidate]) -> bool {
 pub(super) fn may_be_one_file(pinned: &PinnedObjects) -> Vec<Question> {
     let mut by_digest: BTreeMap<&str, Vec<PinnedObjectId>> = BTreeMap::new();
     for (id, entry) in &pinned.by_id {
-        if !entry.sha256.is_empty() {
+        if entry.can_have_names() {
             by_digest.entry(&entry.sha256).or_default().push(*id);
         }
     }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::attach::ProducerProgram;
 use crate::attach::pid_continuity::tests::fixture;
+use p11scope_providers::guard::Hook;
 use std::fs::File;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

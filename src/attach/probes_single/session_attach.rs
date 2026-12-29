@@ -267,10 +267,6 @@ impl Session {
                         .get(&slot.index)
                         .expect("every selected target has retained pinned facts")
                         .0;
-                    // Before the hook, too: to set one and close it again is slow.
-                    hook_files
-                        .check(path)
-                        .with_context(|| format!("slot {}", slot.index))?;
                     let prog: &mut UProbe = ebpf
                         .program_mut(program)
                         .with_context(|| format!("program {program} missing from object"))?
@@ -302,29 +298,18 @@ impl Session {
                             });
                     let attempt = pid_continuity::NativeAttempt::run(
                         pid_continuity::comparable_monotonic_ns,
-                        || prog.attach([point], path, scope),
+                        || hook_files.hook(path, || attach_single(prog, point, path, scope)),
                     );
                     #[cfg(feature = "h6-reexec-diagnostic")]
                     if let Some(span) = diagnostic_span {
                         span.finish_result(&attempt.result);
                     }
                     let result = match attempt.result {
-                        Ok(id) if let Err(changed) = hook_files.check(path) => {
-                            // A detach that fails is kept as what it is: a hook
-                            // on a file that nobody asked for.
-                            let detached = prog.detach(id);
-                            Err(anyhow::Error::new(changed).context(match detached {
-                                Ok(()) => format!("slot {}", slot.index),
-                                Err(error) => {
-                                    format!("slot {}, and its hook stays: {error}", slot.index)
-                                }
-                            }))
-                        }
-                        Ok(id) => {
+                        Ok(hook) => {
                             book.register(&come_in, |registration| RegisteredLink::UProbe {
                                 program,
                                 slot: slot.index,
-                                id,
+                                hook,
                                 registration,
                             });
                             Ok(())

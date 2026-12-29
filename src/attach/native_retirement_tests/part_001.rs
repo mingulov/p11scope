@@ -31,7 +31,7 @@ impl NativeSession {
             .map(|program| RegisteredLink::MultiUProbe {
                 program,
                 slots: vec![target.slot.index],
-                fds: vec![File::open("/dev/null").unwrap().into()],
+                fds: vec![Hook::unguarded(File::open("/dev/null").unwrap())],
                 registration: pairs.register(),
             })
             .collect();
@@ -395,7 +395,7 @@ fn native_retirement_nonstatic_slot_link_is_untouched_synchronous_fallback() {
     session.links.push(RegisteredLink::MultiUProbe {
         program: "rtld_activity",
         slots: vec![0],
-        fds: vec![File::open("/dev/null").unwrap().into()],
+        fds: vec![Hook::unguarded(File::open("/dev/null").unwrap())],
         registration: session.pairs.register(),
     });
     assert!(

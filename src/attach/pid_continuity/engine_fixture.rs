@@ -7,6 +7,7 @@ use crate::events::{BoundedRecord, BoundedRecordSource, DiscoveryDrain, RecordSo
 use crate::process::ProcessView;
 use aya::maps::ring_buf::RingBufPositions;
 use p11scope_ebpf_common::ThreadOwnerControl;
+use p11scope_providers::guard::Hook;
 use std::collections::VecDeque;
 
 type RawHealthRead = (
@@ -232,7 +233,7 @@ impl PidSessionFixture {
                         links.push(RegisteredLink::MultiUProbe {
                             program,
                             slots: vec![slot.index],
-                            fds: vec![fd.into()],
+                            fds: vec![Hook::unguarded(fd)],
                             registration: book.register(),
                         });
                         Ok(())
@@ -292,7 +293,7 @@ impl PidSessionFixture {
                 self.links.push(RegisteredLink::MultiUProbe {
                     program,
                     slots: group.clone(),
-                    fds: vec![attempt.result.unwrap().into()],
+                    fds: vec![Hook::unguarded(attempt.result.unwrap())],
                     registration: self.book.register(),
                 });
             }

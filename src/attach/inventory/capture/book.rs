@@ -98,6 +98,9 @@ pub(super) struct CaptureBook {
     /// Held objects whose pin changed or could not be rechecked (sticky),
     /// and the round-robin recheck cursor.
     pub(super) changed_objects: BTreeSet<AttachObjectId>,
+    /// Files whose hooks left before anybody wrote into them. What they counted
+    /// is of the file, whenever it is read.
+    pub(super) all_calls_count: BTreeSet<PinnedObjectId>,
     /// Files whose hooks were taken out.
     pub(super) without_hooks: BTreeSet<PinnedObjectId>,
     /// Some hooks could not be taken out, and nobody was told yet.
@@ -281,6 +284,7 @@ impl CaptureBook {
             // Preparation proved every counter fresh (zero).
             baseline: Some(WatchCounters::default()),
             changed_objects: BTreeSet::new(),
+            all_calls_count: BTreeSet::new(),
             without_hooks: BTreeSet::new(),
             stuck_hooks: false,
             unread_objects: BTreeMap::new(),

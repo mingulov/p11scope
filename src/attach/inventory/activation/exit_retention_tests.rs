@@ -27,10 +27,7 @@ impl RetiringInventory {
         let fd = std::fs::File::open("/dev/null").unwrap();
         let raw_fd = fd.as_raw_fd();
         let work = RetirementWork::new(
-            retirement_links([(
-                InventoryLinkIdentity::Entry(575),
-                vec![InventoryFd::Multi(fd.into())],
-            )]),
+            retirement_links([(InventoryLinkIdentity::Entry(575), vec![Hook::unguarded(fd)])]),
             vec![file],
         );
         let gate = Arc::new(CloseGate::default());

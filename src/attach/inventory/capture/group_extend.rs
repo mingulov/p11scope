@@ -99,7 +99,7 @@ pub(super) fn attach_info_return_group<I: InventoryLinkIo>(
     let started = crate::clock::now();
     let attached = io.attach_return_group(InventoryGroupRequest {
         program: "p11_info_return",
-        path: &hook.path(),
+        file: &hook,
         sites: &sites,
     });
     let attached = attached.map(|attached| attached.unless_changed(io, &hook, sites.len()));
@@ -350,7 +350,7 @@ pub(super) fn extend_groups_with<I: InventoryLinkIo>(
         let started = crate::clock::now();
         let attached = io.attach_entry_group(InventoryGroupRequest {
             program,
-            path: &hook.path(),
+            file: &hook,
             sites: &sites,
         });
         let attached = attached.map(|attached| attached.unless_changed(io, &hook, sites.len()));

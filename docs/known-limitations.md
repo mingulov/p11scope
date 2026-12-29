@@ -2585,7 +2585,9 @@ identified`) and is never exact then. p11scope compares the counted
 calls of each getter with the answers that it saw. It does not tell a
 call of `C_GetInterfaceList` that asks only for the size from one that
 gets a list, so it can miss a child that asked only once, without the
-size before it, and then started another program. A library that
+size before it, and then started another program. For the same reason a
+program that asks only for the size, and never for the list, makes the
+report say that calls may be missing. A library that
 p11scope knows only from its file, because it could look at no program
 that has it, is not judged this way. Loader
 hits are different: a load whose record resolves benignly — accepted,

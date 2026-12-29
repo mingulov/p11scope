@@ -186,6 +186,9 @@ struct Life {
     ticks: Option<u64>,
     /// It did not start before this.
     since: u64,
+    /// Nothing says when it started: only its end was told, after a list that
+    /// began later. `since` then only puts it in order.
+    any_start: bool,
     /// The last time it was known to run.
     last: u64,
     /// The last start of another program in it (exec).
@@ -643,9 +646,11 @@ impl UnseenPrograms {
                 self.note_end_without_time();
                 return Ended::NoRoom;
             }
-            let since = self.not_before(pid).min(at);
+            // A limit after the end is that of a later process.
+            let not_before = self.not_before(pid);
             let life = Life {
-                since,
+                since: not_before.min(at),
+                any_start: not_before > at,
                 end: Some(at),
                 ..Life::default()
             };

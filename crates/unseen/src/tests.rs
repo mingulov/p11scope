@@ -733,3 +733,16 @@ fn only_programs_that_ran_while_files_stopped_nobody_count() {
     end(&mut book, 10, 95);
     assert_eq!(counts(&book), (1, 0, 0));
 }
+
+/// A program that only forked, whose end is told after a list that was made
+/// later: nothing says when it started, so it can have run while files stopped
+/// nobody.
+#[test]
+fn an_end_told_after_a_later_list_does_not_say_when_the_program_started() {
+    let mut book = held();
+    book.hold_fails(40);
+    book.hold_works_again(60);
+    list(&mut book, &[PID], 70);
+    assert_eq!(end(&mut book, 9, 65), Ended::Unread { waited: false });
+    assert_eq!(counts(&book), (1, 0, 0));
+}

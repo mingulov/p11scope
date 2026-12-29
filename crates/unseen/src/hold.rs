@@ -25,7 +25,8 @@ impl Hold {
     /// Whether the program that the process ran last could use no file without
     /// hooks for as long as it ran. In doubt it could.
     pub(crate) fn covers(&self, pid: u32, life: &Life) -> bool {
-        let first = life.exec.unwrap_or(life.since);
+        let start = if life.any_start { 0 } else { life.since };
+        let first = life.exec.unwrap_or(start);
         let last = life.latest().unwrap_or(u64::MAX);
         let after = |at: Option<u64>| at.is_none_or(|at| life.exec.is_some_and(|exec| exec > at));
         pid != self.except

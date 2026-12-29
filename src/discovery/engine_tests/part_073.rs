@@ -298,6 +298,35 @@ fn a_function_found_elsewhere_is_not_skipped() {
             "row 3"
         ]
     );
+    // With a table of the library read, a name without a symbol is covered by
+    // the table (or the library does not have it), whatever its hooks are
+    // called.
+    let table = TableOccurrence::Scan {
+        module: library,
+        version: (3, 0),
+        entries: 92,
+        file_offset: None,
+        occurrence: 0,
+    };
+    facts.history.tables.insert(
+        table.clone(),
+        plan::TableSummary {
+            version: (3, 0),
+            entries: 92,
+            source: "scan",
+            file_offset: None,
+            linkage: "scan",
+            exports_agreeing: None,
+        },
+    );
+    assert_eq!(
+        left(&mut facts, &mut plan),
+        [
+            "a second place of this function is not watched: row 1",
+            "row 3"
+        ]
+    );
+    facts.history.tables.remove(&table);
     // Refused later, it has no hook any more: the gap is back.
     plan.slots.clear();
     assert_eq!(

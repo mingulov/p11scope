@@ -687,7 +687,16 @@ impl CaptureFacts {
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
         // A manifest with no place for a name is no gap when the function has a
-        // probe from something else: the scan's table or another manifest.
+        // probe from something else, or when a table of the library was read:
+        // the table holds the function or the library does not have it.
+        let table_read: BTreeSet<plan::ModuleId> = (history.tables.keys())
+            .filter_map(|table| match table {
+                TableOccurrence::Scan {
+                    module, entries, ..
+                } if *entries > 0 => Some(*module),
+                _ => None,
+            })
+            .collect();
         let planned: BTreeSet<(plan::ModuleId, &str)> = plan
             .slots
             .iter()
@@ -702,10 +711,14 @@ impl CaptureFacts {
             .iter()
             .filter_map(|(occurrence, skip)| {
                 let mut skip = skip.clone();
+                let nameless = history.nameless.contains(occurrence);
+                if nameless && table_read.contains(&occurrence.module()) {
+                    return None;
+                }
                 if matches!(occurrence, DecodedOccurrence::ManifestFunction { .. })
                     && planned.contains(&(occurrence.module(), skip.subject.as_str()))
                 {
-                    if history.nameless.contains(occurrence) {
+                    if nameless {
                         return None;
                     }
                     // Another place of the name has a hook, this one has none.

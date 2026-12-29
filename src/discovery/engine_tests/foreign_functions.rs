@@ -164,3 +164,53 @@ fn a_named_file_with_a_foreign_function_is_completed_by_a_process() {
     let watch = engine.prearm_watch.watches().get(module.object).unwrap();
     assert_eq!(watch.declared().len(), 67);
 }
+
+/// The row of a process that completed the table is kept after the process. It
+/// goes when the file of the other library is rejected, and the file's own
+/// reading is there again: the provider does not lose its hooks.
+#[test]
+fn a_dropped_row_of_a_process_leaves_the_file_its_table() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
+    let mut engine = named_in_advance(&files);
+    let mut other = system_engine();
+    let process = show(&mut other, &mut ScriptedSession::default(), &files);
+    let path = files.provider.to_string_lossy();
+    let mut rows = other.publish.modules.iter().map(|it| it.scanned.clone());
+    let mut row = rows.find(|row| row.path == path).unwrap();
+    let mut budget = CaptureWorkBudget::default();
+    let pins = crate::discovery::identity::pin_scanned_objects(
+        process.pid(),
+        std::slice::from_ref(&row),
+        &mut budget,
+    );
+    engine.seed_scan_input_for_test(vec![row.clone()], pins.unwrap().0);
+    rebuild_discovered(&mut engine).unwrap();
+    assert_eq!(told(&engine, &files).planned, vec![68]);
+
+    let mut entries = row.tables.iter().flat_map(|table| &table.entries);
+    let theirs = entries
+        .find(|entry| entry.object != row.key)
+        .unwrap()
+        .object;
+    let mut pinned = engine.publish.pinned.clone();
+    pinned.reject_key_for_test(theirs);
+    row.view = Engine::CARRIED_VIEW_ID;
+    let none = BTreeSet::new();
+    let candidate = engine
+        .live_candidate_with_pending(
+            pinned,
+            vec![row],
+            Vec::new(),
+            None,
+            &none,
+            &none,
+            &none,
+            None,
+        )
+        .unwrap();
+    let modules = candidate.plan.modules.iter();
+    let tables = modules
+        .filter(|module| module.path == path)
+        .flat_map(|module| &module.tables);
+    assert_eq!(tables.map(|table| table.entries).collect::<Vec<_>>(), [67]);
+}

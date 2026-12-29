@@ -126,6 +126,7 @@ pub(crate) use member_stop::{
 #[path = "inventory_coordinator.rs"]
 pub(crate) mod inventory_coordinator;
 
+mod against_scan;
 mod carried;
 mod cgroup;
 mod changed_files;
@@ -241,6 +242,7 @@ pub(crate) fn targets_agree_for_test(
         scan.is_empty(),
     ))
 }
+pub(crate) use self::against_scan::manifest_against_scan;
 use self::records::*;
 use self::refresh::*;
 use self::resume_arm::*;
@@ -249,6 +251,7 @@ use self::retire::*;
 pub(crate) use self::rewritten_files::OldHooks;
 use self::rewritten_files::*;
 use self::scan_orch::*;
+pub(crate) use self::scan_scope::Corroboration;
 use self::selection::*;
 use self::telemetry::*;
 use self::tick::*;

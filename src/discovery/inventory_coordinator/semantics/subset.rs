@@ -535,23 +535,14 @@ pub(super) fn accept_retained_inputs(
                 bail!("manifest retained object unavailable");
             }
             let view = scan_view(&manifest, &scanned, &pins, manifest_pins);
-            let scan_targets = view
-                .as_ref()
-                .and_then(|view| scanned_targets_without(&view.modules, &pins, &BTreeSet::new()));
-            let own_targets = manifest_targets(&manifest, manifest_pins)
-                .context("manifest targets unavailable")?;
-            let outcome = corroborate(
-                engine.publish.scan_counters().scan_unavailable.is_some(),
+            let outcome = manifest_against_scan(
+                view.as_ref().map_or(&[], |view| view.modules.as_slice()),
                 view.as_ref().map(|view| view.agrees),
-                scan_targets.as_ref().is_some_and(|targets| {
-                    targets_agree(&pins, targets, &manifest, manifest_pins, &own_targets)
-                        == ScanAnswer::Confirms
-                }),
-                view.as_ref().is_some_and(|view| {
-                    view.modules
-                        .iter()
-                        .all(|module| module.tables.iter().all(|table| table.entries.is_empty()))
-                }),
+                &pins,
+                &manifest,
+                manifest_pins,
+                engine.publish.scan_counters().scan_unavailable.is_some(),
+                &BTreeSet::new(),
             );
             if outcome == Corroboration::IdentityMismatch {
                 bail!("manifest identity disagrees with retained scan");

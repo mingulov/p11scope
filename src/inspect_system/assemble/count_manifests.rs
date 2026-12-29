@@ -4,6 +4,12 @@
 
 use super::*;
 
+/// The same answers as `profile`, `trace` and `run` give in their report.
+const COUNT_MANIFEST_DISAGREES: &str = "manifest and scan disagree about where the functions of \
+     this library are; the places of both are counted";
+const COUNT_MANIFEST_UNCONFIRMED: &str = "the manifest is not confirmed from a second source: the \
+     scan found none of its places in a table of this library";
+
 /// The files of the manifest are good, only nobody has them mapped.
 const COUNT_MANIFEST_UNUSED: &str =
     "no process that uses the library of this manifest was found at a scan";
@@ -303,6 +309,29 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                     COUNT_MANIFEST_DELETED
                 } else {
                     COUNT_MANIFEST_UNUSED
+                }));
+            }
+            let gap = match manifest_against_scan(
+                &matching,
+                Some(true),
+                &bound.aggregate,
+                &manifest,
+                &pinning.pins,
+                false,
+                &BTreeSet::new(),
+            ) {
+                Corroboration::Agreed => None,
+                Corroboration::Conflict | Corroboration::IdentityMismatch => {
+                    Some(COUNT_MANIFEST_DISAGREES)
+                }
+                Corroboration::Uncorroborated | Corroboration::ScanEmpty => {
+                    Some(COUNT_MANIFEST_UNCONFIRMED)
+                }
+            };
+            if let Some(reason) = gap {
+                collection.scope_gaps.push(PidGap::scope(Skipped {
+                    subject: path.display().to_string(),
+                    reason: reason.into(),
                 }));
             }
             retarget_to_pins(&mut manifest, &matching, &bound.aggregate, &pinning.pins);

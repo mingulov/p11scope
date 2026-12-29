@@ -223,29 +223,14 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             continue;
         }
         let view = scan_view(&manifest, &scan_modules, &pinned, manifest_pins);
-        let scan_targets = view
-            .as_ref()
-            .and_then(|view| scanned_targets_without(&view.modules, &pinned, &stale_replacements));
-        let own_targets = manifest_targets(&manifest, manifest_pins);
-        let scan_empty = view.as_ref().is_some_and(|view| {
-            view.modules
-                .iter()
-                .flat_map(|module| &module.tables)
-                .all(|table| table.entries.is_empty())
-        });
-        let outcome = corroborate_manifest(
-            crate::manifest_input::is_getter_only(&manifest),
-            counters.scan_unavailable.is_some(),
+        let outcome = manifest_against_scan(
+            view.as_ref().map_or(&[], |view| view.modules.as_slice()),
             view.as_ref().map(|view| view.agrees),
-            |_| {
-                scan_targets
-                    .as_ref()
-                    .zip(own_targets.as_ref())
-                    .map_or(ScanAnswer::Contradicts, |(scan, own)| {
-                        targets_agree(&pinned, scan, &manifest, manifest_pins, own)
-                    })
-            },
-            scan_empty,
+            &pinned,
+            &manifest,
+            manifest_pins,
+            counters.scan_unavailable.is_some(),
+            &stale_replacements,
         );
         if outcome != Corroboration::IdentityMismatch {
             pending_outcomes.push(pending_corroboration(

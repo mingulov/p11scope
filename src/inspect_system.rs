@@ -30,8 +30,9 @@ use crate::attach::Scope;
 use crate::attach::monotonic_ns;
 use crate::discovery::caller_registry::{ExeIdentity, read_exe_identity};
 use crate::discovery::engine::{
-    MAX_SCAN_PIDS, capture_manifest_object_key, parse_manifest_text, retarget_to_pins, scope_pids,
-    select_excluding_kernel_threads, sweep_process_maps, unreadable_member_skip, user_process_pids,
+    Corroboration, MAX_SCAN_PIDS, capture_manifest_object_key, manifest_against_scan,
+    parse_manifest_text, retarget_to_pins, scope_pids, select_excluding_kernel_threads,
+    sweep_process_maps, unreadable_member_skip, user_process_pids,
 };
 use crate::discovery::handle_table::{DeferredReason, HandleTable};
 use crate::discovery::hooks::HookRegistry;

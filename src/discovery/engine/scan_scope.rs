@@ -113,7 +113,7 @@ impl DiscoveryCounters {
 
 /// Which of spec §4.12's outcomes one `--manifest` gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Corroboration {
+pub(crate) enum Corroboration {
     /// Not mapped in scope, or the scan could not run: its offsets stand alone.
     Uncorroborated,
     /// Mapped, and the scan found exactly the same {object, offset} set.

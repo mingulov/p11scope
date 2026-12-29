@@ -20,7 +20,6 @@ fn script_dirs() -> Vec<String> {
         found,
         [
             "ci",
-            "demo",
             "fixtures",
             "lib",
             "matrix",

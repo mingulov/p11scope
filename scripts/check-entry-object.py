@@ -740,20 +740,7 @@ def sections(disassembly):
     return dict(zip(parts[1::2], parts[2::2]))
 
 
-def joined(split, *names):
-    """Section bodies with their headers, for section-aware call resolution.
-
-    sections() strips the header lines, but internal_call_targets keys PCs by
-    section: concatenated headerless bodies collide (e.g. two pc-0 function
-    starts) and legitimate calls resolve to None. Same bodies, labeled.
-    """
-    chunks = []
-    for name in names:
-        body = split[name]
-        if not body.endswith("\n"):
-            body += "\n"
-        chunks.append("Disassembly of section " + name + ":\n" + body)
-    return "".join(chunks)
+joined = D.joined
 
 
 class Consumer:

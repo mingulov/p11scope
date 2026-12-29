@@ -744,6 +744,22 @@ def map_call_sites(lines, map_name, helper=None):
     return sites
 
 
+def joined(split, *names):
+    """Section bodies with their headers, for section-aware call resolution.
+
+    sections() strips the header lines, but internal_call_targets keys PCs by
+    section: concatenated headerless bodies collide (e.g. two pc-0 function
+    starts) and legitimate calls resolve to None. Same bodies, labeled.
+    """
+    chunks = []
+    for name in names:
+        body = split[name]
+        if not body.endswith("\n"):
+            body += "\n"
+        chunks.append("Disassembly of section " + name + ":\n" + body)
+    return "".join(chunks)
+
+
 def internal_call_targets(disassembly):
     blocks = function_blocks(disassembly)
     section = None
@@ -2494,6 +2510,33 @@ def _pause_disassembly():
     return "\n".join(block.format(index=name) for name in ("_emit_export", "_emit_lifecycle", "_dl_debug_state")).replace("pause_dl_debug_state", "dl_debug_state")
 
 
+def assemble(name, body, start):
+    """Objdump-shaped text for one synthetic function of the self-test fixtures."""
+    labels = {}
+    pc = start
+    for text in body:
+        if text.startswith("label:"):
+            labels[text[6:]] = pc
+        elif not text.startswith("rel"):
+            pc += 1
+    pc = start
+    lines = [f"{start * 8:016x} <{name}>:"]
+    for text in body:
+        if text.startswith("label:"):
+            continue
+        if text.startswith("rel"):
+            kind, target = text[3:].split(":")
+            lines.append(f"                {(pc - 1) * 8:016x}:  R_BPF_64_{kind}\t{target}")
+            continue
+        if "@" in text:
+            prefix, label = text.split("@")
+            distance = labels[label] - pc - 1
+            text = prefix + ("+" if distance >= 0 else "-") + f"0x{abs(distance):x}"
+        lines.append(f"{pc:8}:\t{text}")
+        pc += 1
+    return "\n".join(lines)
+
+
 def _owned_disassembly(indexed_gap=None, metadata_spill=()):
     """Small instruction/relocation fixtures for the native caller ABI."""
     starts = {"p11_owner_discovery_get": 5000, "p11_owner_discovery_insert": 5100,
@@ -2502,31 +2545,6 @@ def _owned_disassembly(indexed_gap=None, metadata_spill=()):
 
     def call(name):
         return [f"call 0x{starts[name] - 1:x}", "rel32:.text"]
-
-    def assemble(name, body, start):
-        labels = {}
-        pc = start
-        for text in body:
-            if text.startswith("label:"):
-                labels[text[6:]] = pc
-            elif not text.startswith("rel"):
-                pc += 1
-        pc = start
-        lines = [f"{start * 8:016x} <{name}>:"]
-        for text in body:
-            if text.startswith("label:"):
-                continue
-            if text.startswith("rel"):
-                kind, target = text[3:].split(":")
-                lines.append(f"                {(pc - 1) * 8:016x}:  R_BPF_64_{kind}\t{target}")
-                continue
-            if "@" in text:
-                prefix, label = text.split("@")
-                distance = labels[label] - pc - 1
-                text = prefix + ("+" if distance >= 0 else "-") + f"0x{abs(distance):x}"
-            lines.append(f"{pc:8}:\t{text}")
-            pc += 1
-        return "\n".join(lines)
 
     def key(domain, continuation=False):
         if continuation:
@@ -2948,31 +2966,6 @@ def _outlined_disassembly():
 
     def call(target):
         return [f"call 0x{target - 1:x}", "rel32:.text"]
-
-    def assemble(name, body, start):
-        labels = {}
-        pc = start
-        for text in body:
-            if text.startswith("label:"):
-                labels[text[6:]] = pc
-            elif not text.startswith("rel"):
-                pc += 1
-        pc = start
-        lines = [f"{start * 8:016x} <{name}>:"]
-        for text in body:
-            if text.startswith("label:"):
-                continue
-            if text.startswith("rel"):
-                kind, target = text[3:].split(":")
-                lines.append(f"                {(pc - 1) * 8:016x}:  R_BPF_64_{kind}\t{target}")
-                continue
-            if "@" in text:
-                prefix, label = text.split("@")
-                distance = labels[label] - pc - 1
-                text = prefix + ("+" if distance >= 0 else "-") + f"0x{abs(distance):x}"
-            lines.append(f"{pc:8}:\t{text}")
-            pc += 1
-        return "\n".join(lines)
 
     def counter_block(key, slot, null_label="exit"):
         off = f"-0x{-slot:x}"

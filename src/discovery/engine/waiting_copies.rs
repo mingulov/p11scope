@@ -71,7 +71,7 @@ impl Engine {
             let known = self.publish.modules().iter().map(|module| &module.scanned);
             let users = rows.iter().chain(known).filter(|row| has_file(row, key));
             self.waiting_copies
-                .note(key, users.filter_map(|row| row.user()), now);
+                .note(key, users.map(|row| row.view), now);
         }
     }
 

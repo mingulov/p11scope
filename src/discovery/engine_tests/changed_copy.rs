@@ -4,7 +4,7 @@ use super::file_read_tables::{full_provider, stopped_at};
 use super::*;
 use crate::discovery::engine::member_stop::tests::let_the_layer_below_have;
 use crate::discovery::identity::kernel_key::{KernelFile, ask, let_kernel_name_files};
-use crate::discovery::identity::test_fixture::real_scan_pin;
+use crate::discovery::identity::test_fixture::{mark_pre_copy_up, real_scan_pin};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
 use std::cell::Cell;
@@ -497,10 +497,20 @@ fn the_tables_of_a_library_and_of_its_copy_are_kept_apart() {
 /// A scan knows the library, and a program loads its copy. The copy is no file
 /// whose calls are counted already: the report says that its first calls are
 /// missing, also where the kernel cannot be asked, as under `profile`. For the
-/// library itself it says nothing.
+/// library itself it says nothing, and for a copy that was scanned, too. The same
+/// holds for a program that `run` started.
 #[test]
 fn a_copy_is_not_covered_by_the_scan_of_the_library_before_it() {
-    for (is_touched, can_ask) in [(true, true), (true, false), (false, true), (false, false)] {
+    for (is_touched, can_ask, by_run, copy_is_scanned) in [
+        (true, true, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, false, false),
+        (true, true, true, false),
+        (false, true, true, false),
+        (true, true, false, true),
+        (true, true, true, true),
+    ] {
         let mut lab = InAContainer::new();
         if !can_ask {
             lab._kernel = Box::new(());
@@ -517,35 +527,50 @@ fn a_copy_is_not_covered_by_the_scan_of_the_library_before_it() {
             },
             inode: mapping.inode,
         };
-        let scanned = real_scan_pin(&lab.library, Some(key), mapping.mount_id, &sha256);
+        let mut scanned = real_scan_pin(&lab.library, Some(key), mapping.mount_id, &sha256);
         let library = scanned.pinned().next().unwrap().id;
         let told = scanned.kernel_file(library).map(|it| it.key());
         assert_eq!(told, can_ask.then_some(BEFORE));
+        if copy_is_scanned {
+            // The scan of the copy proved that this one lies below it.
+            mark_pre_copy_up(&mut scanned);
+        }
         assert!(lab.engine.publish.pinned.absorb(scanned).is_empty());
         if is_touched {
             lab.touch();
+        }
+        if copy_is_scanned {
+            let copy = real_scan_pin(&lab.library, Some(key), mapping.mount_id, &sha256);
+            assert!(lab.engine.publish.pinned.absorb(copy).is_empty());
         }
         let file = std::fs::File::open(&lab.library).unwrap();
         let stamp = crate::fanotify::file_generation(&file).unwrap();
         let kernel = ask(&file);
         let mut candidate = learned_candidate(file, stamp, &lab.library);
         candidate.kernel = kernel;
+        candidate.run_learned = by_run;
+        candidate.proving_retained = by_run;
         let _drain = hand_candidate(&mut lab.engine, candidate);
         lab.engine.service_learned_files();
 
-        let case = format!("touched {is_touched}, kernel {can_ask}");
-        assert_eq!(files_the_first_use_row(&lab.engine), is_touched, "{case}");
-        assert_eq!(lab.engine.learned_staged_files_for_test(), 0, "{case}");
+        let case = format!(
+            "touched {is_touched}, kernel {can_ask}, run {by_run}, scanned {copy_is_scanned}"
+        );
+        let is_named = is_touched && !copy_is_scanned;
+        assert_eq!(files_the_first_use_row(&lab.engine), is_named, "{case}");
+        let staged = lab.engine.learned_staged_files_for_test();
+        assert_eq!(staged, u64::from(by_run), "{case}");
         let early = lab.engine.learn.used_early().iter();
         let early: Vec<_> = early.map(|(_, file)| file.map(|it| it.key())).collect();
         let copy = can_ask.then_some(COPY);
-        assert_eq!(early, Vec::from_iter(is_touched.then_some(copy)), "{case}");
+        assert_eq!(early, Vec::from_iter(is_named.then_some(copy)), "{case}");
     }
 }
 
 /// The report names the one of the two that a program could use too early, and
-/// both where nobody knows which it was. A note about who loaded the copy goes to
-/// its row and makes no third one.
+/// both where nobody knows which it was. A note about who loaded one of them first
+/// goes to the row of that one, or to none where that is not known. It makes no
+/// third row.
 #[test]
 fn the_report_names_the_copy_that_was_used_before_its_hooks() {
     for (noted, named) in [

@@ -267,7 +267,8 @@ impl ScannedModule {
     }
 
     /// The program that has the module. What was read from the file itself shows
-    /// none: that row stays when the last program is gone.
+    /// none: that row stays when the last program is gone. Who only looks for
+    /// running programs to scan them can use `view`: there is none for that row.
     pub(crate) fn user(&self) -> Option<ProcessViewId> {
         (self.view != ProcessViewId::RUN_LEARNED).then_some(self.view)
     }

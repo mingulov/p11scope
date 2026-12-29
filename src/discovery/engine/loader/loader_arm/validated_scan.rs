@@ -815,9 +815,8 @@ impl Engine {
                 .filter(|binding| !binding.attached)
                 .map(|binding| binding.id)
                 .collect();
-            if dynamic_complete {
-                self.open_selection_since_mapped(view, &mapped_before, &new);
-            }
+            // One whose hook could not be set is not attached, and stays open.
+            self.open_selection_since_mapped(view, &mapped_before, &new);
             for work in &collected.dynamic {
                 if let Some(binding) = work.selection_binding
                     && self

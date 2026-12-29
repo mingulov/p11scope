@@ -318,20 +318,25 @@ fn words_behind_an_old_list_do_not_belong_to_it() {
     }
 }
 
-/// The same data, but the file gives it whole: what a process sees behind it is
-/// not known. The list keeps its functions, and nobody says that it ends there.
+/// Behind the list stands one function, and then the data ends. What a process
+/// sees after that is not known, also where the memory goes on for a word. The
+/// list keeps its functions, and nobody says that it ends there.
 #[test]
 fn an_unknown_word_behind_an_old_list_proves_nothing() {
-    let known = ["-DWORDS_BEHIND", "-DINTERFACE"];
-    let unknown = ["-DWORDS_BEHIND", "-DINTERFACE", "-nostartfiles"];
-    let [known, unknown] = [&known[..], &unknown[..]].map(|flags| {
-        let files = HalfLoadable::linked_with_another(flags);
+    // The data itself can rule out a longer list, also where the file gives it
+    // whole.
+    for (words, rest, is_known) in [
+        ("-DWORDS_BEHIND", "-nostartfiles", true),
+        ("-DWORDS_BEHIND", "-g", true),
+        ("-DONE_WORD_BEHIND", "-nostartfiles", false),
+        ("-DONE_WORD_BEHIND", "-g", false),
+    ] {
+        let files = HalfLoadable::linked_with_another(&[words, "-DINTERFACE", rest]);
         let (engine, _) = learned(&files);
-        assert_eq!(told(&engine, &files).planned, [68], "{flags:?}");
-        reading(&engine, &files)
-    });
-    assert!(known > 50, "{known}");
-    assert_eq!(unknown, 0);
+        let case = format!("{words} {rest}");
+        assert_eq!(told(&engine, &files).planned, [68], "{case}");
+        assert_eq!(reading(&engine, &files) > 50, is_known, "{case}");
+    }
 }
 
 /// The only process that showed the table ends. Another one loaded the file
@@ -367,4 +372,38 @@ fn hooks_stay_while_an_unread_program_has_the_file() {
         let lost = candidate.delta.retire.len() + candidate.delta.replace.len();
         assert_eq!(lost == 0, has_other, "{lost} hooks were taken off");
     }
+}
+
+/// Only a program showed the function of the other library, and it is proved to
+/// have ended: nobody can call into the hook that goes with it, so no calls can
+/// be missing. The library itself keeps its row from the file, which is no
+/// program that could still call.
+#[test]
+fn a_hook_that_goes_with_the_last_program_loses_no_calls() {
+    let files = HalfLoadable::linked_with_another(&["-DTHEIR_SIGN"]);
+    let (mut engine, mut session) = learned(&files);
+    let process = show(&mut engine, &mut session, &files);
+    assert_eq!(hooked_elsewhere(&engine, &files), 1);
+    for slot in &engine.publish.plan.slots {
+        session.scripted_stamps.insert(slot.index, 1);
+    }
+    let mut views = engine.view_table.views.iter();
+    let view = views.find(|view| view.pid() == process.pid()).unwrap().id();
+    drop(process);
+    let mut pending = PendingViewRetirements::new();
+    engine.queue_retirement(view, RetirementCause::ExpectedRemoval, &mut pending);
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut Vec::new(),
+            &mut pending,
+            &mut true,
+            &mut |_: &mut dyn EngineSession| Ok((Vec::new(), 0)),
+            &mut PauseClosure::new(true),
+        )
+        .unwrap();
+    assert_eq!(hooked_elsewhere(&engine, &files), 0, "the hook is gone");
+    assert!(!engine.coverage_retire_parked().is_empty());
+    let lost = engine.coverage_retire_windows();
+    assert!(lost.is_empty(), "calls can be missing: {lost:?}");
 }

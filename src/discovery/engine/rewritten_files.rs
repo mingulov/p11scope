@@ -268,11 +268,7 @@ impl Engine {
     ) {
         for (key, old) in pins.rewritten().clone() {
             let has_it = |row: &&ScannedModule| has_file(row, key);
-            let views = rows
-                .iter()
-                .filter(has_it)
-                .filter_map(|row| row.user())
-                .collect();
+            let views = rows.iter().filter(has_it).map(|row| row.view).collect();
             self.read_later(key, views);
             let committed = self.committed_objects(key);
             let file = self.rewritten_files.files.entry(key).or_default();
@@ -307,8 +303,7 @@ impl Engine {
         let file = self.rewritten_files.files.entry(key).or_default();
         file.known.extend(known);
         file.views.extend(views);
-        file.views
-            .extend(users.filter_map(|row| row.scanned.user()));
+        file.views.extend(users.map(|row| row.scanned.view));
         for slot in &self.publish.plan().slots {
             if old.contains(&slot.object) {
                 file.slots.insert(slot.index);

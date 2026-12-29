@@ -891,3 +891,28 @@ fn sync_plan_basis_only_change_keeps_mechanism_rows() {
         "a basis-only sync keeps the mechanism rows"
     );
 }
+
+#[test]
+fn getter_export_leg_takes_the_nss_getters_too() {
+    // The same file, handing out its table under one other name.
+    let with_getter = |getter: Option<&str>| {
+        let mut module = getter_export_module();
+        let mut exports = module.exports.to_vec();
+        exports.retain(|(name, _)| p11scope_file_functions::getter_kind(name).is_none());
+        exports.extend(getter.map(|name| (name.to_string(), 0x9000)));
+        module.exports = exports.into();
+        build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty())
+    };
+    for getter in [
+        "NSC_GetFunctionList",
+        "FC_GetFunctionList",
+        "NSC_GetInterface",
+        "FC_GetInterface",
+    ] {
+        let plan = with_getter(Some(getter));
+        assert_eq!(plan.standard_layout_slot_count(), 92, "{getter}");
+    }
+    // An interface list hands out no one table, and no getter proves nothing.
+    assert_plan_count_only(&with_getter(Some("NSC_GetInterfaceList")), "a list getter");
+    assert_plan_count_only(&with_getter(None), "no getter");
+}

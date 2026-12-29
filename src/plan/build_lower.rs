@@ -3,7 +3,7 @@
 //! split-from: src/plan.rs
 
 use super::*;
-use p11scope_file_functions::{OLD_FIELDS, table_shape};
+use p11scope_file_functions::{GetterKind, OLD_FIELDS, getter_kind, table_shape};
 
 /// Mislabel guard: an unlinked heuristic table's ordinal label is a positional
 /// guess — its slots are named `unknown`, never e.g. `C_Sign`. Only
@@ -144,7 +144,8 @@ fn is_the_only_static_table(tables: &[ScannedTable], index: usize) -> bool {
 /// the file, a full walk with the standard slot count of its version (for a
 /// 3.x label also the proven 68 functions of the old layout), and every
 /// entry is the function that the file exports under that name. The file
-/// also exports `C_GetFunctionList` or `C_GetInterface`, no vendor interface
+/// also exports a getter that hands out one table (`C_GetFunctionList`,
+/// `C_GetInterface` or NSS's forms of them), no vendor interface
 /// claims the table, no symbol of the file was unreadable, the file is not
 /// loaded twice, and the key-operation entries are there. A file with
 /// several static tables is proven by its interfaces instead. A table that a
@@ -188,10 +189,16 @@ pub(super) fn getter_export_authorized(
     {
         return false;
     }
+    let hands_out_a_table = |name: &str| {
+        matches!(
+            getter_kind(name),
+            Some(GetterKind::FunctionList | GetterKind::Interface)
+        )
+    };
     if !module
         .exports
         .iter()
-        .any(|(name, _)| name == "C_GetFunctionList" || name == "C_GetInterface")
+        .any(|(name, _)| hands_out_a_table(name))
     {
         return false;
     }

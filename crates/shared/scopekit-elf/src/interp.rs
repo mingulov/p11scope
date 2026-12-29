@@ -401,7 +401,7 @@ mod tests {
             read(&fixture::interp_fixture(&unterminated), None).unwrap_err(),
             "PT_INTERP is not terminated by one trailing NUL".to_string()
         );
-        // Empty and relative paths share one refusal.
+        // A relative path and a NUL inside the path are refused by name.
         assert_eq!(
             read(&fixture::interp_fixture(&empty), None).unwrap_err(),
             "PT_INTERP length is outside the bounded range".to_string(),
@@ -413,13 +413,13 @@ mod tests {
         );
         assert_eq!(
             read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
-            "PT_INTERP is not one nonempty absolute path".to_string()
+            "PT_INTERP contains an empty path or embedded NUL".to_string()
         );
         assert!(read(&fixture::interp_fixture(&good), None).is_ok());
         embedded[0] = b'x';
         assert_eq!(
             read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
-            "PT_INTERP is not one nonempty absolute path".to_string()
+            "PT_INTERP contains an empty path or embedded NUL".to_string()
         );
     }
 
@@ -510,13 +510,21 @@ mod tests {
         let open = |name: &str, bytes: &[u8]| {
             std::fs::File::open(fixture::write_file(&dir, name, bytes)).unwrap()
         };
-        let relative = fixture::interp_fixture(b"lib/ld.so\0");
+        // Whole files: the snapshot reads the loaded segment too.
+        let program = |loader: &[u8]| {
+            let mut bytes = fixture::interp_fixture(loader);
+            bytes.resize(0x1000, 0);
+            // Position independent: only the loader path makes it a program.
+            fixture::put_u16(&mut bytes, 16, 3);
+            bytes
+        };
+        let relative = program(b"lib/ld.so\0");
         let file = open("relative", &relative);
         assert!(read_bounded_interpreter(&file, relative.len() as u64).is_err());
         assert_eq!(crate::ElfSnapshot::read(&file).unwrap().interpreter(), None);
         assert_eq!(is_program_file(&file), Ok(true));
 
-        let absolute = open("absolute", &fixture::interp_fixture(b"/lib/ld.so\0"));
+        let absolute = open("absolute", &program(b"/lib/ld.so\0"));
         let snapshot = crate::ElfSnapshot::read(&absolute).unwrap();
         assert_eq!(snapshot.interpreter(), Some(&b"/lib/ld.so"[..]));
         std::fs::remove_dir_all(&dir).unwrap();

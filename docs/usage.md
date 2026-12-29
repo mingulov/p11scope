@@ -2897,7 +2897,7 @@ roles, and the exact set depends on the target, attach backend and host policy:
 | `CAP_SYS_PTRACE` | Read a target's memory when ptrace/Yama or cross-UID checks require it. |
 | `CAP_DAC_READ_SEARCH` | Open provider files or traverse target paths otherwise unreadable to the observer. |
 | `CAP_CHECKPOINT_RESTORE` or `CAP_SYS_ADMIN` | Follow target `map_files` for Inventory's past-scan-cap identity proof. |
-| `CAP_LEASE` | Optional: take the probes out of a library file before a program writes into it. Without it they leave about a second after the write ([KI-60](known-limitations.md#ki-60)). |
+| `CAP_LEASE` | Optional: take the probes out of a library file before a program writes into it. It is the only right that the threads keep that guard the files. Without it they leave about a second after the write ([KI-60](known-limitations.md#ki-60)). |
 | `CAP_SYS_ADMIN` | The `--attach-backend singles` fallback on restrictive `perf_event_paranoid >= 3` hosts (per-probe `perf_event` uprobes); owned `run` keeps it when held and never sheds it (a setcap `run` needs none); and the DaemonSet-style fallback where the narrow BPF/perf/map_files grants are absent. The default non-owned uprobe-multi lane sheds it after setup. Also covers the BPF/perf checks. |
 
 This is a conditional roles list, not one portable minimum or a reason to grant
@@ -3081,8 +3081,10 @@ measurements, not a portable promise; run
 `p11scope doctor --pid <pid>` against the actual target.
 
 There is no `fs.suid_dumpable=0` or root-owned trusted exec dir requirement.
-`CAP_LEASE` is not required, but it protects programs when a library file is
-written over during a capture.
+p11scope needs these five rights. A sixth, `CAP_LEASE`, is optional: it protects
+programs when a library file is written over during a capture. With the five alone all
+calls are counted as well, and p11scope says once on standard error that `CAP_LEASE`
+is missing.
 
 ### Run without sudo
 
@@ -3101,6 +3103,11 @@ To protect programs also when somebody writes into a library file during a
 capture ([KI-60](known-limitations.md#ki-60)), add `cap_lease` to the list; in a
 container that is `--cap-add LEASE`. Without it p11scope says so once and does
 everything else.
+
+On Linux 6.6 to 6.11 and RHEL 9 these five are not enough for a library on an
+overlay whose layer p11scope cannot find
+([KI-67](known-limitations.md#ki-67)): its calls are not counted, and the report
+begins with that. Run p11scope as root there.
 
 File capabilities follow execution, not the user: anyone who can execute
 the binary captures with those privileges, which include reading other

@@ -486,12 +486,21 @@ pub fn live_scoped_with_caller_and_internal(
     let Some(line) = caller_text_line(caller) else {
         return frame;
     };
-    // After the header so the header stays first and the caller answers
-    // the demo question next, at every verbosity (quiet included).
-    if let Some((header, rest)) = frame.split_once('\n') {
-        format!("{header}\n{line}\n{rest}")
-    } else {
-        format!("{frame}{line}\n")
+    below_the_header(&frame, &line)
+}
+
+/// After the header so the header stays first and the caller answers the
+/// demo question next, at every verbosity (quiet included). Only that calls are
+/// missing is said before it.
+pub(super) fn below_the_header(frame: &str, line: &str) -> String {
+    let Some((header, rest)) = frame.split_once('\n') else {
+        return format!("{frame}{line}\n");
+    };
+    match rest.split_once('\n') {
+        Some((warning, rest)) if warning.starts_with(OUT_OF_REACH_START) => {
+            format!("{header}\n{warning}\n{line}\n{rest}")
+        }
+        _ => format!("{header}\n{line}\n{rest}"),
     }
 }
 

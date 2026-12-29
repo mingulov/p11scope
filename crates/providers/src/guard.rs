@@ -24,7 +24,7 @@
 //! leases. Without one the file is hooked all the same, and a change is seen after
 //! it happened, by whoever asks for the bytes of the file.
 
-use scopekit_hostenv::caps::{CAP_DAC_READ_SEARCH_BIT, CAP_LEASE_BIT, drop_to_keep};
+use scopekit_hostenv::caps::{CAP_LEASE_BIT, drop_to_keep};
 use std::any::Any;
 use std::fs::File;
 use std::io;
@@ -527,10 +527,13 @@ fn guard() -> io::Result<&'static Guard> {
         .name("p11scope-lease".into())
         .spawn(move || {
             let signals = block_signal();
-            // It needs a right for the leases and one to read about itself where
-            // p11scope runs with file capabilities.
-            let rights = (1 << CAP_LEASE_BIT) | (1 << CAP_DAC_READ_SEARCH_BIT);
-            let signals = signals.and_then(|it| drop_to_keep(rights).map(|()| it));
+            // Only the right for the leases, as long as files have hooks: the kernel
+            // asks for it to take one, to take it again and to give it back. To look
+            // who writes is no replacement. The kernel tells nobody that a file is
+            // open for writing, and who finds out afterwards is too late: only a
+            // lease makes the writer wait. What a thread reads about its own
+            // process needs no right.
+            let signals = signals.and_then(|it| drop_to_keep(1 << CAP_LEASE_BIT).map(|()| it));
             match signals {
                 Err(why) => drop(tell.send(Err(why))),
                 Ok(signals) => {

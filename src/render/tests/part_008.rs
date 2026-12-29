@@ -735,3 +735,37 @@ fn scope_summary_names_a_prefix_admitted_closure_array() {
     );
 }
 
+/// A report with few calls or none must not read as if the programs had made none, also
+/// with `-q`.
+#[test]
+fn a_library_that_was_not_hooked_is_said_first() {
+    let refusal = scopekit_uprobe_multi::UnsafeToClose.to_string();
+    let first = |ev: &Evidence, reports: &[SlotReport]| {
+        let quiet = crate::cli::TextVerbosity::Quiet;
+        let text = scope_summary_with_verbosity("pid", reports, ev, quiet);
+        text.lines().next().unwrap_or_default().to_owned()
+    };
+    let mut ev = evidence();
+    assert!(!first(&ev, &[]).contains("CALLS"));
+    ev.attach_failures = vec![format!("C_Sign: {refusal}")];
+    let unnamed = first(&ev, &reports_fixture());
+    assert!(unnamed.starts_with("CALLS CAN BE MISSING: no hooks in a library:"));
+    ev.discovery.modules_skipped = vec![SkippedOut {
+        name: "/app/provider.so".into(),
+        reason: "calls may be missing: 9 of its functions could not be hooked safely on this kernel".into(),
+    }];
+    let named = first(&ev, &reports_fixture());
+    assert!(named.contains("no hooks in /app/provider.so:") && named.contains("as root"));
+    let frame = below_the_header(&format!("title\n{named}\n9 calls\n"), "caller: app");
+    assert_eq!(frame, format!("title\n{named}\ncaller: app\n9 calls\n"));
+    assert_eq!(below_the_header("title\n9 calls\n", "caller: app"), "title\ncaller: app\n9 calls\n");
+    // The loader alone hides calls only of libraries that are opened later.
+    ev.attach_failures.clear();
+    ev.discovery.modules_skipped.clear();
+    ev.skipped = vec![SkippedOut {
+        name: "ld.so".into(),
+        reason: LOADER_ON_OVERLAY_REASON.into(),
+    }];
+    assert!(first(&ev, &[]).contains("no hooks in the program loader:"));
+    assert!(!first(&ev, &reports_fixture()).contains("CALLS"));
+}

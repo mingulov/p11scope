@@ -237,6 +237,8 @@ jobs:
             shared_rc=0
             sudo -n python3 -I scripts/ci/shared-image-file.py --observer "$in/p11scope" \
               --out "$out/shared-image" 2>&1 | tee "$RUNNER_TEMP/shared-image.log" || shared_rc=$?
+            sudo -n python3 -I scripts/ci/overlay-without-root.py --observer "$in/p11scope" \
+              --out "$out/overlay-without-root" 2>&1 | tee -a "$RUNNER_TEMP/shared-image.log" || shared_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
             if [ "$qual_rc" -ne 0 ]; then
               rc="$qual_rc"

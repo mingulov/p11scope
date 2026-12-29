@@ -6,7 +6,8 @@
 # then the least-privilege cell (scripts/ci/minimal-setcap.sh: the observer as the unprivileged
 # `nobody` user with exactly the minimal setcap set, no sudo, no CAP_SYS_ADMIN), then, on mainline
 # kernels, the nested-call cell (scripts/ci/nest-verify-keysize.sh) and the inventory cases for
-# containers of one image (scripts/ci/shared-image-file.py).
+# containers of one image (scripts/ci/shared-image-file.py), also for a user without root
+# (scripts/ci/overlay-without-root.py).
 # The guest shares the host rootfs read-only and hides /tmp and /var/tmp, so the binary and
 # OUTDIR must live under /home. Take the VM lane lock around this script.
 # Rocky vendor kernels (rocky-<distro>-<kver>) boot the cached vmlinuz
@@ -141,7 +142,9 @@ P11SCOPE_ALLOW_ROCKY_F1_GAP=1 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND
 qual_exit=\${PIPESTATUS[0]}
 echo "qual_exit=\$qual_exit" | tee -a \$MNT/qual.log
 cp -r /tmp/qual/cells \$MNT/cells
-$REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 2>&1 | tee \$MNT/minimal.log
+# The guest's /usr is an overlay on its own layer, with one more on /usr/lib, and there a
+# user without root gets no hooks on these kernels: overlay-without-root.py has that case.
+unshare --mount --propagation private sh -c 'umount -l /usr && { ! mountpoint -q /usr/lib || umount -l /usr/lib; } && exec "\$@"' - $REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 2>&1 | tee \$MNT/minimal.log
 minimal_exit=\${PIPESTATUS[0]}
 echo "minimal_exit=\$minimal_exit" | tee -a \$MNT/minimal.log
 cp -r /tmp/qual/minimal-cells \$MNT/minimal-cells
@@ -149,6 +152,8 @@ cp -r /tmp/qual/minimal-cells \$MNT/minimal-cells
 # has changed (KI-67).
 { mkdir -m 755 /tmp/shared && mount -t tmpfs -o mode=755 tmpfs /tmp/shared &&
 TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out changed-then-ended inventory-changed-then-killed
+shared=\$?
+TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/overlay-without-root.py --observer $BIN --out /tmp/shared/user && [ \$shared -eq 0 ]
 } > \$MNT/shared-image.log 2>&1
 echo "shared_exit=\$?" >> \$MNT/shared-image.log
 $VNG_DISK_GUEST_LEAVE
@@ -177,7 +182,9 @@ mkdir -p /tmp/qual && chmod 755 /tmp/qual
 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells > $OUT/qual.log 2>&1
 echo "qual_exit=\$?" >> $OUT/qual.log
 cp -r /tmp/qual/cells $OUT/cells
-$REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells > $OUT/minimal.log 2>&1
+# The guest's /usr is an overlay on its own layer, with one more on /usr/lib, and there a
+# user without root gets no hooks on these kernels: overlay-without-root.py has that case.
+unshare --mount --propagation private sh -c 'umount -l /usr && { ! mountpoint -q /usr/lib || umount -l /usr/lib; } && exec "\$@"' - $REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells > $OUT/minimal.log 2>&1
 echo "minimal_exit=\$?" >> $OUT/minimal.log
 cp -r /tmp/qual/minimal-cells $OUT/minimal-cells
 # Key tracking needs the running kernel's own build config, and the shared
@@ -195,6 +202,8 @@ cp -r /tmp/qual/nest-cells $OUT/nest-cells
 # crash when hooks are taken out of a file that a container has changed (KI-67).
 { mkdir -m 755 /tmp/shared && mount -t tmpfs -o mode=755 tmpfs /tmp/shared &&
 TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/shared-image-file.py --observer $BIN --out /tmp/shared/out inventory-named inventory-prearmed inventory-first-calls inventory-keys changed-then-ended inventory-changed-then-killed
+shared=\$?
+TMPDIR=/tmp/shared python3 -I $REPO/scripts/ci/overlay-without-root.py --observer $BIN --out /tmp/shared/user && [ \$shared -eq 0 ]
 } > $OUT/shared-image.log 2>&1
 echo "shared_exit=\$?" >> $OUT/shared-image.log
 INNER

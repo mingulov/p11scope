@@ -44,7 +44,8 @@ impl AttachWay {
     /// The first way to try. `host` is the proof that this kernel makes a link at
     /// all, which every capture needs. `files` says why a link cannot be set on
     /// some file that is to be hooked; only `auto` asks. With `multi` such a file
-    /// gets no hooks, and the report names it.
+    /// gets no hooks, and the report names it; so it is with `auto` for a user who
+    /// may not set single hooks, or he would get no calls at all.
     pub(crate) fn choose(
         host: MultiHostVerdict,
         selection: BackendSelection,
@@ -53,7 +54,10 @@ impl AttachWay {
     ) -> Result<Self> {
         host?;
         crate::discovery::identity::hold_root_without_mounts();
-        Self::choose_with(selection, scope, kernel_multi_pid_filter, files)
+        let may_set_singles = scopekit_uprobe_multi::may_set_single_hooks;
+        Self::choose_with(selection, scope, kernel_multi_pid_filter, || {
+            unless_nothing_is_better(files(), may_set_singles)
+        })
     }
 
     fn choose_with(
@@ -241,6 +245,17 @@ impl AttachWay {
     }
 }
 
+/// A file that cannot be linked is a reason for single hooks only where they work.
+fn unless_nothing_is_better(
+    files: std::result::Result<(), String>,
+    may_set_singles: impl FnOnce() -> bool,
+) -> std::result::Result<(), String> {
+    files.or_else(|reason| match may_set_singles() {
+        true => Err(reason),
+        false => Ok(()),
+    })
+}
+
 /// Why a link cannot be set on a file that the processes of `scope` use now, or that
 /// `started` is about to use. It is for a capture that does not know all its
 /// libraries yet, and asks what each hook would ask. With `--system` a file that
@@ -396,6 +411,16 @@ mod tests {
             assert_eq!(way.backend(), AttachBackend::Singles);
             assert_eq!(way.fallback(), Some("on an overlay"));
         }
+    }
+
+    /// Else a user without `CAP_SYS_ADMIN` lost the calls of all libraries because
+    /// one file, often the C library, was out of reach.
+    #[test]
+    fn a_file_that_cannot_be_linked_does_not_lead_to_hooks_that_are_forbidden() {
+        let reason = || Err("on an overlay".to_owned());
+        assert_eq!(unless_nothing_is_better(reason(), || true), reason());
+        assert_eq!(unless_nothing_is_better(reason(), || false), Ok(()));
+        assert_eq!(unless_nothing_is_better(Ok(()), || panic!("asked")), Ok(()));
     }
 
     fn link_failure() -> anyhow::Error {

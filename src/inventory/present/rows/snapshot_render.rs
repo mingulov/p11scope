@@ -14,6 +14,20 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     let verbose = verbosity == crate::cli::TextVerbosity::Verbose;
     let mut out = String::new();
     let budgets = &presentation.budgets;
+    let refusal = scopekit_uprobe_multi::UnsafeToClose.to_string();
+    let gaps = presentation.gaps.iter();
+    let refused: Vec<_> = gaps.filter(|it| it.reason.contains(&refusal)).collect();
+    if !refused.is_empty() {
+        let modules = presentation.modules.iter();
+        let modules =
+            modules.filter(|module| refused.iter().any(|it| it.module == Some(module.id)));
+        let paths = modules
+            .filter_map(|module| module.paths.first())
+            .map(String::as_str);
+        let names = crate::render::joined_names(paths.collect());
+        let names = names.as_deref().unwrap_or("a library");
+        let _ = writeln!(out, "{}", crate::render::out_of_reach_advice(names));
+    }
     for (_, line) in &presentation.unused_module_notes {
         let _ = writeln!(out, "{line}");
     }

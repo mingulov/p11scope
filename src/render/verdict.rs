@@ -16,7 +16,8 @@ mod notes;
 mod reasons;
 mod skip_rows;
 pub(crate) use library_gaps::{
-    add_library_gaps, early_calls_line, standard_functions, unheld_children_line,
+    OUT_OF_REACH_START, add_library_gaps, early_calls_line, joined_names, out_of_reach_advice,
+    out_of_reach_line, standard_functions, unheld_children_line,
 };
 pub(in crate::render) use library_gaps::{is_partly_watched, says_what_may_be_missing};
 pub(crate) use module_gaps::watched_late;
@@ -812,6 +813,10 @@ pub fn scope_summary_with_verbosity_and_internal(
     let verbose = verbosity == TextVerbosity::Verbose;
     let sum = crate::provider_sum::ProviderSum::of_rows(reports, &ev.discovery.modules);
     let mut text = String::new();
+    if let Some(line) = out_of_reach_line(ev, sum.calls) {
+        text.push_str(&line);
+        text.push('\n');
+    }
     for (_, line) in &ev.discovery.unused_module_notes {
         text.push_str(line);
         text.push('\n');

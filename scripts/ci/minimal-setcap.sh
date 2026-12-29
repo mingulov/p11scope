@@ -363,7 +363,8 @@ wait_loaded() { # LOG — the late workload's dlopen has returned
   done
   return 1
 }
-sample_shed() { # OPID — every task holds the minimal live set and no
+sample_shed() { # OPID GUARDS — GUARDS tasks guard the library files and hold
+  # CAP_LEASE and nothing else. Every other task holds the minimal live set and no
   # CAP_SYS_ADMIN, effective and permitted (an effective-only check
   # would miss a permitted surplus that re-grants it). The shed is
   # per-thread: the cleanup worker and its helpers predate it. Sets
@@ -371,14 +372,20 @@ sample_shed() { # OPID — every task holds the minimal live set and no
   # a bad task or no readable task.
   SAMPLE=""
   SAMPLE_BAD=""
+  _guards=0
   for task in /proc/"$1"/task/*; do
     tid=${task#/proc/"$1"/task/}
     eff_hex=$(awk '/^CapEff:/{print $2}' "$task/status" 2>/dev/null) || continue
     prm_hex=$(awk '/^CapPrm:/{print $2}' "$task/status" 2>/dev/null) || continue
     [ -n "$eff_hex" ] && [ -n "$prm_hex" ] || continue
     SAMPLE="$SAMPLE $tid=$eff_hex/$prm_hex"
-    if ! python3 -I - "$eff_hex" "$prm_hex" <<'PY'; then
+    comm=$(cat "$task/comm" 2>/dev/null) || continue
+    # Nobody writes into a library here, so there is no p11scope-unhook.
+    [ "$comm" != p11scope-lease ] || _guards=$((_guards + 1))
+    if ! python3 -I - "$eff_hex" "$prm_hex" "$comm" <<'PY'; then
 import sys
+if sys.argv[3] == "p11scope-lease":
+    sys.exit([int(word, 16) for word in sys.argv[1:3]] != [1 << 28] * 2)
 eff = int(sys.argv[1], 16)
 prm = int(sys.argv[2], 16)
 live = {39, 40, 2, 38, 19}
@@ -390,6 +397,7 @@ PY
       SAMPLE_BAD="$SAMPLE_BAD $tid=$eff_hex/$prm_hex"
     fi
   done
+  [ "$_guards" -eq "$2" ] || SAMPLE_BAD="$SAMPLE_BAD guards=$_guards/$2"
   [ -z "$SAMPLE_BAD" ] && [ -n "$SAMPLE" ]
 }
 paranoid_values() { # current, 3, 4 deduplicated
@@ -661,7 +669,7 @@ done
 if ! grep -q "capturing:" "$CELLTMP/out/postsetup.err" 2>/dev/null; then
   pass=0
   detail="observer never reached capturing state"
-elif ! sample_shed "$opid"; then
+elif ! sample_shed "$opid" 1; then
   pass=0
   detail="before dlopen: unexpected CapEff/CapPrm on tasks:$SAMPLE_BAD (all:$SAMPLE)"
 else
@@ -672,7 +680,7 @@ else
     detail="$detail; late workload never loaded the provider"
   else
     sleep 2
-    if sample_shed "$opid"; then
+    if sample_shed "$opid" 1; then
       detail="$detail; after dlopen minimal-set-only:$SAMPLE"
     else
       pass=0
@@ -711,7 +719,7 @@ done
 if ! grep -q "native usage lane active" "$CELLTMP/out/postsetup-inv.err" 2>/dev/null; then
   pass=0
   detail="inventory never reached capture state"
-elif ! sample_shed "$opid"; then
+elif ! sample_shed "$opid" 0; then
   pass=0
   detail="before dlopen: unexpected CapEff/CapPrm on tasks:$SAMPLE_BAD (all:$SAMPLE)"
 else
@@ -722,7 +730,7 @@ else
     detail="$detail; late workload never loaded the provider"
   else
     sleep 2
-    if sample_shed "$opid"; then
+    if sample_shed "$opid" 1; then
       detail="$detail; after dlopen minimal-set-only:$SAMPLE"
     else
       pass=0

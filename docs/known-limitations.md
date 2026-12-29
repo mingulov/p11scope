@@ -65,11 +65,17 @@ there, or when the image is on composefs. Then
 - with `--pid` and `--cgroup`, `run`, `profile`, `trace` and `inventory` use one hook
   for each function, for all libraries of the capture, if a program uses such a file
   at the start (for `run`: if the program or its loader is one). Removing each takes
-  about 50 ms, so the end of a capture can take seconds to minutes, and it can need
-  `CAP_SYS_ADMIN`;
+  about 50 ms, so the end of a capture can take seconds to minutes. This is only done
+  where the user may set such hooks;
 - with `--system`, for a library that is found later, and with
   `--attach-backend multi`, only the library concerned gets no hooks, and the report
-  names it. Use `--attach-backend singles` to watch it.
+  names it. Use `--attach-backend singles` to watch it;
+- without root there is one more such case, also when p11scope runs on the host: an
+  overlay that covers its own lower folder, as `systemd-sysext` makes one of `/usr`.
+  On Linux 6.6 to 6.11 and RHEL 9 a user with only the file capabilities gets no calls
+  of the libraries there, all calls of the others, and a report that begins with
+  `CALLS CAN BE MISSING` and names the library: run p11scope as root. With
+  `--pid` RHEL 9 lets him set one hook for each function, and he gets the calls.
 
 Other tools that use uprobe-multi on such a file can still crash these kernels.
 

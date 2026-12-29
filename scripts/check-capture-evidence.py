@@ -6762,7 +6762,7 @@ ADMITTED_GROWTH_PREFIX = "admitted module needs "
 # the row that says how many of its functions have no hook.
 UNHOOKED_RECORD_RE = re.compile(
     r"calls may be missing: (?:1 function of it|[1-9]\d* of its functions) "
-    r"could not be hooked"
+    r"could not be hooked(?: safely on this kernel)?"
 )
 
 

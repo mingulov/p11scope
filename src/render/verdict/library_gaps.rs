@@ -85,13 +85,12 @@ fn has_window(module: &DiscoveredModule, reason: UnobservedReason) -> bool {
 
 /// The paths of the chosen libraries, three at most and the number of others.
 fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> Option<String> {
-    let mut paths: Vec<&str> = ev
-        .discovery
-        .modules
-        .iter()
-        .filter(|module| chosen(module))
-        .map(|module| module.path.as_str())
-        .collect();
+    let modules = ev.discovery.modules.iter();
+    let paths = modules.filter(|module| chosen(module));
+    joined_names(paths.map(|module| module.path.as_str()).collect())
+}
+
+pub(crate) fn joined_names(mut paths: Vec<&str>) -> Option<String> {
     paths.sort_unstable();
     paths.dedup();
     let more = paths.len().saturating_sub(3);
@@ -104,6 +103,44 @@ fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> O
         };
         format!("{names}{more}")
     })
+}
+
+/// Ends the row of a library whose functions got no hooks because of the kernel.
+const SAFELY: &str = "could not be hooked safely on this kernel";
+
+/// The first line after the title where hooks were left out because this kernel could
+/// crash: without it a report with few calls or none looks as if none had been made.
+/// Without the hook in the loader most calls are still counted, so that alone is said
+/// here only when there are none.
+pub(crate) fn out_of_reach_line(ev: &Evidence, calls: u64) -> Option<String> {
+    let rows = ev.discovery.modules_skipped.iter();
+    let names = joined_names(
+        rows.filter(|row| row.reason.ends_with(SAFELY))
+            .map(|row| row.name.as_str())
+            .collect(),
+    );
+    let refusal = scopekit_uprobe_multi::UnsafeToClose.to_string();
+    let is_refused = |it: &String| it.contains(&refusal);
+    let loader = |it: &SkippedOut| it.reason == LOADER_ON_OVERLAY_REASON;
+    match names {
+        Some(names) => Some(out_of_reach_advice(&names)),
+        None if ev.attach_failures.iter().any(is_refused) => Some(out_of_reach_advice("a library")),
+        None if calls == 0 && ev.skipped.iter().any(loader) => {
+            Some(out_of_reach_advice("the program loader"))
+        }
+        None => None,
+    }
+}
+
+pub(crate) const OUT_OF_REACH_START: &str = "CALLS CAN BE MISSING: ";
+
+/// `names` are ready to be printed.
+pub(crate) fn out_of_reach_advice(names: &str) -> String {
+    format!(
+        "{OUT_OF_REACH_START}no hooks in {names}: it is on an overlay, its file below was not \
+         found, and on this kernel such hooks can crash the machine. Run p11scope as root; if \
+         it does, use --pid or --attach-backend singles."
+    )
 }
 
 /// Appends to `discovery.modules_skipped` one row for each library of the
@@ -129,7 +166,13 @@ pub(crate) fn add_library_gaps<'a>(
     }
     let mut hooked: BTreeMap<plan::ModuleId, BTreeSet<&str>> = BTreeMap::new();
     let mut failed: BTreeMap<plan::ModuleId, BTreeSet<u32>> = BTreeMap::new();
+    let refusal = scopekit_uprobe_multi::UnsafeToClose.to_string();
+    let mut unsafe_ones: BTreeSet<plan::ModuleId> = BTreeSet::new();
     for slot in &plan.slots {
+        let is_unsafe = |(at, why): &(u32, String)| *at == slot.index && why.contains(&refusal);
+        if attach_failures.iter().any(is_unsafe) {
+            unsafe_ones.extend(&slot.module_ids);
+        }
         let refused = attach_failures.iter().any(|(at, _)| *at == slot.index);
         for &module in &slot.module_ids {
             if refused {
@@ -172,9 +215,13 @@ pub(crate) fn add_library_gaps<'a>(
             } else {
                 format!("{lost} of its functions")
             };
+            let refused = match unsafe_ones.contains(&module.id) {
+                true => SAFELY,
+                false => "could not be hooked",
+            };
             rows.insert((
                 module.path.clone(),
-                format!("{MAY_BE_MISSING}{what} could not be hooked"),
+                format!("{MAY_BE_MISSING}{what} {refused}"),
             ));
         }
         if module_only && module.source == "prearm" && module.tables.is_empty() {

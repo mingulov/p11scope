@@ -236,6 +236,14 @@ fn perf_uprobe(source: u32, path: &Path) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(event as i32) })
 }
 
+/// Whether this process may set single hooks. They need `CAP_PERFMON` or, on kernels
+/// that got a repair of 2025, `CAP_SYS_ADMIN`. This asks for a hook in a folder: who
+/// may not is told so before the kernel looks at the place, and no hook is set.
+pub fn may_set_single_hooks() -> bool {
+    let answer = perf_source().and_then(|source| perf_uprobe(source, Path::new("/")));
+    !answer.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+}
+
 /// The first page of a file in this process, readable only. To the kernel that
 /// is a program that uses the file.
 struct View(NonNull<u8>);

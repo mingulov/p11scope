@@ -464,11 +464,10 @@ fn object_journal_sweep_fresh_claim_filed_mid_drain_survives() {
     scene.adapter.check_claims_by_key();
 }
 
-/// Fix3 B2: finalize purges absences bounded — 1 discovery
-/// plus 1 finalization plus 75 entries = 77 units over 2
-/// slices; state-changing entries remove, neutral ones stay.
+/// The refusal of an image expires while calls of it are in flight: their
+/// ends stay expected, whatever the calls do.
 #[test]
-fn object_journal_sweep_finalize_purges_absences_bounded() {
+fn object_journal_sweep_keeps_absences() {
     let mut scene = Scene::new_with_limits(
         image_default(),
         JournalLimits {
@@ -485,9 +484,6 @@ fn object_journal_sweep_finalize_purges_absences_bounded() {
             .adapter
             .note_derived_absence((COOKIE, EXEC), (n, n), function_id("C_CreateObject"));
     }
-    // C_Sign is effect-neutral (NEUTRAL_S1_FUNCTIONS): its
-    // absences stay. C_GetSlotList is NOT neutral (slot
-    // functions purge with the state-changing bucket).
     for n in 100..105u64 {
         scene
             .adapter
@@ -500,30 +496,13 @@ fn object_journal_sweep_finalize_purges_absences_bounded() {
     for _ in 0..TAINT_TTL_PASSES {
         scene.adapter.tick_fallback_backoff();
     }
-    // 1 discovery + 0 prune (empty store) + 1 finalization +
-    // 75 purge = 77 units. Natives start at (0, 0), the minimum
-    // key the Included floor must not skip (regression: the
-    // default-floor form excluded it unpaid).
-    let mut first = SCOPED_RECOVERY_SLICE;
-    assert!(scene.adapter.sweep_expired_taints(&mut first).is_empty());
-    assert_eq!(first, 0, "the first slice spends all 64");
-    let mut second = SCOPED_RECOVERY_SLICE;
-    let records = scene.adapter.sweep_expired_taints(&mut second);
+    // 1 discovery + 0 prune (empty store) + 1 finalization: the calls that
+    // are still in flight cost nothing and stay expected.
+    let mut slice = SCOPED_RECOVERY_SLICE;
+    let records = scene.adapter.sweep_expired_taints(&mut slice);
     assert_eq!(records.len(), 1, "one expiry record");
-    assert_eq!(second, 64 - 13, "the short slice spends exactly 13");
-    assert_eq!(
-        scene.adapter.taint.derived_absent.len(),
-        5,
-        "state-changing purged, neutral kept"
-    );
-    assert!(
-        scene
-            .adapter
-            .taint.derived_absent
-            .values()
-            .all(|function| *function == function_id("C_Sign")),
-        "only neutral absences survive"
-    );
+    assert_eq!(slice, SCOPED_RECOVERY_SLICE - 2);
+    assert_eq!(scene.adapter.taint.derived_absent.len(), 75);
 }
 
 /// Fix3 B2: one claim-store cycle serves every pending image —

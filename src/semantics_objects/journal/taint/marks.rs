@@ -158,15 +158,6 @@ impl JournalAdapter {
         self.taint.taint_evidence.edit().remove(&image);
         self.taint.shed_only_taints.remove(&image);
         self.taint.lifted_images.insert(image);
-        // The lift keeps neutral absences but purges state-changing
-        // ones: a destroy that outlived the taint is unattributed
-        // state change, so its terminal must still taint (fail
-        // closed) instead of riding the lift into a clean image.
-        self.taint
-            .derived_absent
-            .retain(|(absent_image, _), function| {
-                *absent_image != image || disposes_unclaimable_original(*function)
-            });
         self.claim_store.mark_prune_due();
     }
 
@@ -369,13 +360,6 @@ impl JournalAdapter {
         // drops so far carried) and the drain serves the rest.
         if let Some(pending) = self.taint.sweep_pending.remove(&image) {
             *self.taint.sweep_carried.entry(image).or_insert(0) += pending.pruned;
-            if self
-                .taint
-                .sweep_purge_after
-                .is_some_and(|(purging, _)| purging == image)
-            {
-                self.taint.sweep_purge_after = None;
-            }
             if self.taint.sweep_pending.is_empty() {
                 self.reset_sweep_cursors();
             }
@@ -494,26 +478,9 @@ impl JournalAdapter {
         self.taint.tainted_images.edit().remove(&image);
         self.taint.taint_evidence.edit().remove(&image);
         self.taint.shed_only_taints.remove(&image);
-        self.purge_state_changing_absences(image);
         self.diagnosis.note_taint_lift();
         self.claim_store.mark_prune_due();
         true
-    }
-
-    /// Every lift to a clean image keeps only neutral absences: a
-    /// tainted image excuses any released terminal, but on a clean one
-    /// an excused ABANDON consumes blindly, so a state-changing absence
-    /// (a dropped or pre-grant-released open that outlived the taint)
-    /// must still promote instead of riding the lift.
-    pub(in crate::semantics_objects::journal) fn purge_state_changing_absences(
-        &mut self,
-        image: (u64, u64),
-    ) {
-        self.taint
-            .derived_absent
-            .retain(|(absent_image, _), function| {
-                *absent_image != image || disposes_unclaimable_original(*function)
-            });
     }
 
     /// Whether taint-overflow key marks are still owed.
@@ -552,7 +519,6 @@ impl JournalAdapter {
         self.taint.tainted_images.edit().remove(&image);
         self.taint.taint_evidence.edit().remove(&image);
         self.taint.shed_only_taints.remove(&image);
-        self.purge_state_changing_absences(image);
         self.diagnosis.note_taint_lift();
         self.claim_store.mark_prune_due();
         true

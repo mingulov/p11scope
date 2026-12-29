@@ -139,11 +139,10 @@ fn object_journal_void_staged_end_duplicate_still_taints() {
 }
 
 #[test]
-fn object_journal_lifted_image_destroy_end_still_taints() {
-    // A destroy dropped by a shed-taint must not ride the lift:
-    // the lift clears the taint but purges non-neutral absences,
-    // so the straddling END still taints instead of disappearing
-    // a state change from the object model.
+fn object_journal_lifted_image_destroy_end_refuses_nothing() {
+    // A destroy was in flight while its image was refused and accepted
+    // again. Its end is expected: refusing the image for it would cost the
+    // program all its keys for good.
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_DESTROY;
     let mut scene = Scene::new(image_default());
     let destroy = function_id("C_DestroyObject");
@@ -163,8 +162,8 @@ fn object_journal_lifted_image_destroy_end_still_taints() {
         JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin)
     );
     assert!(
-        scene.adapter.image_refused((COOKIE, EXEC)),
-        "a lifted-image destroy terminal still taints"
+        !scene.adapter.image_refused((COOKIE, EXEC)),
+        "the end of a released call is no new evidence"
     );
 }
 
@@ -456,11 +455,8 @@ fn void_wiped_destroy_end_then_handle_reuse_rebinds_new_object() {
 }
 
 #[test]
-fn object_journal_lifted_dropped_destroy_abandon_still_taints() {
-    // ABANDON half of the lifted-image destroy twin: the taint drop
-    // records every open regardless of function, so only the lift
-    // purge keeps a dropped destroy from riding the lift — the
-    // abandon arrival consumes blindly, with no END-style gate.
+fn object_journal_lifted_dropped_destroy_abandon_refuses_nothing() {
+    // The same destroy, and its end was lost.
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SYNC_RETURN_RESULT_LOST;
     let mut scene = Scene::new(image_default());
     let destroy = function_id("C_DestroyObject");
@@ -480,19 +476,16 @@ fn object_journal_lifted_dropped_destroy_abandon_still_taints() {
         JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin)
     );
     assert!(
-        scene.adapter.image_refused((COOKIE, EXEC)),
-        "a lifted dropped-destroy abandon still taints"
+        !scene.adapter.image_refused((COOKIE, EXEC)),
+        "the end of a released call is no new evidence"
     );
 }
 
 #[test]
-fn object_journal_lifted_refused_destroy_terminals_still_taint() {
-    // A destroy BEGIN refused while tainted records its key
-    // expected-absent, so only the lift purge removes it. The END
-    // leg would still taint through the arrival gate alone; the
-    // ABANDON leg (fresh scene, since the END leg taints its
-    // image) is the purge pin — without the purge the abandon is
-    // excused and the image stays clean.
+fn object_journal_lifted_refused_destroy_terminals_refuse_nothing() {
+    // The beginning of a destroy was refused with its image, which was
+    // accepted again before the call ended. Neither way to end refuses the
+    // image once more.
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SYNC_RETURN_RESULT_LOST;
     use p11scope_ebpf_common::object_wire::OBJECT_ACTION_DESTROY;
     let destroy = function_id("C_DestroyObject");
@@ -513,8 +506,8 @@ fn object_journal_lifted_refused_destroy_terminals_still_taint() {
         JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin)
     );
     assert!(
-        scene.adapter.image_refused((COOKIE, EXEC)),
-        "a lifted refused-destroy END still taints"
+        !scene.adapter.image_refused((COOKIE, EXEC)),
+        "its return is no new evidence"
     );
     let mut scene = Scene::new(image_default());
     assert!(scene.adapter.refuse_other_caller_image((COOKIE, EXEC)));
@@ -530,8 +523,8 @@ fn object_journal_lifted_refused_destroy_terminals_still_taint() {
         JournalDisposition::Contradiction(JournalContradiction::TerminalBeforeBegin)
     );
     assert!(
-        scene.adapter.image_refused((COOKIE, EXEC)),
-        "a lifted refused-destroy abandon still taints"
+        !scene.adapter.image_refused((COOKIE, EXEC)),
+        "nor is its loss"
     );
 }
 

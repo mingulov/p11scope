@@ -170,7 +170,7 @@ impl JournalAdapter {
     /// not delete them (deleting them re-taints as a surprise and
     /// re-wedges the lane the expiry was meant to end).
     /// Fix3 B2: the sweep spends one 64-unit slice per pass
-    /// (discovery, prune, purge, finalization each pay per element)
+    /// (discovery, prune, finalization each pay per element)
     /// and resumes across passes via ordered cursors; an image stays
     /// blocked until its drain completes and records.
     pub(crate) fn sweep_expired_taints(&mut self, budget: &mut usize) -> Vec<ExpiredImageTaint> {
@@ -229,8 +229,7 @@ impl JournalAdapter {
         }
         // Finalize: each pruned image unblocks and records with
         // its exact pruned count, once one finalization unit paid
-        // and its purge completed (one unit per entry; fix3 B2:
-        // co-expired images pace across slices, ≤64 records per
+        // (co-expired images pace across slices, ≤64 records per
         // slice, resuming next pass). A restamp takes its image
         // out of the drain at stamp time (carried with its drops
         // so far, still owned, rejoining when its new expiry row
@@ -283,32 +282,14 @@ impl JournalAdapter {
                     .remove(&image)
                     .expect("pending image");
                 *self.taint.sweep_carried.entry(image).or_insert(0) += pending.pruned;
-                if self
-                    .taint
-                    .sweep_purge_after
-                    .is_some_and(|(purging, _)| purging == image)
-                {
-                    self.taint.sweep_purge_after = None;
-                }
                 if self.taint.sweep_pending.is_empty() {
                     self.reset_sweep_cursors();
                 }
                 continue;
             }
-            // One unit per finalized image, paid when its purge
-            // starts fresh (a yielded purge resumes free, so each
-            // image pays exactly once per drain).
-            if self.taint.sweep_purge_after.is_none() {
-                let Some(_unit) = credit.pay() else {
-                    return out;
-                };
-            }
-            if !self.sweep_purge_pending_slice(&mut credit, image) {
+            let Some(_unit) = credit.pay() else {
                 return out;
-            }
-            // This image purged: the next image starts its range
-            // fresh (a stale floor would skip its low natives).
-            self.taint.sweep_purge_after = None;
+            };
             let pending = self
                 .taint
                 .sweep_pending
@@ -334,13 +315,12 @@ impl JournalAdapter {
         out
     }
 
-    /// Restart the drain's prune and purge cursors once nothing
+    /// Restart the drain's prune cursors once nothing
     /// pends (the next pending set starts a fresh cycle).
     pub(super) fn reset_sweep_cursors(&mut self) {
         self.taint.sweep_claims_after = None;
         self.taint.sweep_claim_key_after = None;
         self.taint.sweep_prune_done = false;
-        self.taint.sweep_purge_after = None;
     }
 
     /// Whether the expiry sweep owes this image a record: it pends
@@ -485,62 +465,6 @@ impl JournalAdapter {
                 self.taint.sweep_claims_after = Some(identity);
                 self.taint.sweep_claim_key_after = None;
             }
-        }
-    }
-
-    /// Purge one slice of one finalizing image's derived absences
-    /// (fix3 B2): each entry pays one unit; neutral absences stay,
-    /// state-changing ones remove. Absences inserted mid-drain
-    /// describe fresh drops, so missing them is correct (they
-    /// promote, never ride the lift). Returns whether the image's
-    /// range completed.
-    pub(super) fn sweep_purge_pending_slice(
-        &mut self,
-        credit: &mut Credit,
-        image: (u64, u64),
-    ) -> bool {
-        loop {
-            // A fresh range starts INCLUDED at the minimum native:
-            // the default-floor form would exclude a native key of
-            // exactly (0, 0) unpaid (caught by the exact-unit twin).
-            let next = match self.taint.sweep_purge_after {
-                None => self
-                    .taint
-                    .derived_absent
-                    .range((
-                        std::ops::Bound::Included((image, (0u64, 0u64))),
-                        std::ops::Bound::Unbounded,
-                    ))
-                    .next()
-                    .map(|(key, _)| *key),
-                Some((_, floor)) => self
-                    .taint
-                    .derived_absent
-                    .range((
-                        std::ops::Bound::Excluded((image, floor)),
-                        std::ops::Bound::Unbounded,
-                    ))
-                    .next()
-                    .map(|(key, _)| *key),
-            };
-            let Some((entry_image, native)) = next else {
-                return true;
-            };
-            if entry_image != image {
-                return true;
-            }
-            let Some(_unit) = credit.pay() else {
-                return false;
-            };
-            let removes = self
-                .taint
-                .derived_absent
-                .get(&(image, native))
-                .is_some_and(|function| !disposes_unclaimable_original(*function));
-            if removes {
-                self.taint.derived_absent.remove(&(image, native));
-            }
-            self.taint.sweep_purge_after = Some((image, native));
         }
     }
 

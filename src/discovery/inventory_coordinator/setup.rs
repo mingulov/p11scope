@@ -317,11 +317,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// recorded call says who is a member.
     #[cfg(test)]
     pub(crate) fn set_cgroup_scope_for_test(&mut self) {
-        self.engine.inputs.scope = Scope::Cgroup {
+        self.set_scope_for_test(Scope::Cgroup {
             id: 1,
             path: "/refused-image-test".into(),
             dir: Arc::new(std::fs::File::open("/dev/null").expect("/dev/null opens")),
-        };
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_scope_for_test(&mut self, scope: Scope) {
+        self.engine.inputs.scope = scope;
     }
 
     /// The run's attach set (read side): presentation reports its

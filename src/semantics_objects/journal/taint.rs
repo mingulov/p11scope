@@ -69,9 +69,6 @@ owned_state! {
         /// Whether the prune cycle completed for the current pending
         /// set (fix3 B2): finalize runs only past this.
         sweep_prune_done: bool,
-        /// Absence-purge cursor (fix3 B2): the last derived-absence
-        /// key removed for the image currently finalizing.
-        sweep_purge_after: Option<((u64, u64), JournalNativeKey)>,
         /// Shed-only taint provenance (JK-19b): tainted images whose only
         /// cause is a shed refusal, hence eligible to lift on timely
         /// binding. Any non-shed taint promotes the image to permanent by
@@ -103,10 +100,9 @@ owned_state! {
         /// taint. Consumed on arrival: a second terminal for one key is
         /// genuinely duplicative and promotes. Image-scoped, so one
         /// image's refused keys never excuse another image's unmatched
-        /// terminal. The stored function lets a shed-taint lift purge
-        /// state-changing absences (their terminals must still taint)
-        /// and lets an untainted arrival require an effect-neutral call
-        /// with a clean return. Capped at the open-table bound (the same
+        /// terminal. The stored function names the call. An absence
+        /// outlives the refusal of its image: the call may still be running
+        /// when the image is accepted again, and its end is no news then. Capped at the open-table bound (the same
         /// key population); past the cap new keys are not recorded and
         /// their terminals promote (fail closed).
         derived_absent: BTreeMap<((u64, u64), JournalNativeKey), u32>,
@@ -151,7 +147,6 @@ impl Taint {
             sweep_claims_after: None,
             sweep_claim_key_after: None,
             sweep_prune_done: false,
-            sweep_purge_after: None,
             shed_only_taints: BTreeSet::new(),
             taint_passes: BTreeMap::new(),
             taint_causes: BTreeMap::new(),

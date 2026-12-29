@@ -209,8 +209,7 @@ impl JournalAdapter {
                 // dropped every open and refused entry — the excused
                 // terminal can neither prove a key nor open new
                 // staging, and records ingest in ordinal order past
-                // the taint. The lift purge still removes its
-                // absence before the image goes clean.
+                // the taint.
                 if let Some(released) = self.take_derived_absence(image, key) {
                     if end_tail_function(&end).is_some_and(|carried| carried != released) {
                         self.taint_image(
@@ -254,10 +253,11 @@ impl JournalAdapter {
             // reusing the handle mints a new object instead of naming
             // the destroyed key. The absence is consumed either way:
             // a second terminal for one key still promotes. Terminals
-            // with no recorded release taint below. The lift purge
-            // keeps removing state-changing absences before an image
-            // goes clean, so a destroy that outlived a shed-taint plus
-            // lift still taints there instead of riding the lift.
+            // with no recorded release taint below. A call that was in
+            // flight when its image was accepted again ends here too. If it
+            // may have freed a handle of the new history, the key uses end
+            // that history at its ordinary return, which has no beginning
+            // for them (`WaitingCalls::note_lost_beginning`).
             if let Some(released) = self.take_derived_absence(image, key) {
                 if end_tail_function(&end).is_some_and(|carried| carried != released) {
                     self.taint_image(
@@ -349,15 +349,20 @@ impl JournalAdapter {
             // accompanying fault independently invalidates. Without a BEGIN
             // the key is unrepresentable, never silently absorbed.
             let image = (abandon.image_cookie(), abandon.image_exec());
-            if self.take_derived_absence(image, key).is_some() {
+            if let Some(released) = self.take_derived_absence(image, key) {
                 // The journal deliberately released this call's BEGIN:
                 // keep the disposition and telemetry, but do not
                 // promote to a permanent taint for it. (Abandons carry
                 // no return; like END, the void's fence and named gap
                 // already disclose the loss and the disposed call never
-                // proves, so the arrival consumes blindly. The lift
-                // purge keeps stripping state-changing shed absences
-                // before an image goes clean.)
+                // proves.) No return tells the key uses about it, so one
+                // that may have freed a handle ends the key histories here,
+                // unless its process or program is gone with it.
+                if call_may_free_a_handle(released, 0)
+                    && !Self::abandon_proves_frame_dead(abandon.reason())
+                {
+                    self.end_histories_of(image.0);
+                }
                 self.diagnosis.note_contradiction(TaintCause::Contradiction(
                     JournalContradiction::TerminalBeforeBegin,
                 ));

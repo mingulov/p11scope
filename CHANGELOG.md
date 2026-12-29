@@ -98,9 +98,12 @@ versioned separately and are opaque, exact dispatch keys.
 - With a manifest, a function that the scan itself found is no longer reported
   as skipped because the manifest did not name it, so it no longer makes "calls
   may be missing".
-- `inventory --cgroup`: a program that made a call just as key tracking
-  started no longer loses all its key, session and mechanism tables. Only the
-  history of its keys is incomplete, and the report says so.
+- `inventory`: a program that made a call just as key tracking started no
+  longer loses all its key, session and mechanism tables until the end of the
+  capture. A server that always has a call running could meet this at every
+  start, with `--pid`, `--cgroup` and `--system`. Only what came out of that one
+  call is unknown, and the report says so. If the call may have closed sessions
+  or removed keys, the key history starts again when it has returned.
 - `inventory` keeps the row of a program that loads a library, calls it and
   unloads it between two looks, and lives on. Before, the program had no row
   and its calls were only in a gap ("no mapping ties the caller to this

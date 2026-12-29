@@ -71,17 +71,23 @@ of their source code; they were not run.
 Since: 0.8.2 does the same. p11scope will avoid it by itself in a later version.
 
 <a id="ki-69"></a>
-### KI-69: `inventory --cgroup` can show no keys, sessions or mechanisms of a program
+### KI-69: `inventory` can show no keys, sessions or mechanisms of a program that is busy at the start
 
 In 0.8.3, when the program is making a call just as key tracking starts, the
-report counts all its calls and shows no key, session or mechanism table for
-it. It says `calls without a proven provider load`. Call counts are right.
+report can count all its calls and show no key, session or mechanism table for
+it until the end of the capture. With `--cgroup` it then says `calls without a
+proven provider load`. This can happen with `--pid` and `--system`, too. A
+server that always has a call running can meet it at every start. Call counts
+are right.
 
 What helps: start the capture again, and if you can, start it before the
 program does its work.
 
-Seen with a test program and SoftHSM in 1 of 10 runs of 0.8.3. Repaired in
-0.8.4: only the history of its keys is incomplete then.
+Repaired in 0.8.4. What remains: a session or key that comes out of the call
+that was running at the start is not known, and the report counts that call.
+If that call may close sessions or remove keys (as `C_CloseSession`,
+`C_DestroyObject` or `C_Finalize`), the key history starts again when it has
+returned; the keys used until then can be missing from the tables.
 
 <a id="ki-60"></a>
 ### KI-60: Writing over a library file during a capture can break programs

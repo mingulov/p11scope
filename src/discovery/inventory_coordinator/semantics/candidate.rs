@@ -75,14 +75,15 @@ impl std::fmt::Debug for SelectedInstallFailure {
 /// example a process whose earlier calls were shed as another caller's)
 /// can never enter Joint: its refused history is a hole. It stays S1;
 /// name that once, at the binding, so it never depends on a birth being
-/// offered.
+/// offered. An image that was refused only up to a fence behind it is
+/// accepted with this binding.
 pub(in super::super) fn name_refused_image_binding(
     registry: &mut CallerRegistry,
     journal: &crate::semantics_objects::journal::JournalAdapter,
     caller: CallerId,
     image: ImageIdentity,
 ) {
-    if journal.image_refused((image.task_cookie, image.exec_id)) {
+    if journal.refusal_stands((image.task_cookie, image.exec_id)) {
         registry.record_gap(RegistryGap {
             caller: Some(caller),
             module: None,

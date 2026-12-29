@@ -580,16 +580,15 @@ fn object_journal_unminted_s1only_subject_permanentizes_a_fenced_taint() {
     assert!(scene.adapter.is_tainted(image), "still tainted");
 }
 
-/// Twin: a state-changing pre-grant-released call that returns only
-/// after the lift is unattributed state change and still taints;
-/// a neutral one with a clean return is excused.
+/// Twin: a call that was in flight when the key tracking began returns after
+/// its image was accepted again. Whatever it does, its end is expected.
 #[test]
-fn object_journal_pregrant_release_state_changing_terminal_after_lift_taints() {
-    for (name, taints) in [("C_CreateObject", true), ("C_SignInit", false)] {
+fn object_journal_pregrant_release_terminal_after_lift_refuses_nothing() {
+    for (name, creates) in [("C_CreateObject", true), ("C_SignInit", false)] {
         let mut scene = Scene::new(image_default());
         let function = function_id(name);
         let mut begin = begin_bytes(1, 1, function, 0);
-        if !taints {
+        if !creates {
             put_u64(&mut begin, 88, 0x9090_9090_9090_9090);
             begin[126] = 1;
         }
@@ -601,33 +600,27 @@ fn object_journal_pregrant_release_state_changing_terminal_after_lift_taints() {
             JournalGap::PregrantNonAdmission,
         );
         assert!(scene.adapter.lift_fenced_image_taint((COOKIE, EXEC)));
-        let action = if taints {
+        let action = if creates {
             OBJECT_ACTION_CREATE
         } else {
             p11scope_ebpf_common::object_wire::OBJECT_ACTION_ACCESS
         };
         let end = end_bytes(&begin, action, 0, ENTRY_NS + 50);
         let _ = scene.ingest(&end);
-        assert_eq!(
-            scene.adapter.image_refused((COOKIE, EXEC)),
-            taints,
-            "{name}"
-        );
+        assert!(!scene.adapter.image_refused((COOKIE, EXEC)), "{name}");
     }
 }
 
-/// Class site: every lift to a clean image purges state-changing
-/// absences. RED before: a fenced lift kept the dropped create's
-/// absence, so its late ABANDON was excused blindly on the clean
-/// image instead of promoting.
+/// The same for a call whose end was lost, and whose beginning a refusal of
+/// the image dropped.
 #[test]
-fn object_journal_fenced_lift_purges_state_changing_absences() {
+fn object_journal_fenced_lift_keeps_every_absence() {
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_SYNC_RETURN_RESULT_LOST;
-    for (name, taints) in [("C_CreateObject", true), ("C_SignInit", false)] {
+    for (name, creates) in [("C_CreateObject", true), ("C_SignInit", false)] {
         let mut scene = Scene::new(image_default());
         let function = function_id(name);
         let mut begin = begin_bytes(1, 1, function, 0);
-        if !taints {
+        if !creates {
             put_u64(&mut begin, 88, 0x9090_9090_9090_9090);
             begin[126] = 1;
         }
@@ -648,11 +641,7 @@ fn object_journal_fenced_lift_purges_state_changing_absences() {
         );
         let abandon = abandon_bytes(1, 1, JOURNAL_REASON_SYNC_RETURN_RESULT_LOST, (COOKIE, EXEC));
         let _ = scene.ingest(&abandon);
-        assert_eq!(
-            scene.adapter.image_refused((COOKIE, EXEC)),
-            taints,
-            "{name}"
-        );
+        assert!(!scene.adapter.image_refused((COOKIE, EXEC)), "{name}");
     }
 }
 

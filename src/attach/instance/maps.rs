@@ -49,6 +49,13 @@ impl InstanceMaps<'_> {
         proc_record(self.ebpf, pidfd)
     }
 
+    /// Writes the observer's mark over itself: a storage call that holds the
+    /// kernel's per-CPU storage lock for much longer than a lookup does.
+    #[cfg(test)]
+    pub(crate) fn rewrite_observer_mark(&self) -> Result<()> {
+        write_observer_mark(self.ebpf, 0)
+    }
+
     /// The process numbers of living sharers whose mark went into a note
     /// instead of the record.
     #[cfg(test)]
@@ -265,6 +272,10 @@ fn proc_record(ebpf: &Ebpf, pidfd: BorrowedFd<'_>) -> Result<Option<InstanceReco
 /// pidfd names the task itself, so neither a pid namespace, a reused pid nor
 /// a child process can stand in for it.
 pub(super) fn mark_observer(ebpf: &Ebpf) -> Result<()> {
+    write_observer_mark(ebpf, BPF_NOEXIST)
+}
+
+fn write_observer_mark(ebpf: &Ebpf, flags: u64) -> Result<()> {
     let data = proc_epoch(ebpf)?;
     let own = crate::process::PidPin::open(std::process::id()).map_err(anyhow::Error::msg)?;
     let key = own.pidfd().map_err(anyhow::Error::msg)?.as_raw_fd();
@@ -276,7 +287,7 @@ pub(super) fn mark_observer(ebpf: &Ebpf) -> Result<()> {
         map_fd: data.fd().as_fd().as_raw_fd() as u32,
         key: (&key as *const i32) as u64,
         value: (&value as *const InstanceRecord) as u64,
-        flags: BPF_NOEXIST,
+        flags,
         ..BpfMapElementAttr::default()
     };
     bpf_map_element_syscall(BPF_MAP_UPDATE_ELEM, &attr, size_of_val(&attr))

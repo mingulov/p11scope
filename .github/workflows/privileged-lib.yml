@@ -133,6 +133,7 @@ jobs:
           chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
           sudo -n true
           uname -a
+          grep -m1 '^model name' /proc/cpuinfo
           # Presence comes from the journal build's own list, never from a
           # direct --ignored run: the curated runner stays the only executor.
           python3 -I - tests/privileged-campaign.json "$in/list.txt" "$RUNNER_TEMP/wanted.txt" <<'PY'

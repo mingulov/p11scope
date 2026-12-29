@@ -80,6 +80,14 @@ versioned separately and are opaque, exact dispatch keys.
   above 32 seconds: the exact maximum. Before, they were `null`.
 - A program whose loader path is relative is treated the same everywhere: no
   command looks for that loader from its own directory.
+- `PARTIAL` now means the same in every command: calls or data that you asked
+  for can be missing or wrong. `run` said it in every report, because the names
+  of some functions are not confirmed, also when nothing was missing. That is a
+  note now, unless such a function was called with arguments that were not
+  read. The same holds for functions that share an address, or that two
+  provider files claim, when none was called.
+- `--pid` says when the process had child programs, whose calls are not in the
+  report, instead of a `COMPLETE` report that is silent about them.
 - A table of a manifest whose functions are all there is no longer reported as
   "incompletely read", with "calls may be missing", because its version is not
   known.

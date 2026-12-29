@@ -4733,7 +4733,9 @@ a silent drop.
     when the memory scan already held the table;
   - attribution is withheld (`semantic_unverified_slots`): the names
     follow the standard table layout, which a getter-only manifest does
-    not prove, so nothing is decoded (no mechanisms, no arguments); a
+    not prove, so nothing is decoded (no mechanisms, no arguments), and
+    the report is `PARTIAL` when such a function with arguments was
+    called; a
     `C_GetInterface` table
     adds `function list counted without names` for its interface
     selection;

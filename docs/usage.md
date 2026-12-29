@@ -1463,11 +1463,11 @@ Evidence: 136/136 probes attached · 68 slots · 0 aliased · 0 skipped · 0 in-
 
 A current capture's coverage line names why it is `PARTIAL`, grouped by the
 same classes `evidence.gap_classes` publishes, in plain words: for example
-`coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table
-but their layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)`
-for a clean scan-only capture of a provider with a non-standard table
-(`verdict_detail: "attribution_only"`: counts are exact, only the names are
-unconfirmed), or
+`coverage: partial - counts complete since probes attached; mechanisms and sessions of 4 calls were not read,
+the function names are not confirmed (a --manifest that agrees with the tables of the file confirms them)`
+for a scan-only capture of a provider with a non-standard table
+(`verdict_detail: "attribution_only"`: counts are exact, but arguments were
+not read), or
 `coverage: partial - calls may be missing (12 call records lost)` for a lossy
 one (`"concrete_gap"`). `coverage: partial - end of capture not fully
 confirmed (last calls may be missing)` means nothing concrete is behind the
@@ -3375,6 +3375,23 @@ It works in a private directory under `$TMPDIR`.
 Every `observed-profile.json` carries an `evidence` section
 (`docs/schema/observed-profile-v3.md`) ending in a `completeness` verdict:
 `"COMPLETE"` or `"PARTIAL"`.
+
+`PARTIAL` means one thing in every command: calls or data that you asked for
+can be missing or wrong, and the coverage line says which. What is only less
+certain, or left out because of the scope you chose, is a note below that line,
+and the report stays `COMPLETE`:
+
+- function names that follow the standard PKCS#11 table but are not confirmed
+  from a second source, as long as no call of such a function had a mechanism,
+  session or other argument that was therefore not read;
+- functions that share one address, or that two provider files claim, as long
+  as none of them was called;
+- with `--pid`, child programs of that process: their calls are not in the
+  report (`run` or `--cgroup` includes them). The note appears only when a
+  child was seen, and gives no number when the children ended too fast to be
+  counted.
+
+`inventory` says `coverage: complete` or `coverage: partial` by the same rule.
 
 Discovery normally scans the target's mapped memory. An optional `--manifest`
 is explicit operator attestation of exact accepted function-name/offset claims,

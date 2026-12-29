@@ -1495,6 +1495,9 @@ trace evidence object.
   of `gap_classes` alone. So clean, names-withheld, and lossy runs
   read differently; `completeness` is `PARTIAL` for all but `clean_proven`,
   which is `COMPLETE`.
+- `child_programs_not_included` is present only when the process of `--pid`
+  had child programs, which that scope leaves out: their number, or `null` when
+  they ended too fast to be counted. It does not make the report `PARTIAL`.
 - `gap_classes` is `{observation, attribution, semantics, open_calls,
   settlement, stdout_data_sink}`. Each of the first three is `{status,
   causes}`: `causes` lists, in a fixed order, the evidence fields that put the
@@ -1506,7 +1509,11 @@ trace evidence object.
   `withheld`: `semantic_unverified_slots`, `aliased`, `module_ambiguous`,
   `module_unresolved_slots`, `unregistered_mechanisms`,
   `discovery_conflicts`, `discovery_uncorroborated`, or a
-  `selection_count_only` tuple. `semantics` is `complete`, `degraded`, or
+  `selection_count_only` tuple. `semantic_unverified_slots`, `aliased` and
+  `module_ambiguous` are causes only when a function they concern was called
+  (for the first: and had arguments that were not read); otherwise they are
+  notes in the text report and the counters alone in the JSON.
+  `semantics` is `complete`, `degraded`, or
   `not_applicable` (no slot carries semantics). `open_calls` is
   `in_flight_at_end`; for now a nonzero value is also an observation cause,
   because an entry whose return never arrives cannot yet be told apart from

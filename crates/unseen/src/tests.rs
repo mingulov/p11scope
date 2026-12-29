@@ -838,3 +838,28 @@ fn an_end_of_one_without_room_is_not_counted_twice() {
     assert_eq!(end(&mut book, late, 8), Ended::NoRoom);
     assert_eq!(counts(&book), (0, 0, 1));
 }
+
+/// A list can miss a program before the kernel's record of its end was read.
+/// Making room must not lose that the end is already counted.
+#[test]
+fn a_record_that_comes_after_its_program_made_room_counts_nothing() {
+    let mut book = UnseenPrograms::default();
+    book.arrived(PID, Some(10), None);
+    list(&mut book, &[], 20);
+    assert_eq!(counts(&book), (1, 0, 0));
+    list(&mut book, &[], 30);
+    // The book is full, so the next end forgets the old ones.
+    for pid in 1..=MAX_UNSEEN as u32 {
+        end(&mut book, pid, 40);
+    }
+    assert!(!book.is_known(PID), "it made room");
+    let before = counts(&book);
+    list(&mut book, &[], 50);
+    list(&mut book, &[], 60);
+    book.started(PID, 12, true);
+    assert!(matches!(end(&mut book, PID, 15), Ended::Repeated));
+    assert_eq!(counts(&book), before);
+    assert!(!book.overflowed() && !book.is_known(PID));
+    // The next program with that number counts as ever.
+    assert_eq!(end(&mut book, PID, 70), Ended::Unread { waited: false });
+}

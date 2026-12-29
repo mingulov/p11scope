@@ -276,6 +276,10 @@ pub struct UnseenPrograms {
     /// Processes that ended and were let go to keep the limit, and when at the
     /// latest. A record of that end says nothing new.
     let_go: BTreeMap<u32, u64>,
+    /// Processes forgotten after a list missed them and before the kernel's
+    /// record of their end was read, and when they were gone at the latest.
+    /// Each is kept until that record comes: it says nothing new.
+    awaited: BTreeMap<u32, u64>,
     /// Every process of the last list, with the start of the last whole list
     /// before it was first named: it is not older. 0 when there was none.
     listed_since: BTreeMap<u32, u64>,
@@ -567,6 +571,9 @@ impl UnseenPrograms {
         if self.finished || self.leaves_out_record(pid, at, exact) {
             return;
         }
+        if self.awaited.get(&pid).is_some_and(|gone| at <= *gone) {
+            return;
+        }
         let not_before = self.not_before(pid);
         let since = if exact { at } else { not_before };
         if let Some(index) = self.find(pid, at, None, since) {
@@ -635,6 +642,10 @@ impl UnseenPrograms {
         }
         let lives = self.lives.get(&pid).map_or(&[][..], Vec::as_slice);
         if lives.iter().any(|life| life.end == Some(at)) {
+            return Ended::Repeated;
+        }
+        if self.awaited.get(&pid).is_some_and(|gone| at <= *gone) {
+            self.awaited.remove(&pid);
             return Ended::Repeated;
         }
         let Some(index) = self.ends_at(pid, at) else {
@@ -822,8 +833,8 @@ impl UnseenPrograms {
         }
     }
 
-    /// Forgets the ends that no later fact can ask about: they lie before
-    /// every process that can still be seen under the number.
+    /// Forgets the ends that lie before every process that can still be seen
+    /// under the number. An end that a list saw first is noted as awaited.
     fn forget_old_ends(&mut self, in_hand: impl FnOnce() -> BTreeSet<u32>) {
         let Some(last) = self.last_list.flatten() else {
             return;
@@ -833,7 +844,7 @@ impl UnseenPrograms {
         }
         let in_hand = in_hand();
         let (listed, ended) = (&self.listed_since, &mut self.ended);
-        let (overflow, forgotten) = (&mut self.overflow, &mut self.let_go);
+        let (overflow, awaited) = (&mut self.overflow, &mut self.awaited);
         let hold = &mut self.hold;
         self.lives.retain(|pid, lives| {
             let since = listed.get(pid).copied().unwrap_or(last);
@@ -846,10 +857,14 @@ impl UnseenPrograms {
                 if let Some(hold) = hold {
                     hold.forget(*pid, life);
                 }
-                // The record of this end can still come.
+                // The record of this end can still be on its way.
                 if life.end.is_none() {
-                    *overflow = true;
-                    let_go(forgotten, *pid, life.latest().unwrap_or(0));
+                    if awaited.len() < MAX_RUNNING || awaited.contains_key(pid) {
+                        let gone = awaited.entry(*pid).or_default();
+                        *gone = (*gone).max(life.latest().unwrap_or(0));
+                    } else {
+                        *overflow = true;
+                    }
                 }
                 false
             });

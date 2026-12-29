@@ -21,7 +21,14 @@ pub(crate) enum CollectJob {
         task: Result<CgroupCollectJob, CgroupJobFailure>,
         progress: CollectionProgress,
     },
+    /// Runs on the loop's own thread and says itself when a tick is due, so
+    /// that a test decides what comes first.
+    #[cfg(test)]
+    OnThisThread(TickingCollectJob),
 }
+
+#[cfg(test)]
+pub(crate) type TickingCollectJob = Box<dyn FnOnce(&mut dyn FnMut()) -> Result<Catalog>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CgroupJobFailure {
@@ -289,6 +296,10 @@ pub(super) fn collect_job_off_thread(
             }
             Err(failure) => CollectionOutcome::Completed(CollectedPass::Cgroup(Err(failure))),
         },
+        #[cfg(test)]
+        CollectJob::OnThisThread(job) => {
+            CollectionOutcome::Completed(CollectedPass::Legacy(job(service).map(Box::new)))
+        }
     }
 }
 

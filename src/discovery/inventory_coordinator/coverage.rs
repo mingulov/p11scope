@@ -906,7 +906,7 @@ pub(crate) struct ProbeTimes {
 impl ProbeTimes {
     pub(crate) fn read() -> Self {
         Self {
-            clocks: crate::process::RecordClocks::read(),
+            clocks: crate::clock::record_clocks(),
             set_ns: BTreeMap::new(),
         }
     }

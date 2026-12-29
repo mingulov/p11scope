@@ -5,8 +5,58 @@
 use super::*;
 use crate::bpf_maps::Variant;
 
+/// What one reading asks the kernel, and the library files that are held.
+pub(super) trait WitnessSource {
+    fn health(&mut self, until: Instant) -> CaptureHealth;
+    /// Looks at some of the held files again, as [`recheck_pins`].
+    fn recheck_files(&mut self, book: &mut CaptureBook, batch: &mut WitnessBatch, until: Instant);
+    /// Reads the rows and their counts, as [`read_rows_asking`].
+    fn read_rows(&mut self, book: &mut CaptureBook, batch: &mut WitnessBatch, window: ReadWindow);
+}
+
+impl WitnessSource for InventoryState {
+    fn health(&mut self, until: Instant) -> CaptureHealth {
+        let snapshot = InventoryState::health(self, until);
+        CaptureHealth::from_snapshot(snapshot, self)
+    }
+
+    fn recheck_files(&mut self, book: &mut CaptureBook, batch: &mut WitnessBatch, until: Instant) {
+        recheck_pins(self, book, batch, until);
+    }
+
+    fn read_rows(&mut self, book: &mut CaptureBook, batch: &mut WitnessBatch, window: ReadWindow) {
+        let state = &*self;
+        let capacity = state.endpoint_capacity();
+        let mut io: &Ebpf = state.ebpf();
+        let files = HeldFiles {
+            answers: &|objects, until| file_answers(state, objects, until),
+            same_file: &|one, other| {
+                state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
+            },
+        };
+        read_rows_asking(
+            &mut io,
+            book,
+            batch,
+            window,
+            capacity,
+            &mut monotonic_ns,
+            files,
+        );
+    }
+}
+
 pub(super) fn read_witnesses_from(
     state: Option<&mut InventoryState>,
+    book: &mut CaptureBook,
+    phase: CapturePhase,
+    window: ReadWindow,
+) -> WitnessBatch {
+    read_witnesses_of(state, book, phase, window)
+}
+
+pub(super) fn read_witnesses_of(
+    source: Option<&mut impl WitnessSource>,
     book: &mut CaptureBook,
     phase: CapturePhase,
     window: ReadWindow,
@@ -48,7 +98,7 @@ pub(super) fn read_witnesses_from(
         lifecycle_loss: book.lifecycle_loss(),
         unsettled: book.stopping,
     };
-    let Some(state) = state else {
+    let Some(source) = source else {
         apply_health(
             &mut batch,
             HealthAssessment {
@@ -62,8 +112,7 @@ pub(super) fn read_witnesses_from(
     // its deadline never turns into unproven health.
     let health_at = monotonic_ns();
     batch.health_read_ns = health_at;
-    let snapshot = state.health(crate::clock::now() + HEALTH_READ_BUDGET);
-    batch.health = CaptureHealth::from_snapshot(snapshot, state);
+    batch.health = source.health(crate::clock::now() + HEALTH_READ_BUDGET);
     let assessed = assess_health(book, &batch.health);
     book.observe_lifecycle(&batch.health);
     if assessed.unproven.is_none() {
@@ -73,24 +122,8 @@ pub(super) fn read_witnesses_from(
     // The rows keep at least half of the time.
     let now = crate::clock::now();
     let recheck_until = now + window.deadline.saturating_duration_since(now) / 2;
-    recheck_pins(state, book, &mut batch, recheck_until);
-    let capacity = state.endpoint_capacity();
-    let mut io: &Ebpf = state.ebpf();
-    let files = HeldFiles {
-        answers: &|objects, until| file_answers(state, objects, until),
-        same_file: &|one, other| {
-            state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
-        },
-    };
-    read_rows_asking(
-        &mut io,
-        book,
-        &mut batch,
-        window,
-        capacity,
-        &mut monotonic_ns,
-        files,
-    );
+    source.recheck_files(book, &mut batch, recheck_until);
+    source.read_rows(book, &mut batch, window);
     batch.custody = book.custody();
     batch.custody_proven_ns = book.incarnation().map(|_| book.held_ns);
     batch.lifecycle_proven_ns = book.drained_ns;

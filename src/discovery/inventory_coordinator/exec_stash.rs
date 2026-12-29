@@ -302,7 +302,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         all_learned: &HashMap<KernelExeId, Vec<String>>,
     ) -> UnboundExe {
         let trusted = self.proc_reads_trusted();
-        let clocks = crate::process::RecordClocks::read();
+        let clocks = crate::clock::record_clocks();
         let source = self.adapter.source();
         let proc = ProcReads {
             start_time: Box::new(|pid| source.start_time(pid)),

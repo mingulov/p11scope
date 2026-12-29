@@ -307,6 +307,8 @@ where
                 let worker_control = match &job {
                     CollectJob::Cgroup { control, .. } => Some(control.clone()),
                     CollectJob::Legacy { .. } => None,
+                    #[cfg(test)]
+                    CollectJob::OnThisThread(_) => None,
                 };
                 // The ring first, then the display (C5.3): on a fixed-rate schedule,
                 // so the draw never delays the next ring service.

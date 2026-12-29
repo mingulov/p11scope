@@ -33,7 +33,34 @@ pub(crate) fn system_elapsed(since: &SystemTime) -> Result<Duration, SystemTimeE
     since.elapsed()
 }
 
-pub(crate) use scopekit_process::clock::{boot_ns, monotonic_ns};
+/// `CLOCK_MONOTONIC` in nanoseconds; `None` exactly when the read fails.
+#[inline]
+pub(crate) fn monotonic_ns() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(ns) = posed::nanoseconds() {
+        return Some(ns);
+    }
+    scopekit_process::clock::monotonic_ns()
+}
+
+/// `CLOCK_BOOTTIME`, as [`monotonic_ns`].
+#[inline]
+pub(crate) fn boot_ns() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(ns) = posed::nanoseconds() {
+        return Some(ns);
+    }
+    scopekit_process::clock::boot_ns()
+}
+
+/// The clocks that set a record's stamp against a start time.
+pub(crate) fn record_clocks() -> Option<crate::process::RecordClocks> {
+    #[cfg(test)]
+    if posed::nanoseconds().is_some() {
+        return crate::process::RecordClocks::from_readings(monotonic_ns, boot_ns);
+    }
+    crate::process::RecordClocks::read()
+}
 
 /// Blocks the calling thread.
 #[inline]
@@ -55,7 +82,14 @@ pub(crate) mod posed {
     thread_local! {
         static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
         static MEANWHILE: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+        /// Where the nanoseconds of a posed clock begin.
+        static ZERO: Cell<Option<Instant>> = const { Cell::new(None) };
     }
+
+    /// The first instant [`pose_all`] shows, and how far each reading moves it:
+    /// two readings of the real clock are never the same instant.
+    const FIRST_NS: u64 = 1_000_000_000_000;
+    const READING: Duration = Duration::from_nanos(100);
 
     /// This thread's clock is posed while it lives.
     pub(crate) struct Posed(());
@@ -63,6 +97,26 @@ pub(crate) mod posed {
     pub(crate) fn pose() -> Posed {
         NOW.set(Some(Instant::now()));
         Posed(())
+    }
+
+    /// As [`pose`], for the nanoseconds of both clocks too: nothing that this
+    /// thread does depends on the real time then.
+    pub(crate) fn pose_all() -> Posed {
+        let posed = pose();
+        ZERO.set(NOW.get());
+        posed
+    }
+
+    /// So much time goes by.
+    pub(crate) fn advance(by: Duration) {
+        NOW.set(NOW.get().map(|now| now + by));
+    }
+
+    pub(super) fn nanoseconds() -> Option<u64> {
+        let zero = ZERO.get()?;
+        advance(READING);
+        let since = NOW.get()?.duration_since(zero);
+        u64::try_from(since.as_nanos()).ok()?.checked_add(FIRST_NS)
     }
 
     /// Runs `action` in each sleep of this thread while its clock is posed.
@@ -74,6 +128,7 @@ pub(crate) mod posed {
         fn drop(&mut self) {
             MEANWHILE.set(None);
             NOW.set(None);
+            ZERO.set(None);
         }
     }
 

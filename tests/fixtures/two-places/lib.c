@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 /* table functions and exported functions are different code; WRAP: the exported one calls the one in the table */
 typedef unsigned long V; typedef struct { unsigned char a,b; } Ver;
 #define X __attribute__((visibility("default"),noinline))

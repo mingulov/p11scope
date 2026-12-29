@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Denis Mingulov
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-FileCopyrightText: 2026 Denis Mingulov */
 // Calls C_GetInfo and C_GetSlotList ten times through the table and ten times
 // by their exported names: 43 calls with C_GetFunctionList, C_Initialize and
 // C_Finalize. Waits argv[2] seconds before it loads the library.

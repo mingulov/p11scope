@@ -518,7 +518,7 @@ fn answer(agree: bool) -> ScanAnswer {
 #[test]
 fn getter_only_manifest_corroboration_outcomes() {
     assert_eq!(
-        corroborate_manifest(true, false, Some(true), |getter_only| answer(getter_only), false),
+        corroborate_manifest(true, false, Some(true), answer, false),
         Corroboration::Agreed
     );
     assert_eq!(
@@ -539,7 +539,7 @@ fn getter_only_manifest_corroboration_outcomes() {
     );
     // A manifest that walks a table keeps the exact-set rule.
     assert_eq!(
-        corroborate_manifest(false, false, Some(true), |getter_only| answer(getter_only), false),
+        corroborate_manifest(false, false, Some(true), answer, false),
         Corroboration::Conflict
     );
 }

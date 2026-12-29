@@ -36,6 +36,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 . scripts/lib.sh
+# shellcheck source=scripts/own-dir.sh
+. scripts/own-dir.sh
 
 SCOPE=both
 MODE=both

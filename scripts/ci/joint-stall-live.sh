@@ -59,6 +59,8 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
 # shellcheck source=scripts/lib.sh
 . "$REPO/scripts/lib.sh" || exit 2
+# shellcheck source=scripts/own-dir.sh
+. "$REPO/scripts/own-dir.sh" || exit 2
 
 usage() {
     sed -n '2,56p' "$0"

@@ -19,6 +19,8 @@ set -eu
 cd "$(dirname "$0")/.."
 
 . scripts/lib.sh
+# shellcheck source=scripts/own-dir.sh
+. scripts/own-dir.sh
 verify_cell_args "$@"
 
 # The oracle, shared by --self-test (canned documents) and the live run.

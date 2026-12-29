@@ -35,8 +35,8 @@
 # --require), or add a non-root mode to the template on port.
 set -u
 cd "$(dirname "$0")/../.." || exit 2
-# shellcheck source=scripts/lib.sh
-. scripts/lib.sh
+# shellcheck source=scripts/own-dir.sh
+. scripts/own-dir.sh
 
 P11SCOPE=${1-}
 OUTDIR=${2-}

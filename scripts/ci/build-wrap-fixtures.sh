@@ -22,8 +22,8 @@ set -uo pipefail
 
 PROG=${0##*/}
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-# shellcheck source=scripts/lib.sh
-. "$REPO_ROOT/scripts/lib.sh" || exit 1
+# shellcheck source=scripts/own-dir.sh
+. "$REPO_ROOT/scripts/own-dir.sh" || exit 1
 # Inputs are declared once in runner_inputs.py (also the release stage list).
 [ -f "$REPO_ROOT/scripts/runner_inputs.py" ] && [ -r "$REPO_ROOT/scripts/runner_inputs.py" ] || {
     echo "$PROG: required input missing: $REPO_ROOT/scripts/runner_inputs.py" >&2; exit 64; }

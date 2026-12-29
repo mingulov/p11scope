@@ -327,6 +327,7 @@ class SystemScopeMeasureLaunchTests(unittest.TestCase):
         harness = textwrap.dedent(
             f"""
             set -eu
+            . {shlex.quote(str(ROOT / 'scripts/own-dir.sh'))}
             {run_condition_source(source)}
             WORK={shlex.quote(str(base / 'work'))}
             mkdir -p "$WORK"

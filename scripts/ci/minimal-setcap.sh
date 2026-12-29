@@ -18,8 +18,8 @@
 # harness error, 77 means a prerequisite is missing.
 set -u
 if [ $# -ne 2 ]; then echo "usage: minimal-setcap.sh P11SCOPE OUTDIR" >&2; exit 2; fi
-# shellcheck source=scripts/lib.sh
-. "$(dirname "$0")/../lib.sh" || exit 2
+# shellcheck source=scripts/own-dir.sh
+. "$(dirname "$0")/../own-dir.sh" || exit 2
 P=$1; OUT=$2
 [ -x "$P" ] || { echo "minimal-setcap: no executable observer: $P" >&2; exit 2; }
 if [ "$(id -u)" != 0 ]; then echo "minimal-setcap: must run as root" >&2; exit 2; fi

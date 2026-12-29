@@ -211,7 +211,9 @@ fn is_self_test_capable(path: &str) -> bool {
     // a script has no self-test would demand a hosted step for it.
     read(path).lines().any(|line| {
         !line.trim_start().starts_with('#')
-            && (line.contains("--self-test") || line == "cli_cells_main \"$@\"")
+            && (line.contains("--self-test")
+                || line == "cli_cells_main \"$@\""
+                || line == "verify_cell_args \"$@\"")
     })
 }
 

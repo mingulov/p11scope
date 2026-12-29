@@ -785,7 +785,7 @@ class MatrixContract(unittest.TestCase):
     MODE_PRECISE = {("scripts/run-privileged-lib-tests.sh", "list"): {"scripts/privileged_verdict.py"}}
     # Shell that a runner reads with `.`: staged and executable like any
     # declared shell, but not a runner with modes of its own.
-    SOURCED = {"scripts/owned-children.sh"}
+    SOURCED = {"scripts/own-dir.sh", "scripts/owned-children.sh"}
     # Every runner's modes, enumerated independently of the declaration.
     MODES = {
         "scripts/qualify-public-cli.sh": {"run"},

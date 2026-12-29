@@ -40,6 +40,7 @@ class ContainerCellsTests(unittest.TestCase):
         (self.fake / "scripts/ci").mkdir(parents=True)
         (self.fake / "scripts/matrix").mkdir(parents=True)
         shutil.copy2(ENTRY, self.fake / "scripts/ci/container-cells.sh")
+        shutil.copy2(ROOT / "scripts/own-dir.sh", self.fake / "scripts/own-dir.sh")
         self.entry = self.fake / "scripts/ci/container-cells.sh"
         # Stub tools.
         self.tools = self.base / "tools"

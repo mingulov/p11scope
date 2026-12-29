@@ -30,7 +30,7 @@ class Fixture(unittest.TestCase):
 
     def lib(self, body):
         return subprocess.run(
-            ["sh", "-c", f'. scripts/lib.sh\n{body}', "sh", str(self.base)],
+            ["sh", "-c", f'. scripts/own-dir.sh\n. scripts/lib.sh\n{body}', "sh", str(self.base)],
             cwd=ROOT, capture_output=True, text=True, timeout=30)
 
     def assert_refused(self, proc, folder):

@@ -63,8 +63,8 @@
 # around this script (flock self-deadlocks).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 64
-# shellcheck source=scripts/lib.sh
-. "$HERE/lib.sh" || exit 64
+# shellcheck source=scripts/own-dir.sh
+. "$HERE/own-dir.sh" || exit 64
 ORACLE=$HERE/real-provider-oracle.py
 EXPECTS=$HERE/../tests/fixtures/real-providers/expected-causes.json
 TIMEOUT=${REAL_PROVIDERS_TIMEOUT:-180}

@@ -41,8 +41,8 @@ if [ "${1-}" = --inside ]; then INSIDE=1; shift; else INSIDE=0; fi
 P=$(realpath -e "$1"); OUT=$2
 SELF=$(realpath -e "$0")
 SRC=$(cd "$(dirname "$SELF")/../../tests/fixtures/public-cli" && pwd) || exit 64
-# shellcheck source=scripts/lib.sh
-. "$SRC/../../../scripts/lib.sh" || exit 64
+# shellcheck source=scripts/own-dir.sh
+. "$SRC/../../../scripts/own-dir.sh" || exit 64
 # Probe SoftHSM provider paths (Debian + Fedora); an explicit MODULE is
 # honored strictly. A missing prerequisite exits 77.
 if [ -z "${MODULE-}" ]; then

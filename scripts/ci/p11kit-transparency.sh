@@ -35,8 +35,8 @@
 # isolation comes from an owned $XDG_CONFIG_HOME plus user-config.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd) || exit 64
-# shellcheck source=scripts/lib.sh
-. "$HERE/lib.sh" || exit 64
+# shellcheck source=scripts/own-dir.sh
+. "$HERE/own-dir.sh" || exit 64
 ORACLE=$HERE/p11kit-transparency-oracle.py
 FIXSRC=$HERE/../tests/fixtures/p11kit
 [ $# -ge 2 ] || { echo 'usage: p11kit-transparency.sh P11SCOPE OUTDIR [CELL...]' >&2; exit 64; }

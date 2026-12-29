@@ -20,6 +20,19 @@ versioned separately and are opaque, exact dispatch keys.
   makes the report say that manifest and scan disagree; when the scan saw none
   of the places, it says that the file is not confirmed from a second source. A written place that
   cannot be watched, beside one that is, is named as such.
+- The manifest format is now `p11scope-manifest/6`. p11scope reads only this
+  one; make manifests again with `p11scope-discover` or the script.
+
+### Fixed
+
+- A manifest could put a hook in the middle of an instruction, which ended the
+  watched program. A place from a manifest now gets a hook only where the file
+  exports that name or a function starts, as the places that p11scope reads
+  itself do; other places are named in the report.
+- A manifest with right places under wrong names was reported as agreeing with
+  the scan. Name and place are now compared.
+- `inventory` did not say when a manifest and the scan disagreed, or when
+  nothing confirmed it. It now says so, as the other commands do.
 
 ### Changed
 

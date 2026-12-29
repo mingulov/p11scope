@@ -664,14 +664,15 @@ Run the script as shown; it
 refuses to start without `python3 -I -S`, so that no file beside it and no
 add-on of Python is imported.
 For a file with no such symbol but the three getters, as here, it writes a
-getter-only manifest. The manifest can be made on another machine for the same
-file: `python3 -I -S p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
+getter-only manifest. The manifest need not be made where p11scope runs; it
+only has to be made from the same file:
+`python3 -I -S p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
 reads `./lib.so` and names it `/usr/lib/lib.so`; several files and paths
 (`-d DIR`) give one manifest each. It exits 1 when a file has no PKCS#11
 function symbol and 2 on a usage or file error, and never replaces a file
 without `--force`.
 You can also write the manifest yourself: it is a
-`p11scope-manifest/5` document whose `getters` array holds
+`p11scope-manifest/6` document whose `getters` array holds
 `{"name": ..., "resolution": {"status": "resolved", "object": ID,
 "file_offset": N}}` records with `surfaces: []`; the field is optional and
 manifests without it are unchanged. Each name must be one
@@ -1448,7 +1449,7 @@ Evidence: 136/136 probes attached · 68 slots · 0 aliased · 0 skipped · 0 in-
 A current capture's coverage line names why it is `PARTIAL`, grouped by the
 same classes `evidence.gap_classes` publishes, in plain words: for example
 `coverage: partial - counts complete since probes attached; function names follow the standard PKCS#11 table
-but their layout was not verified from scan (add --manifest to confirm positions for mechanism decoding)`
+but their layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)`
 for a clean scan-only capture of a provider with a non-standard table
 (`verdict_detail: "attribution_only"`: counts are exact, only the names are
 unconfirmed), or

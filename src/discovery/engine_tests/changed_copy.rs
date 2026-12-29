@@ -4,6 +4,7 @@ use super::file_read_tables::{full_provider, stopped_at};
 use super::*;
 use crate::discovery::engine::member_stop::tests::let_the_layer_below_have;
 use crate::discovery::identity::kernel_key::{KernelFile, ask, let_kernel_name_files};
+use crate::discovery::identity::test_fixture::real_scan_pin;
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::file::opened::fake::let_folder_be_an_overlay;
 use std::cell::Cell;
@@ -491,4 +492,89 @@ fn the_tables_of_a_library_and_of_its_copy_are_kept_apart() {
     assert_eq!((before.len(), after.len()), (1, 1));
     assert_eq!(after[0], before[0] + 1);
     assert!(!engine.table_of_file_is_planned(key));
+}
+
+/// A scan knows the library, and a program loads its copy. The copy is no file
+/// whose calls are counted already: the report says that its first calls are
+/// missing, also where the kernel cannot be asked, as under `profile`. For the
+/// library itself it says nothing.
+#[test]
+fn a_copy_is_not_covered_by_the_scan_of_the_library_before_it() {
+    for (is_touched, can_ask) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut lab = InAContainer::new();
+        if !can_ask {
+            lab._kernel = Box::new(());
+        }
+        let bytes = std::fs::read(&lab.library).unwrap();
+        let digest = <sha2::Sha256 as sha2::Digest>::digest(bytes);
+        let sha256: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let file = std::fs::File::open(&lab.library).unwrap();
+        let mapping = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
+        let key = ObjectKey {
+            device: Device {
+                major: mapping.device_major,
+                minor: mapping.device_minor,
+            },
+            inode: mapping.inode,
+        };
+        let scanned = real_scan_pin(&lab.library, Some(key), mapping.mount_id, &sha256);
+        let library = scanned.pinned().next().unwrap().id;
+        let told = scanned.kernel_file(library).map(|it| it.key());
+        assert_eq!(told, can_ask.then_some(BEFORE));
+        assert!(lab.engine.publish.pinned.absorb(scanned).is_empty());
+        if is_touched {
+            lab.touch();
+        }
+        let file = std::fs::File::open(&lab.library).unwrap();
+        let stamp = crate::fanotify::file_generation(&file).unwrap();
+        let kernel = ask(&file);
+        let mut candidate = learned_candidate(file, stamp, &lab.library);
+        candidate.kernel = kernel;
+        let _drain = hand_candidate(&mut lab.engine, candidate);
+        lab.engine.service_learned_files();
+
+        let case = format!("touched {is_touched}, kernel {can_ask}");
+        assert_eq!(files_the_first_use_row(&lab.engine), is_touched, "{case}");
+        assert_eq!(lab.engine.learned_staged_files_for_test(), 0, "{case}");
+        let early = lab.engine.learn.used_early().iter();
+        let early: Vec<_> = early.map(|(_, file)| file.map(|it| it.key())).collect();
+        let copy = can_ask.then_some(COPY);
+        assert_eq!(early, Vec::from_iter(is_touched.then_some(copy)), "{case}");
+    }
+}
+
+/// The report names the one of the two that a program could use too early, and
+/// both where nobody knows which it was. A note about who loaded the copy goes to
+/// its row and makes no third one.
+#[test]
+fn the_report_names_the_copy_that_was_used_before_its_hooks() {
+    for (noted, named) in [
+        (Some(BEFORE), [true, false]),
+        (Some(COPY), [false, true]),
+        (None, [true, true]),
+    ] {
+        let mut lab = InAContainer::new();
+        lab.load(1);
+        lab.pass(2);
+        lab.touch();
+        lab.load(10);
+        lab.pass(11);
+        lab.pass(12);
+        lab.assert_both_are_hooked();
+        let engine = &mut lab.engine;
+        let key = engine.inputs.prearm_input.as_ref().unwrap().inputs[0].key;
+        let kernel = noted.map(|file| KernelFile::new(file, EXT4));
+        engine.learn.note_used_early(key, kernel);
+        let early = engine.learn.used_early().clone();
+        engine.publish.name_used_early(&early);
+        engine.publish_terminal_learned_records();
+        let rows = &engine.publish.discovery().modules;
+        let layers: Vec<_> = rows.iter().map(|row| row.layer).collect();
+        assert_eq!(
+            layers,
+            [None, Some(crate::render::ModuleLayer::ChangedCopy)]
+        );
+        let early: Vec<_> = rows.iter().map(|row| row.used_before_hooks).collect();
+        assert_eq!(early, named, "{noted:?}");
+    }
 }

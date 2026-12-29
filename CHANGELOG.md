@@ -91,6 +91,10 @@ versioned separately and are opaque, exact dispatch keys.
   the capture ended.
 - Kernel threads that end during a capture are never counted as programs that
   nobody read.
+- `profile` names the library whose changed copy a program used before the copy
+  was hooked, and the JSON report says from when its calls are counted
+  (`attached_at_ns`, `unobserved_windows`). Both could be missing for every
+  library that a scan hooked before p11scope learned who had loaded it.
 
 ## [0.8.3] - 2026-12-29
 

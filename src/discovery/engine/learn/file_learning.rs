@@ -182,6 +182,13 @@ impl Engine {
                     .pinned()
                     .resolve_split_note_target(*key, &planned_ids)
             };
+            // A library and its changed copy have one key. The copy came later,
+            // and so did the note about it.
+            let target = target.or_else(|| {
+                let pins = self.publish.pinned();
+                let mut files = pins.files_under(*key, None).into_iter();
+                files.find(|it| planned_ids.contains(it) && pins.is_changed_copy(*it))
+            });
             if let Some(target) = target
                 && self.publish.name_first_loader(target, note)
             {
@@ -222,7 +229,7 @@ impl Engine {
             let row = render::DiscoveredModule {
                 mapped_at_start: false,
                 replaced: false,
-                used_before_hooks: self.learn.used_early().contains(key),
+                used_before_hooks: self.learn.used_early().iter().any(|(it, _)| it == key),
                 id,
                 admission_class: None,
                 dev: (key.device.major, key.device.minor),

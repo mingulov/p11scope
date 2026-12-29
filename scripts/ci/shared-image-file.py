@@ -15,6 +15,7 @@ error.
 """
 
 import argparse
+import collections
 import json
 import os
 import pathlib
@@ -197,7 +198,9 @@ class Case:
                 links.append(os.readlink(link))
             except FileNotFoundError:
                 continue
-        return sorted({link for link in links if "provider.so" in link})
+        # A file of a container that is gone has no folder in its name any more.
+        own = (f"{self.dir}/", "/provider.so")
+        return sorted({link for link in links if link.startswith(own)})
 
     def cpu_seconds(self):
         stat = pathlib.Path(f"/proc/{self.capture.pid}/stat").read_text().rpartition(")")[2]
@@ -257,7 +260,25 @@ class Case:
         self.capture.send_signal(2)
         if self.capture.wait(PATIENCE) != 0:
             raise Failure(f"the capture ended with {self.capture.returncode}")
-        return json.loads(self.report.read_text())
+        return self.own_part(json.loads(self.report.read_text()))
+
+    def own_part(self, report):
+        """The report without the libraries of other programs of the machine,
+        which can have providers and overlays of their own."""
+
+        def is_own(path):
+            return path.startswith(f"{self.dir}/")
+
+        if "functions" in report:
+            ours = [it for it in report["capture"]["modules"] if is_own(it["path"])]
+            digests = {it["sha256"] for it in ours}
+            rows = report["functions"]
+            rows = [row for row in rows if row["target"]["object"]["sha256"] in digests]
+            report["functions"] = rows
+        if "modules" in report:
+            modules = report["modules"]
+            report["modules"] = [row for row in modules if any(map(is_own, row["paths"]))]
+        return report
 
     def close(self):
         for program in self.programs:
@@ -486,17 +507,44 @@ def touched_then_second(case):
     return expect(case.stop(), one, two)
 
 
-def the_copy_is_named(report):
-    reasons = [row["reason"] for row in report["evidence"]["skipped"]]
-    if not any("loaded a changed copy" in reason for reason in reasons):
-        raise Failure(f"calls through the copy are missing and not named: {reasons}")
+def first_calls_are_named(case, report):
+    """The first call of a program that loads a changed copy comes before the
+    hooks. The report says so with the name of the library."""
+    said = "A program could use this library before all its functions were hooked"
+    lines = (case.dir / "observer.log").read_text().splitlines()
+    path = str(case.dir / "app" / "provider.so")
+    if not any(line.startswith(said) and path in line for line in lines):
+        raise Failure("the calls through the copy before its hooks are not named")
+    files = [it for it in report["evidence"]["discovery"] if it["path"] == path]
+    if len(files) != 2 or not all(it.get("unobserved_windows") for it in files):
+        raise Failure(f"the report does not say when the hooks of each file came: {files}")
+
+
+def files_of_the_provider(report):
+    """The rows of every file of the provider, by the calls of `C_GetInfo`."""
+    # The library and its copy have one number since Linux 6.8. Every function
+    # has one row for each file, so the place in the file tells them apart.
+    rows = report["functions"]
+    places = collections.Counter(row["target"]["file_offset"] for row in rows)
+    counted = [row["calls"] for row in rows if "C_GetInfo" in row["names"]]
+    if len(set(places.values())) > 1:
+        raise Failure(f"the files have not the same functions: {places}")
+    return sorted(counted), len(places)
+
+
+def expect_by_file(report, *programs):
+    """Each program has a file of its own, and exactly its calls stand there."""
+    counted, functions = files_of_the_provider(report)
+    made = sorted(program.made for program in programs)
+    if counted != made:
+        raise Failure(f"calls by file: {counted} reported, {made} made")
+    return functions
 
 
 def touched_then_late(case):
-    """A container changes its file, and a new program there loads the copy. Since
-    Linux 6.8 it has the number of the old file: the calls of the program that has
-    the old file are all counted, those through the copy are not, and the report
-    says so. An older kernel gives it a number of its own, and all calls count."""
+    """A container changes its file, and a new program there loads the copy. Both
+    files are hooked, and each has the calls of its program. What the new one
+    called before the hooks is named."""
     first = case.overlay("one", case.layer("lower"))
     one = case.program("one", first)
     one.load()
@@ -509,26 +557,17 @@ def touched_then_late(case):
     late.load()
     case.wait()
     work(one, late)
-    own_number = one.number() != late.number()
     report = case.stop()
-    if own_number:
-        return expect(report, one, late) + ", the copy has a number of its own"
-    the_copy_is_named(report)
-    return expect(report, one)
-
-
-def is_the_provider(report, row):
-    ours = [it for it in report["capture"]["modules"] if it["path"].endswith("/provider.so")]
-    return row["target"]["object"]["sha256"] in [it["sha256"] for it in ours]
+    expect_by_file(report, one, late)
+    first_calls_are_named(case, report)
+    return expect(report, one, late)
 
 
 def copied_up_and_old_ends(case):
     """The last program with the old file ends while a new one goes on with the
-    changed copy. The old hooks go, unless the file of the image itself was
-    learned: then they wait for its next program. Since Linux 6.8 the copy has the
-    same inode number and is not hooked (docs/known-limitations.md, "A provider
-    file rewritten during a capture has a gap"), and the report says so. An older
-    kernel gives it a number of its own, and its calls count."""
+    changed copy. The hooks of the old file go, unless the file of the image
+    itself was learned: then they wait for its next program. Those of the copy
+    stay, and each file has the calls of its program."""
     first = case.overlay("one", case.layer("lower"))
     one = case.program("one", first)
     one.load()
@@ -539,8 +578,6 @@ def copied_up_and_old_ends(case):
     late.load()
     case.wait()
     work(late)
-    own_number = one.number() != late.number()
-    copy = int(late.number()[1])
     one.quit()
     case.wait()
     before = case.cpu_seconds()
@@ -550,21 +587,27 @@ def copied_up_and_old_ends(case):
         time.sleep(0.05)
     used = case.cpu_seconds() - before
     files = case.held_links()
+    if not late.is_hooked():
+        raise Failure("the copy lost its hooks while its program runs")
     report = case.stop()
-    evidence = report["evidence"]
-    # Other programs of the machine can have hooked libraries of their own.
-    hooked = [row for row in report["functions"] if is_the_provider(report, row)]
-    if own_number:
-        hooked = [row for row in hooked if row["target"]["object"]["ino"] != copy]
-    gone = evidence["coverage_retired_slots"] >= len(hooked)
+    functions = expect_by_file(report, one, late)
+    retired = [
+        len(module["first_attach_points"])
+        for module in report["evidence"]["discovery"]
+        if module["path"] == str(case.dir / "app" / "provider.so") and is_retired(module)
+    ]
     learned = any("/lower/" in name for name in files)
-    if not hooked or not (gone or learned):
-        raise Failure(f"hooks are left of {len(hooked)}, open files {files}")
-    if not own_number:
-        the_copy_is_named(report)
-    return expect(report, one, *([late] if own_number else [])) + (
-        f", hooks {'gone' if gone else 'left in the image file'}, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
+    if retired != [functions] and not (learned and not retired):
+        raise Failure(f"hooks gone by file: {retired} of {functions}, open files {files}")
+    first_calls_are_named(case, report)
+    return expect(report, one, late) + (
+        f", hooks {'gone' if retired else 'left in the image file'}, {used:.1f} s of CPU in {3 * case.settle:.0f} s"
     )
+
+
+def is_retired(module):
+    windows = module.get("unobserved_windows") or []
+    return any(window["reason"] == "coverage_retired" for window in windows)
 
 
 def look_alikes(case):
@@ -687,6 +730,36 @@ def inventory_first_calls(case):
     return detail
 
 
+def inventory_touched_then_late(case):
+    """As `touched_then_late`, under inventory: each program has all its calls,
+    or the row of the program at the library says that earlier ones are missing."""
+    first = case.overlay("one", case.layer("lower"))
+    one = case.program("one", first)
+    one.load()
+    case.start("inventory")
+    one.other = 0  # what came before the capture
+    work(one)
+    case.wait()
+    os.utime(first / "provider.so")
+    case.wait()
+    late = case.program("late", first)
+    late.load()
+    case.wait()
+    work(one, late)
+    case.wait()
+    report = case.stop()
+    pids = {row["id"]: row["pid"] for row in report["callers"]}
+    edges = [edge for edge in report["edges"] if pids[edge["caller"]] == late.pid]
+    counted = sum(edge["entries"]["count"] or 0 for edge in edges)
+    if counted == late.made and any(is_told_of_earlier_calls(edge) for edge in edges):
+        late.other = 0
+    return expect_inventory(report, one, late)
+
+
+def is_told_of_earlier_calls(edge):
+    return edge["entries"]["coverage"]["uncounted_before_ns"] is not None
+
+
 def inventory_keys(case):
     """Each program uses a key of its own; both keys have all their uses."""
     one, two, first, second = pair(case)
@@ -744,6 +817,7 @@ CASES = {
         inventory_named,
         inventory_prearmed,
         inventory_first_calls,
+        inventory_touched_then_late,
         inventory_keys,
     )
 }

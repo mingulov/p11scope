@@ -3,7 +3,7 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
-use crate::discovery::identity::kernel_key::FileId;
+use crate::discovery::identity::kernel_key::{FileId, KernelFile};
 use scopekit_identity::Stamp;
 
 mod file_learning;
@@ -167,7 +167,7 @@ owned_state! {
         learned_unapplied: bool,
         /// Files that a program could use before all their functions were
         /// hooked. The rows about it do not say which files they are about.
-        used_early: BTreeSet<ObjectKey>,
+        used_early: BTreeSet<(ObjectKey, Option<KernelFile>)>,
         /// The drain was shut down orderly (joined): its channel closing
         /// afterwards is the expected terminal state, not drain death.
         /// Genuine loss at shutdown rides the drain's lost-tail report.
@@ -197,12 +197,19 @@ impl LearnState {
         !self.learned_unapplied && self.pending_learned.is_empty()
     }
 
-    /// A program could use the file `key` before all its functions were hooked.
-    pub(in crate::discovery::engine) fn note_used_early(&mut self, key: ObjectKey) {
-        self.used_early.insert(key);
+    /// A program could use the file before all its functions were hooked. A
+    /// library and its changed copy have one key: `kernel` says which it was.
+    pub(in crate::discovery::engine) fn note_used_early(
+        &mut self,
+        key: ObjectKey,
+        kernel: Option<KernelFile>,
+    ) {
+        self.used_early.insert((key, kernel));
     }
 
-    pub(in crate::discovery::engine) fn used_early(&self) -> &BTreeSet<ObjectKey> {
+    pub(in crate::discovery::engine) fn used_early(
+        &self,
+    ) -> &BTreeSet<(ObjectKey, Option<KernelFile>)> {
         &self.used_early
     }
 

@@ -295,7 +295,7 @@ impl Engine {
                 || !self.provider_object_attached(&id, session))
                 && let Some(key) = self.member_stops.staged_keys.get(&id)
             {
-                self.learn.note_used_early(*key);
+                self.learn.note_used_early(*key, id.kernel);
             }
         }
     }

@@ -514,7 +514,20 @@ impl Engine {
         // first-run gap for it would mislead); only genuinely new keys
         // stage, count, and file the gap. A replaced file (same path,
         // new key) always stages as new.
-        let scan_covered = self.publish.pinned().sweep_match_keys();
+        // The key can stand for several files. A scan of the library from before
+        // a change covers nothing of its copy, and one that hooked the copy came
+        // after the program that loaded it.
+        let known = self.publish.pinned();
+        let scanned = known.sweep_match_keys();
+        let is_covered = |input: &&PrearmPinnedInput| {
+            let own = pinning.pins.id_for_prearm(input.key, &input.path);
+            let files = known.files_under(input.key, id.kernel);
+            let is_own = |file| own.is_some_and(|own| pinning.pins.is_one_file(own, known, file));
+            scanned.contains_key(&input.key) && !files.is_empty() && files.into_iter().all(is_own)
+        };
+        let covered: BTreeSet<_> = (pinning.inputs.iter().filter(is_covered))
+            .map(|input| input.key)
+            .collect();
         let mut fresh = 0usize;
         let mut row_owed = false;
         {
@@ -569,7 +582,11 @@ impl Engine {
                 // drain's exemption below assumes a stable mapper whose
                 // calls stay observed; it still applies to fanotify
                 // candidates.
-                if !candidate.run_learned && scan_covered.contains_key(&input.key) {
+                if !candidate.run_learned && scanned.contains_key(&input.key) {
+                    if !covered.contains(&input.key) {
+                        row_owed = true;
+                        self.learn.note_used_early(input.key, id.kernel);
+                    }
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
                             "p11scope: learned provider {} already scan-covered; not staged",
@@ -592,11 +609,11 @@ impl Engine {
                 // the hold files the row itself if it ends unattached.
                 if !(candidate.run_learned
                     && candidate.proving_retained
-                    && scan_covered.contains_key(&input.key))
+                    && covered.contains(&input.key))
                     && !self.member_stops.staged_by_stop(&id)
                 {
                     row_owed = true;
-                    self.learn.note_used_early(input.key);
+                    self.learn.note_used_early(input.key, id.kernel);
                 }
             }
         }
@@ -609,9 +626,6 @@ impl Engine {
             if !candidate.run_learned {
                 self.owe_table(input.key, id.numbers, &openers);
             }
-        }
-        if fresh == 0 {
-            return;
         }
         // The first runs are a named, counted gap ("learned after first
         // use"), never silent: their calls ran before any probe watched
@@ -626,6 +640,9 @@ impl Engine {
                 crate::render::LEARNED_SKIP_SUBJECT,
                 crate::render::LEARNED_FIRST_RUN_REASON,
             );
+        }
+        if fresh == 0 {
+            return;
         }
         self.learn.learned_staged_files =
             self.learn.learned_staged_files.saturating_add(fresh as u64);

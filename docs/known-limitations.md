@@ -209,7 +209,7 @@ changed copy of the file. Programs that run already keep the old file.
 
 - `profile`: the calls of a program that loads the copy are missing until the
   copy is hooked too, mostly within a second or two. The report is partial then,
-  with the reason. p11scope looks for this at growing pauses of up to 60
+  with the reason and the name of the library. p11scope looks for this at growing pauses of up to 60
   seconds when a program with the old file cannot be read.
 - `run`: see [KI-59](#ki-59).
 - `inventory`: programs that run already and programs that load the copy are
@@ -217,7 +217,8 @@ changed copy of the file. Programs that run already keep the old file.
   A program with the old file has its calls and no keys. Start again after the
   change to get the keys of the changed copy. Before Linux 6.8 the calls that a
   program with the old file makes after the change are left out; the report
-  says how many.
+  says how many. On every kernel calls just before the change can be left out,
+  too. The report says how many, but as calls "made after that".
 - A copy that is written over while programs use it: under `inventory` calls
   just before and after that can be missing, also those of programs with the
   file before the copy. The report names them.

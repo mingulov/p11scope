@@ -333,6 +333,30 @@ fn assembly_emits_pre_attach_window_for_attached_module() {
     );
 }
 
+/// A library that a scan hooked before it was learned has a watch without a
+/// declared place. The report still says when its hooks came, and that calls
+/// before that are missing.
+#[test]
+fn assembly_reads_the_slots_of_a_module_whose_watch_declares_nothing() {
+    let mut plan = crate::plan::AttachPlan::from_slots(vec![slot(0, 7, 0x1000, 3)]);
+    plan.modules = vec![module(3, 7)];
+    let mut state = PrearmState::empty();
+    state.set_scope_start_ns(Some(50));
+    state.install_watch_for_test(PinnedObjectId(7), watched(BTreeSet::new()));
+    let mut records = vec![record(3, vec!["scan"])];
+    let stamps = BTreeMap::from([(0, 900)]);
+    let first = BTreeMap::from([(key(7, 0x1000), (Some(850), 900))]);
+    state.assemble(&mut records, &plan, &stamps, &first, &BTreeMap::new());
+    assert_eq!(records[0].attached_at_ns, Some(Some(900)));
+    assert_eq!(records[0].first_attached_at_ns, Some(900));
+    let window = UnobservedWindow {
+        start_ns: 50,
+        end_ns: 900,
+        reason: UnobservedReason::LateDiscovery,
+    };
+    assert_eq!(records[0].unobserved_windows, Some(vec![window]));
+}
+
 /// A declared key whose slot an ended `--pid` group retirement
 /// deactivated keeps its real stamp: the declared set still reads its
 /// attach instant and pre-attach window (twin: without the kept stamp

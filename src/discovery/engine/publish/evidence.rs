@@ -5,6 +5,7 @@
 //! no later projection carries them.
 
 use super::*;
+use crate::discovery::identity::kernel_key::KernelFile;
 
 impl PublishState {
     /// A listed module ended without a proof of complete coverage. The
@@ -47,21 +48,25 @@ impl PublishState {
         );
     }
 
-    /// Marks the rows of the files `keys`: a program could use them before
-    /// all their functions were hooked.
-    pub(in crate::discovery::engine) fn name_used_early(&mut self, keys: &BTreeSet<ObjectKey>) {
+    /// Marks the rows of the `files`: a program could use them before all their
+    /// functions were hooked.
+    pub(in crate::discovery::engine) fn name_used_early(
+        &mut self,
+        files: &BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    ) {
         let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
-        for key in keys {
+        for (key, kernel) in files {
             let pins = self.pinned();
-            let Some(file) = pins
+            let only = pins
                 .resolve_exact_note_target(*key, &planned)
-                .or_else(|| pins.resolve_split_note_target(*key, &planned))
-            else {
-                continue;
+                .or_else(|| pins.resolve_split_note_target(*key, &planned));
+            let named = match only {
+                Some(file) => BTreeSet::from([file]),
+                None => pins.files_under(*key, *kernel),
             };
             let modules = self.plan.modules.iter();
             let ids: BTreeSet<_> = modules
-                .filter(|it| it.object == file)
+                .filter(|it| named.contains(&it.object))
                 .map(|it| it.id)
                 .collect();
             for row in &mut self.discovery.modules {

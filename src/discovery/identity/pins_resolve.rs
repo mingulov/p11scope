@@ -225,6 +225,23 @@ impl PinnedObjects {
         Some(adopted)
     }
 
+    /// All held files under the key that can be the file `kernel`: one inode
+    /// number can stand for several, such as a library and its changed copy.
+    /// Where the kernel's file is not known, each of them can be it. None under a
+    /// rejected key.
+    pub(crate) fn files_under(
+        &self,
+        key: ObjectKey,
+        kernel: Option<KernelFile>,
+    ) -> BTreeSet<PinnedObjectId> {
+        if self.rejected_keys.contains(&key) {
+            return BTreeSet::new();
+        }
+        let mut files = self.live_note_owners(key);
+        files.retain(|id| !are_apart(self.kernel_file(*id), kernel));
+        files
+    }
+
     /// Whether two objects are one file with the same bytes, also when it was
     /// touched between the two readings.
     pub(crate) fn is_same_file(
@@ -235,6 +252,18 @@ impl PinnedObjects {
     ) -> bool {
         let both = self.by_id.get(&id).zip(other.by_id.get(&other_id));
         both.is_some_and(|(one, other)| Relation::between(one, other) == Relation::Same)
+    }
+
+    /// Whether two objects are one file, whatever its bytes. No where that is not
+    /// known.
+    pub(crate) fn is_one_file(
+        &self,
+        id: PinnedObjectId,
+        other: &Self,
+        other_id: PinnedObjectId,
+    ) -> bool {
+        let both = self.by_id.get(&id).zip(other.by_id.get(&other_id));
+        both.is_some_and(|(one, other)| Relation::between(one, other).is_one_file())
     }
 
     /// Exact equality of two pins: one file, read under the same metadata.

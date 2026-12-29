@@ -435,7 +435,19 @@ impl Engine {
     }
 
     pub(in crate::discovery::engine) fn name_unread_table(&mut self, key: ObjectKey) {
-        self.learn.note_used_early(key);
+        let unread = self
+            .inputs
+            .staged_paths(key)
+            .filter(|path| self.read_table_of_file(key, path) != Some(ReadTable::Known));
+        let mut files: Vec<_> = unread
+            .map(|path| self.inputs.kernel_file(key, path))
+            .collect();
+        if files.is_empty() {
+            files.push(None);
+        }
+        for kernel in files {
+            self.learn.note_used_early(key, kernel);
+        }
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
             crate::render::LEARNED_TABLE_LATE_REASON,

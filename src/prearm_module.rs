@@ -645,7 +645,11 @@ impl PrearmState {
             .collect();
         for record in records {
             let object = objects.get(&record.id).copied();
-            let watch = object.and_then(|object| self.watches.get(&object));
+            // One that declares nothing, such as that of a file which a scan had
+            // hooked before it was learned, says nothing about the hooks.
+            let watch = object
+                .and_then(|object| self.watches.get(&object))
+                .filter(|watch| !watch.declared.is_empty());
             let attached_at = match watch {
                 // The declared set's maximum needs every member's real
                 // stamp: a subset maximum is not declared-set readiness.

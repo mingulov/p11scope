@@ -136,7 +136,7 @@
   {"provider": "p11proxy", "scene": "plain", "command": "run", "issue": "R1",
    "reason": "the p11-kit proxy: run counts beside the program's calls what the proxy passed on to SoftHSM",
    "numbers": {
-   "calls at another library": 141}},
+   "calls at another library": 134}},
   {"provider": "p11proxy", "scene": "plain", "command": "run", "issue": "R6",
    "reason": "run misses the proxy's three getter calls",
    "numbers": {

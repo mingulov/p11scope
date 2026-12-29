@@ -2083,6 +2083,18 @@ class StaticEmbedTests(unittest.TestCase):
             self.assertTrue(ok, detail)
             self.assertIn("61 named table calls", detail)
 
+    def test_getter_rows_under_their_nss_names_are_not_table_calls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = make_module(tmp, name="kryoptic-static-embed",
+                                 content=b"fake-embed")
+            for name in ("NSC_GetFunctionList", "FC_GetInterface"):
+                doc = self.getter_doc(binary, 61)
+                doc["functions"].append(
+                    function_row([name], module_identity(binary), 1))
+                ok, detail = _STATIC.judge_getter_manifest(
+                    0, doc, str(binary), 61)
+                self.assertTrue(ok, detail)
+
     def test_getter_manifest_refuses_a_hidden_miss_and_a_double_count(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = make_module(tmp, name="kryoptic-static-embed",

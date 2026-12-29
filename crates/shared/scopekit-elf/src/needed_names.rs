@@ -138,3 +138,17 @@ fn name_at(strings: &[u8], offset: u64, limit: usize) -> Result<Vec<u8>, ElfRead
     }
     Ok(tail[..end].to_vec())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_one_byte_over_the_limit_is_too_long() {
+        assert_eq!(name_at(b"abc\0", 0, 3).unwrap(), b"abc");
+        assert!(matches!(
+            name_at(b"abcd\0", 0, 3),
+            Err(ElfReadFailure::NameTooLong)
+        ));
+    }
+}

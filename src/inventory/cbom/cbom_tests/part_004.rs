@@ -518,6 +518,49 @@ fn cbom_folded_instance_rejoins_key_to_provider_and_application() {
     assert_eq!(folded.unknowns.keys_unjoinable, 0);
 }
 
+/// A folded instance of a caller that is still a row, and so no departed
+/// identity, takes its application from that row.
+#[test]
+fn cbom_folded_instance_of_a_live_caller_takes_the_application_of_its_row() {
+    let mut departed = departed_use(
+        1,
+        1,
+        json!([]),
+        vec![departed_identity("c9", Some("/bin/other"), "exited")],
+        false,
+        0,
+        departed_overflow(0, 0, 0),
+    );
+    departed["folded_instances"] = json!([{"id": "i0", "caller": "c0"}]);
+    departed["folded_instances_saturated"] = json!(false);
+    departed["folded_instances_dropped"] = json!(0);
+    let mut document: Value = serde_json::from_slice(&inventory_document(
+        vec![caller("c0", Some("/bin/driver"))],
+        vec![module_with_departed(
+            "m0",
+            "/lib/p.so",
+            &"c".repeat(64),
+            departed,
+        )],
+        vec![],
+    ))
+    .unwrap();
+    document["object_observations"] = folded_key_observations();
+    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let driver = projection
+        .applications
+        .iter()
+        .find(|app| app.name.contains("driver"))
+        .expect("the live caller's application");
+    assert!(
+        projection
+            .dependencies
+            .contains(&("p11scope:key:0".to_string(), driver.bom_ref.clone())),
+        "{:?}",
+        projection.dependencies
+    );
+}
+
 /// Folded-instance rows convert like live rows, so they count the
 /// same way toward the input row bound.
 #[test]

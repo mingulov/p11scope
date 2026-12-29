@@ -92,5 +92,35 @@ class CounterPercentileTests(unittest.TestCase):
         self.check("counts", [{"calls": 3, "latency_ns": None}])
 
 
+
+def gaps(samples, p50, p99, maximum):
+    return {"max_inter_drain_gap_ms": maximum,
+            "inter_drain_gap": {"samples": samples, "p50_ms": p50,
+                                "p99_ms": p99, "max_ms": maximum}}
+
+
+class GapDistributionTests(unittest.TestCase):
+    def setUp(self):
+        self.oracle = load_path(SCRIPT)
+
+    def check(self, scheduling):
+        self.oracle.exact_scheduling_gap_distribution(scheduling)
+
+    def test_sampled_and_unsampled_twins_pass(self):
+        self.check(gaps(9, 1, 7, 7))
+        self.check(gaps(0, None, None, None) | {"max_inter_drain_gap_ms": 0})
+
+    def test_samples_without_quantiles_refused(self):
+        """A quantile above the buckets is the maximum, never null."""
+        for scheduling in (gaps(9, 1, None, 7), gaps(9, None, 7, 7),
+                           gaps(9, 1, 7, None)):
+            with self.subTest(gaps=scheduling), self.assertRaises(AssertionError):
+                self.check(scheduling)
+
+    def test_quantile_above_maximum_refused(self):
+        with self.assertRaises(AssertionError):
+            self.check(gaps(9, 1, 8, 7))
+
+
 if __name__ == "__main__":
     unittest.main()

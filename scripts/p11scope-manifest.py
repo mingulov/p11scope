@@ -80,6 +80,8 @@ WrapKeyAuthenticated UnwrapKeyAuthenticated
 GETTERS = ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface")
 # NSS has one set of functions per mode.
 PREFIXES = ("C_", "NSC_", "FC_")
+# Every symbol under which a library can export a getter.
+GETTER_SYMBOLS = tuple(prefix + getter[2:] for prefix in PREFIXES for getter in GETTERS)
 # Some libraries have a second form of a function (NSS, OpenSC), and a table
 # holds that one.
 FORMS = ("", "V2")

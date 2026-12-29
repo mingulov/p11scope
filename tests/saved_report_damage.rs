@@ -67,6 +67,17 @@ fn a_profile_without_a_part_is_refused() {
 }
 
 #[test]
+fn a_profile_row_with_a_wrong_count_is_refused() {
+    let good: Value = serde_json::from_slice(PROFILE).unwrap();
+    for field in ["errors", "calls", "mechanism"] {
+        let mut document = good.clone();
+        document["mechanisms"][0][field] = "0".into();
+        let expected = format!("root.mechanisms[0].{field}: expected u64");
+        refused(field, &document, false, &expected);
+    }
+}
+
+#[test]
 fn an_inventory_without_a_part_of_its_rows_is_refused() {
     let departed: Value = serde_json::from_slice(DEPARTED).unwrap();
     let module = departed["modules"]

@@ -119,9 +119,9 @@ pub struct LongestOpEvidence {
 /// The bounded inter-drain gap distribution. Quantiles are bucket
 /// upper-bound estimates in milliseconds (see
 /// [`crate::timing::GAP_BUCKET_BOUNDS_MS`]); a quantile above the bucketed
-/// range, or with no samples at all, publishes `null` — missing, never
-/// zero. The maximum is exact and agrees with `max_inter_drain_gap_ms`
-/// whenever samples exist.
+/// range publishes the exact maximum, and only with no samples at all are
+/// they `null` — missing, never zero. The maximum is exact and agrees with
+/// `max_inter_drain_gap_ms` whenever samples exist.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct InterDrainGapEvidence {
     /// Gaps sampled (drains minus one; the first drain samples no gap).

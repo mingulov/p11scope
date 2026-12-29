@@ -49,6 +49,13 @@ _BASE_SPEC = importlib.util.spec_from_file_location(
 _BASE = importlib.util.module_from_spec(_BASE_SPEC)
 _BASE_SPEC.loader.exec_module(_BASE)
 
+# The names of the getters are the manifest script's list.
+_MANIFEST_SPEC = importlib.util.spec_from_file_location(
+    "p11scope_manifest",
+    Path(__file__).resolve().parent.parent / "p11scope-manifest.py")
+_MANIFEST = importlib.util.module_from_spec(_MANIFEST_SPEC)
+_MANIFEST_SPEC.loader.exec_module(_MANIFEST)
+
 # The product gap behind the run/discover FAILs on this tip: static
 # executables embed their tables in the image, and only the unlanded
 # static-progs file scan can witness them (table-shapes requirement,
@@ -60,7 +67,7 @@ GAP_POINTER = ("static file-scan unlanded: static-progs lane "
 
 
 # Getter rows are not table calls: CALLS counts table calls only.
-GETTERS = ("C_GetFunctionList", "C_GetInterface", "C_GetInterfaceList")
+GETTERS = _MANIFEST.GETTER_SYMBOLS
 UNKNOWN_NAME = "unknown"
 
 

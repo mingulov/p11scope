@@ -4643,10 +4643,10 @@ def exact_scheduling_stage_timing(scheduling):
 def exact_scheduling_gap_distribution(scheduling):
     """Closed gap-distribution shape plus the max identity.
 
-    Quantiles are bucket upper bounds (estimates); the maximum is exact
-    and must agree with `max_inter_drain_gap_ms` whenever a gap was
-    sampled. With no samples every quantile is null — a missing sample,
-    never a zero.
+    Quantiles are bucket upper bounds (estimates), or the exact maximum
+    above the last bucket; the maximum is exact and must agree with
+    `max_inter_drain_gap_ms`. Every value is present whenever a gap was
+    sampled, and null otherwise — a missing sample, never a zero.
     """
     gaps = scheduling["inter_drain_gap"]
     require(isinstance(gaps, dict), "scheduling.inter_drain_gap must be an object")
@@ -4668,16 +4668,18 @@ def exact_scheduling_gap_distribution(scheduling):
         )
     else:
         require(
+            all(gaps[key] is not None for key in SCHEDULING_GAP_KEYS[1:]),
+            f"scheduling.inter_drain_gap: samples but a quantile is null {gaps!r}",
+        )
+        require(
             exact_equal(gaps["max_ms"], scheduling["max_inter_drain_gap_ms"]),
             f"scheduling.inter_drain_gap.max_ms {gaps['max_ms']} != "
             f"max_inter_drain_gap_ms {scheduling['max_inter_drain_gap_ms']}",
         )
-        if gaps["p50_ms"] is not None and gaps["p99_ms"] is not None:
-            require(
-                gaps["p50_ms"] <= gaps["p99_ms"],
-                f"scheduling.inter_drain_gap: p50 {gaps['p50_ms']} > "
-                f"p99 {gaps['p99_ms']}",
-            )
+        require(
+            gaps["p50_ms"] <= gaps["p99_ms"] <= gaps["max_ms"],
+            f"scheduling.inter_drain_gap: want p50 <= p99 <= max, {gaps!r}",
+        )
 
 
 def exact_scheduling_newcomer_queue(scheduling):

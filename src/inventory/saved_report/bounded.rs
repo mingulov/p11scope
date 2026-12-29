@@ -6,13 +6,7 @@
 use anyhow::{Context as _, Result, ensure};
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
-use std::{
-    fmt,
-    fs::{File, OpenOptions},
-    io::Read,
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-};
+use std::{fmt, fs::File, io::Read, path::Path};
 
 /// Default per-input bounds, also published in the diff help text: the
 /// help line is built from these constants, never a hard-coded copy. They
@@ -53,21 +47,8 @@ pub(super) fn read_bounded_value(path: &Path, limits: InputLimits) -> Result<(Va
             crate::render::escape_controls(&path.to_string_lossy())
         )
     };
-    // O_NONBLOCK is set before opening, not after a FIFO could already hang.
-    let mut source = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-        .with_context(context)?;
-    ensure!(
-        source
-            .metadata()
-            .with_context(context)?
-            .file_type()
-            .is_file(),
-        "{}: expected regular file",
-        context()
-    );
+    let mut source =
+        scopekit_heldfile::open_regular(path).map_err(|e| anyhow::anyhow!("{}: {e}", context()))?;
     let bytes = read_bounded(&mut source, limits.bytes)
         .map_err(|e| anyhow::anyhow!("{}: {e:#}", context()))?;
     let value =

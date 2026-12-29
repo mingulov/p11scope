@@ -181,6 +181,18 @@ fn every_getter_known_by_name_is_accepted() {
             .any(|problem| problem.contains("is not one of")),
         "{problems:?}"
     );
+
+    // A version suffix is how a symbol table spells a name, not a getter.
+    let mut versioned = manifest.clone();
+    versioned.getters.truncate(1);
+    versioned.getters[0].name = "C_GetFunctionList@@NSS_3.4".into();
+    let problems = validate_structure(&versioned);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("is not one of")),
+        "{problems:?}"
+    );
 }
 
 fn place(name: &str, resolution: Resolution) -> FunctionRecord {

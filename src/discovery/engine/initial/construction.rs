@@ -40,6 +40,7 @@ impl Engine {
             stage_timings: crate::timing::StageTimings::new(),
             newcomer: NewcomerState::empty(),
             unseen: Default::default(),
+            children: Default::default(),
             pid_class: PidClassCache::empty(),
             getter: GetterState::empty(),
             expected_exit: ExpectedExitState::empty(),

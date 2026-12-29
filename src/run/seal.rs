@@ -413,6 +413,7 @@ pub(crate) fn evidence_for(
         discovery_retry_classes: engine.discovery_retry_classes(),
         pin_omission_notes: engine.settled_pin_omission_notes().to_vec(),
         semantic_unverified_slots: plan.semantic_unverified_slot_count(),
+        child_programs_not_included: engine.child_programs_not_included(),
         in_flight_at_end: crate::provider_sum::ProviderSum::of_rows(reports, &[]).in_flight,
         surfaces: plan.surfaces.clone(),
         vendor_interfaces: plan.vendor_interfaces,
@@ -603,6 +604,7 @@ pub(crate) fn evidence_for(
     }
     ev.watched_late = render::watched_late(&ev, reports);
     ev.facts.counts_only = !include_selection;
+    ev.facts.rows = Some(render::completeness::RowDoubts::of(reports));
     ev.facts.members_not_held = engine.members_not_held();
     ev.verdict();
     ev

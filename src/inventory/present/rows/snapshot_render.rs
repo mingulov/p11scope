@@ -3,6 +3,7 @@
 //! split-from: src/inventory/present/rows.rs
 
 use super::*;
+use crate::render::completeness::{InventoryLosses, report_is_partial};
 
 pub(in crate::inventory_present) fn render_snapshot_inner(
     presentation: &Presentation,
@@ -78,34 +79,18 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         verbose,
         "into the run",
     );
-    if gaps == 0
-        && budgets.refusals() == 0
-        && presentation.gaps_suppressed == 0
-        && provider_gaps == 0
-        && pending == 0
-    {
-        let _ = writeln!(out, "coverage: complete{counted}");
+    let reasons = InventoryLosses {
+        gaps,
+        refused: budgets.refusals(),
+        provider_info_refused: provider_gaps,
+        pending_aggregates: pending,
+        gaps_not_shown: presentation.gaps_suppressed,
+    }
+    .reasons();
+    if report_is_partial(reasons.len(), false) {
+        let _ = writeln!(out, "coverage: partial - {}{counted}", reasons.join(", "));
     } else {
-        let mut segments = Vec::new();
-        if gaps > 0 {
-            segments.push(format!("{gaps} gap{}", if gaps == 1 { "" } else { "s" }));
-        }
-        if budgets.refusals() > 0 {
-            segments.push(format!("{} refused", budgets.refusals()));
-        }
-        if provider_gaps > 0 {
-            segments.push(format!("provider info: {provider_gaps} refused"));
-        }
-        if pending > 0 {
-            segments.push(format!(
-                "{pending} pending aggregate{}",
-                if pending == 1 { "" } else { "s" }
-            ));
-        }
-        if presentation.gaps_suppressed > 0 {
-            segments.push(format!("{} more not shown", presentation.gaps_suppressed));
-        }
-        let _ = writeln!(out, "coverage: partial - {}{counted}", segments.join(", "));
+        let _ = writeln!(out, "coverage: complete{counted}");
     }
     // The edge list below never carries module-level use no caller could
     // claim: short-lived callers exit before their witness rows bind, so

@@ -556,22 +556,24 @@ pub(super) fn cause_fragments(
                 "probe re-attach gaps",
             ),
             "semantic_unverified_slots" => {
-                // The names render from the standard table by position, but
-                // the layout was not verified from scan (unknown, vendor or
-                // ambiguous tables stay count-only); a manifest confirms the
-                // positions for mechanism decoding. Verbose keeps the slot
-                // count with the machine cause name. Standard-layout tables
-                // (interface-linked, sole-complete) verify without a manifest
-                // and never reach this hint.
-                const PLAIN: &str = "function names follow the standard PKCS#11 table but their \
-                     layout was not verified from scan (a --manifest that agrees with the tables of the file confirms positions for mechanism decoding)";
+                // Said only when such a function was called: its names are
+                // the standard table's, not confirmed, so the probe reads no
+                // argument. A manifest that agrees with the file's tables confirms them.
+                let calls = ev.facts.rows.map_or_else(
+                    || "some calls".to_string(),
+                    |rows| count(rows.unread_calls(), "call", "calls"),
+                );
+                let plain = format!(
+                    "mechanisms and sessions of {calls} were not read, the function names are \
+                     not confirmed (a --manifest that agrees with the tables of the file confirms them)"
+                );
                 if verbose {
                     fragments.push(format!(
-                        "{PLAIN} ({} slots; {cause})",
+                        "{plain} ({} slots; {cause})",
                         ev.semantic_unverified_slots
                     ));
                 } else {
-                    fragments.push(PLAIN.to_string());
+                    fragments.push(plain);
                 }
                 continue;
             }

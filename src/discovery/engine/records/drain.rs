@@ -23,6 +23,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         force_full: bool,
     ) -> Result<bool> {
+        self.children.look();
         self.note_graph_inputs_mutated();
         let (records, malformed, _fresh_blocked) = self.collect_frame_discovery(session)?;
         if force_full || !records.is_empty() || malformed != 0 || !self.discovery_shallow_idle() {

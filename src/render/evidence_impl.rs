@@ -11,6 +11,7 @@ use super::{
     VERDICT_CLEAN_BUT_UNPROVEN, VERDICT_CLEAN_PROVEN, VERDICT_CONCRETE_GAP, ring_unexplained,
 };
 use crate::manifest_input::walk_read_the_table;
+use crate::render::completeness::{RowDoubts, report_is_partial};
 
 /// A word of the verdict: `completeness` or `verdict_detail`. Only
 /// [`Evidence::verdict`] chooses one, because nothing outside this file can
@@ -59,6 +60,9 @@ pub struct VerdictFacts {
     pub(crate) stopped_before_attach: bool,
     /// `--pause never` held no child process while its hooks were set.
     pub(crate) members_not_held: bool,
+    /// What the function rows say; `None` before they were looked at, and
+    /// then every cause that depends on calls counts.
+    pub(crate) rows: Option<RowDoubts>,
 }
 
 impl Evidence {
@@ -95,10 +99,18 @@ impl Evidence {
         let lost = !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty();
         let named = classes.attribution.causes.is_empty();
         let unproven_end = self.facts.sealed && !self.drain_proven;
-        self.completeness = VerdictWord(if !lost && named && !unproven_end {
-            "COMPLETE"
-        } else {
+        let losses = [
+            &classes.observation,
+            &classes.attribution,
+            &classes.semantics,
+        ]
+        .iter()
+        .map(|class| class.causes.len())
+        .sum();
+        self.completeness = VerdictWord(if report_is_partial(losses, unproven_end) {
             "PARTIAL"
+        } else {
+            "COMPLETE"
         });
         self.verdict_detail = VerdictWord(if lost {
             VERDICT_CONCRETE_GAP
@@ -302,13 +314,28 @@ impl Evidence {
         cause(o, "snapshot_failure", self.snapshot_failure.is_some());
         let mut attribution = Vec::new();
         let a = &mut attribution;
+        // These three cost data only when such a function was called.
+        let called = |calls: fn(&RowDoubts) -> u64| {
+            self.facts.rows.as_ref().is_none_or(|rows| calls(rows) > 0)
+        };
+        // Metrics reads no arguments, so none can be missing there.
         cause(
             a,
             "semantic_unverified_slots",
-            self.semantic_unverified_slots > 0,
+            include_selection
+                && self.semantic_unverified_slots > 0
+                && called(RowDoubts::unread_calls),
         );
-        cause(a, "aliased", !self.aliased.is_empty());
-        cause(a, "module_ambiguous", self.discovery.module_ambiguous > 0);
+        cause(
+            a,
+            "aliased",
+            !self.aliased.is_empty() && called(RowDoubts::aliased_calls),
+        );
+        cause(
+            a,
+            "module_ambiguous",
+            self.discovery.module_ambiguous > 0 && called(RowDoubts::shared_calls),
+        );
         cause(
             a,
             "module_unresolved_slots",

@@ -557,6 +557,11 @@ pub(crate) fn terminal_summary(
     ));
     if verbosity != crate::cli::TextVerbosity::Quiet {
         lines.extend(render::early_calls_line(ev));
+        lines.extend(render::coverage_notes(
+            ev,
+            verbosity == crate::cli::TextVerbosity::Verbose,
+            &[],
+        ));
         let hidden = ev.unregistered_standard_layout_mechanisms;
         if hidden > 0 {
             lines.push(crate::mechanism_names::hidden_mechanisms_line(hidden));

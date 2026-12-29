@@ -23,6 +23,7 @@ fn evidence() -> Evidence {
         skipped: vec![],
         discovery_retry_classes: std::collections::BTreeMap::new(),
         pin_omission_notes: vec![],
+        child_programs_not_included: None,
         semantic_unverified_slots: 0,
         in_flight_at_end: 0,
         surfaces: vec![],

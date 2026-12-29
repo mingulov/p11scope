@@ -12,6 +12,7 @@ use matchers::{
 };
 mod library_gaps;
 mod module_gaps;
+mod notes;
 mod reasons;
 mod skip_rows;
 pub(crate) use library_gaps::{
@@ -22,6 +23,7 @@ pub(crate) use module_gaps::watched_late;
 pub(in crate::render) use module_gaps::{
     concise_module_gap_lines, excluded_lines, module_gap_lines, unmatched_module_lines,
 };
+pub(crate) use notes::coverage_notes;
 pub(crate) use reasons::CONCISE_REASONS_PER_FUNCTION;
 pub(in crate::render) use reasons::{
     identity_refusal_fragment, pause_loader_backstop_fold, ring_unexplained,
@@ -867,7 +869,10 @@ pub fn scope_summary_with_verbosity_and_internal(
             text.push_str(line);
             text.push('\n');
         }
-        text.push_str(&unattributed_provider_line(ev, verbose, reports));
+        for note in coverage_notes(ev, verbose, reports) {
+            text.push_str(&note);
+            text.push('\n');
+        }
     }
     if verbose {
         text.push_str(&module_gap_lines(ev));

@@ -16,6 +16,7 @@ use crate::attach::{
     RetirementProgress, RetirementTicket, Scope, Session,
 };
 use crate::capacity::CounterBudget;
+use crate::child_programs::ChildPrograms;
 use crate::cli::CaptureArgs;
 use crate::discovery::attribution;
 use crate::discovery::elf_needed;
@@ -367,6 +368,7 @@ pub struct Engine {
     newcomer: NewcomerState,
     /// The programs that ran without being read.
     unseen: UnseenPrograms,
+    children: ChildPrograms,
     pid_class: PidClassCache,
     getter: GetterState,
     // Original custody and exact Session endpoint proof survive only the

@@ -34,6 +34,7 @@ pub(crate) fn path_basename(path: &str) -> &str {
         .unwrap_or(path)
 }
 mod causes;
+pub(crate) mod completeness;
 mod counted;
 mod discovery;
 mod evidence_impl;
@@ -109,6 +110,10 @@ pub struct Evidence {
     /// through them are exact; only their semantics are withheld, so this is
     /// an attribution gate, never an observation loss.
     pub semantic_unverified_slots: usize,
+    /// Present only when the process of `--pid` had child programs, which
+    /// the scope leaves out: how many, or `null` when that is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_programs_not_included: Option<Option<u64>>,
     pub in_flight_at_end: u64,
     /// Per-surface discovery provenance (walk outcome, acquisition status).
     /// A surface that was not fully walked or failed to acquire means

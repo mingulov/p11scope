@@ -314,6 +314,22 @@ impl Engine {
         self.owned_run.child_pid().is_some()
     }
 
+    /// `--pid` leaves the children of its process out; a started command's
+    /// scope has them, and so have the others.
+    pub(in crate::discovery::engine) fn watch_child_programs(&mut self, scope: &Scope) {
+        if let Scope::Pid(pid) = scope {
+            self.children = ChildPrograms::of_process(*pid);
+        }
+    }
+
+    /// See [`ChildPrograms::not_included`].
+    pub(crate) fn child_programs_not_included(&self) -> Option<Option<u64>> {
+        if self.is_owned_run() {
+            return None;
+        }
+        self.children.not_included()
+    }
+
     pub(crate) fn members_not_held(&self) -> bool {
         self.owned_run.members_not_held()
     }

@@ -57,6 +57,7 @@ pub(crate) mod caller_metadata;
 pub mod capacity;
 pub mod caps;
 pub(crate) mod cgroup_stop_acceptance;
+pub(crate) mod child_programs;
 pub mod cli;
 pub(crate) mod cli_validation;
 pub(crate) mod clock;

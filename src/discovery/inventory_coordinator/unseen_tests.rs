@@ -399,6 +399,7 @@ fn a_program_after_one_with_an_unproven_file_is_named() {
         loss: Some("overlay_kernel_unavailable: no kernel proof covered it".into()),
     };
     (scene.0).name_refused_match(&catalog, &catalog.processes[0], None);
+    scene.0.commit_batch(false).unwrap();
     assert!(
         (scene.0.registry.gaps().iter()).any(|row| row.pid == Some(me)),
         "the row is there"

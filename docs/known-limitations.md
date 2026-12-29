@@ -102,7 +102,9 @@ program:
 sudo p11scope run --module /path/to/lib.so -- your-program
 ```
 
-This counted every call in the tests with all twelve kinds of library.
+This counted every call with eleven of the twelve kinds of library tested. With
+the twelfth, which exports only the NSS names (`NSC_GetFunctionList`), it missed
+just the call of that function itself.
 
 For programs that p11scope does not start, name the library twice:
 

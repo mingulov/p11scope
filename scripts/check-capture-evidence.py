@@ -10737,9 +10737,8 @@ def self_test():
             candidate = copy.deepcopy(live_document)
             candidate["capture"]["scope"] = scope
             if "attach_backend" in candidate["evidence"]:
-                candidate["evidence"]["attach_backend"]["scope_filter"] = (
-                    "perf-task+bpf" if scope == "pid" else None
-                )
+                candidate["evidence"]["attach_backend"]["scope_filter"] = {
+                    "pid": "perf-task+bpf", "cgroup": "bpf-cgroup", "system": None}[scope]
             validator(candidate)
         for invalid in (
             None, False, 4242, ["pid"], {"scope": "pid"}, "",

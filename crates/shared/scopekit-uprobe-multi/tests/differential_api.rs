@@ -39,6 +39,9 @@ fn os_error_clone(error: &io::Error) -> io::Error {
 
 #[test]
 fn api_outcomes_match_golden() {
+    // Not told, the crate looks at the file first and answers for a missing one.
+    // Here the answer of the kernel is wanted.
+    scopekit_uprobe_multi::links_keep_their_file(true);
     use std::error::Error as _;
     let mut labels: Vec<String> = Vec::new();
     let mut lines: Vec<String> = Vec::new();

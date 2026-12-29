@@ -206,9 +206,13 @@ def differences(folder, state, notes=None):
     if meta["scene"] in WORD_SCENES:
         return word_only(folder, want, got, odd)
     if tables_may_be_missing(meta["scene"], meta["command"]):
-        short_of_the_ended_program(
-            folder, meta, want, got,
-            notes if notes is not None else new_notes())
+        notes = notes if notes is not None else new_notes()
+        short_of_the_ended_program(folder, meta, want, got, notes)
+        # A report that lacks what R3 or R17 names says partial for it.
+        if any(notes.values()):
+            kinds = kinds - {"complete"}
+            got.pop("complete", None)
+            want.pop("complete", None)
     # A number that the command cannot print at all is one difference of
     # its own, not one per row.
     absent = {"key and session tables": ("key", "sessions"),

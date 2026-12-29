@@ -69,8 +69,13 @@ static void note(const char *fmt, ...) {
 static U rec(const char *name, U rv) { note("call %s 0x%lx", name, rv); return rv; }
 #define C(n, ...) rec(#n, F[I_##n](__VA_ARGS__))
 // A call that starts an operation with a mechanism (when it succeeds) or
-// continues it is noted once more under that mechanism, with its result.
-static U use(U mech, U rv) { note("use 0x%lx 0x%lx", mech, rv); return rv; }
+// continues it is noted once more under that mechanism, with its result. A
+// call that the library answers with "no operation" belongs to none (NSS ends
+// an HMAC at a call whose buffer is too small, SoftHSM keeps it).
+static U use(U mech, U rv) {
+  if (rv != 0x91) note("use 0x%lx 0x%lx", mech, rv);
+  return rv;
+}
 #define M(mech, n, ...) use((mech), C(n, __VA_ARGS__))
 
 static void die(const char *what) { fprintf(stderr, "driver: %s\n", what); note("died %s", what); exit(3); }

@@ -53,7 +53,7 @@ RV = {
     "CKR_CRYPTOKI_ALREADY_INITIALIZED": 0x191,
 }
 TRACE_CALL = re.compile(
-    r"\d\d:\d\d:\d\d\.\d{6} .*?\(PID (\d+), TID \d+\)"
+    r"\d\d:\d\d:\d\d\.\d{6} .*?\(PID \d+, TID \d+\)"
     r"(?: exe=\"[^\"]*\")?(?: sess#\d+)? (C_\w+)(?: (?:CKM_\w+|0x[0-9a-fA-F]+))?"
     r" -> (CKR_\w+|0x[0-9a-fA-F]+) [0-9.]+(?:ns|us|ms|s)")
 # The summary `trace` writes after the events.
@@ -203,7 +203,9 @@ def profile_numbers(report, meta, state):
         mechanisms = {}
         add_mechanisms(mechanisms, report["mechanisms"])
         numbers.update(mechanism_numbers(mechanisms))
-    kinds = {"calls", "per-function", "complete"}
+    kinds = {"calls", "per-function"}
+    if not system:
+        kinds.add("complete")
     if meta["command"] != "metrics":
         kinds |= {"mechanism", "sessions"}
     return numbers, kinds
@@ -212,17 +214,15 @@ def profile_numbers(report, meta, state):
 def trace_numbers(path, _meta, _state):
     calls = collections.Counter()
     errors = collections.Counter()
-    programs = set()
     evidence = counts = summary = None
     reasons = False
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         match = TRACE_CALL.fullmatch(line)
         total = TRACE_SUMMARY.fullmatch(line)
         if match:
-            pid, name, rv = match.groups()
+            name, rv = match.groups()
             code = int(rv, 16) if rv.startswith("0x") else RV[rv]
             calls[name] += 1
-            programs.add(pid)
             if code:
                 errors[(name, code)] += 1
         elif total:
@@ -244,9 +244,8 @@ def trace_numbers(path, _meta, _state):
         numbers["calls in the evidence line"] = counts["raw_calls"]
     if summary != (numbers["calls"], sum(errors.values())):
         numbers["calls and errors in the summary"] = "%d and %d" % summary
-    numbers["programs"] = len(programs)
     numbers["complete"] = evidence["completeness"]
-    return numbers, {"calls", "per-function", "programs", "complete"}
+    return numbers, {"calls", "per-function", "complete"}
 
 
 def inventory_numbers(path, meta, state):
@@ -320,7 +319,10 @@ def read_report(folder, meta, state):
     if name == "inventory":
         return inventory_numbers(folder / "report.json", meta, state)
     report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-    if report["schema"] != "p11scope/observed-profile/v3":
+    schema = "p11scope/observed-profile/v3"
+    if meta["command"] == "metrics":
+        schema += "-metrics"
+    if report["schema"] != schema:
         raise Damaged(f"report schema {report['schema']!r}")
     return profile_numbers(report, meta, state)
 

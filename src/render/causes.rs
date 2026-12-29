@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
+use crate::manifest_input::walk_read_the_table;
 
 /// One `TABLE-NAME: reason xN, …` line per function row with errors, in
 /// table order. Verbose lists every distinct failure code; concise
@@ -376,7 +377,7 @@ pub(super) fn cause_fragments(
             "surfaces" => count(
                 ev.surfaces
                     .iter()
-                    .filter(|s| s.walk != "full" || s.acquisition != "ok")
+                    .filter(|s| !walk_read_the_table(&s.walk) || s.acquisition != "ok")
                     .count() as u64,
                 "provider table incompletely read",
                 "provider tables incompletely read",
@@ -974,6 +975,23 @@ mod tests {
                     .any(|fragment| fragment == &format!("{reason}: 1")),
                 "{fragments:?}"
             );
+        }
+    }
+
+    /// A table whose functions are all there is read, even when its version is
+    /// not: `run`, `profile` and `trace` say nothing is missing for it.
+    #[test]
+    fn a_table_without_a_version_is_not_incompletely_read() {
+        let with = |walk: &str| {
+            let mut ev = tests::evidence();
+            ev.surfaces[0].walk = walk.into();
+            ev.verdict();
+            coverage_line(&ev, false)
+        };
+        assert_eq!(with("full; version metadata unavailable"), with("full"));
+        for walk in ["known_prefix", "known_prefix; version metadata unavailable"] {
+            let line = with(walk);
+            assert!(line.contains("incompletely read"), "{walk}: {line}");
         }
     }
 }

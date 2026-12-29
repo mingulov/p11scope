@@ -206,3 +206,93 @@ fn the_script_names_the_getters_of_a_program_with_a_built_in_provider() {
     }
     assert!(checked > 0, "no table of the program holds a getter");
 }
+
+/// The script knows the same functions, in the same order, as p11scope does.
+#[test]
+fn the_script_has_the_list_of_functions_of_p11scope() {
+    const PRINT: &str = "import importlib.util as u, sys\n\
+        spec = u.spec_from_file_location('script', sys.argv[1])\n\
+        script = u.module_from_spec(spec)\n\
+        spec.loader.exec_module(script)\n\
+        print(*script.FUNCTIONS)\n\
+        print(*script.GETTERS)";
+    let run = Command::new("python3")
+        .args(["-I", "-B", "-c", PRINT])
+        .arg(repo("scripts/p11scope-manifest.py"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let text = String::from_utf8(run.stdout).unwrap();
+    let mut lines = text.lines().map(|line| line.split(' ').collect::<Vec<_>>());
+    assert_eq!(
+        lines.next().unwrap(),
+        p11scope_file_functions::function_names()
+    );
+    assert_eq!(
+        lines.next().unwrap(),
+        p11scope_file_functions::STANDARD_GETTER_NAMES
+    );
+}
+
+/// A function exported under its name and held by a table under another symbol
+/// stands at two places, and both are hooked.
+#[test]
+fn every_place_of_a_name_is_hooked() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("two.c");
+    std::fs::write(
+        &source,
+        "static __attribute__((noinline, used)) int C_GetInfoV2(void) { return 1; }\n\
+         int C_GetInfo(void) { return 2; }\n\
+         int (*table[])(void) = { C_GetInfoV2 };\n",
+    )
+    .unwrap();
+    let library = dir.path().join("two.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O2", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let library = library.canonicalize().unwrap();
+    let manifest = written(&library, dir.path());
+    let named = places(&manifest)["C_GetInfo"].clone();
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert!(crate::manifest_input::claims_no_table(&manifest));
+
+    let pinned = pin_manifest_objects(&manifest).unwrap();
+    let hooked: BTreeSet<u64> =
+        crate::plan::operator_target_keys(std::slice::from_ref(&manifest), &[], &pinned)
+            .into_values()
+            .flatten()
+            .map(|key| key.file_offset)
+            .collect();
+    assert_eq!(hooked, named);
+}
+
+/// Without a debug file NSS has a getter of each name three times; all nine are
+/// kept, and p11scope accepts them.
+#[test]
+fn the_script_names_the_nine_getters_of_nss() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("nine.c");
+    let code: String = p11scope_file_functions::GETTERS
+        .iter()
+        .enumerate()
+        .map(|(n, (name, _))| {
+            format!("int {name}(void) {{ static volatile int n; return ++n + {n}; }}\n")
+        })
+        .collect();
+    std::fs::write(&source, code).unwrap();
+    let library = dir.path().join("nine.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O2", "-o"])
+        .arg(&library)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let manifest = written(&library.canonicalize().unwrap(), dir.path());
+    assert_eq!(manifest.getters.len(), 9, "{:?}", manifest.getters);
+}

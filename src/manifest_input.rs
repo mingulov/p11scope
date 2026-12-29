@@ -14,7 +14,7 @@ pub use p11scope_manifest::validate::{MAX_MANIFEST_BYTES, validate_structure};
 pub(crate) use p11scope_manifest::validate::{
     MAX_OBJECTS, effective_surface_walk, selection_surface_usable,
     selection_table_inventory_incomplete, selection_table_name_authorized,
-    surface_function_inventory_complete,
+    surface_function_inventory_complete, walk_read_the_table,
 };
 
 pub const MAX_TOTAL_OBJECT_BYTES: u64 = 512 * 1024 * 1024;
@@ -73,6 +73,17 @@ pub fn is_getter_only(m: &Manifest) -> bool {
         && m.surfaces
             .iter()
             .all(|surface| surface.functions.is_empty())
+        && m.selection_evidence.tables.is_empty()
+}
+
+/// A manifest that claims no table, only where functions are: getters, or the
+/// places that symbols give. A table of the running file need not hold them
+/// all, so a table that lacks one does not contradict it.
+pub fn claims_no_table(m: &Manifest) -> bool {
+    (!m.getters.is_empty() || !m.surfaces.is_empty())
+        && m.surfaces.iter().all(|surface| {
+            surface.functions.is_empty() || matches!(surface.source, SurfaceSource::Symbols)
+        })
         && m.selection_evidence.tables.is_empty()
 }
 

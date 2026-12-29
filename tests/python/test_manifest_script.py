@@ -11,6 +11,7 @@ is the program with a built-in provider whose getters live only in .symtab.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -36,25 +37,34 @@ def readelf(*args):
                           text=True, check=True).stdout
 
 
+def script():
+    """The script as a module, for its list of functions."""
+    spec = importlib.util.spec_from_file_location("p11scope_manifest_script", HELPER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def oracle_offsets(binary):
-    """{getter: file offset} from readelf's symbol and segment tables."""
+    """{symbol: {file offsets}} from readelf's symbol and segment tables."""
     values = {}
     for line in readelf("-s", str(binary)).splitlines():
         fields = line.split()
         if len(fields) >= 8 and fields[3] == "FUNC" and fields[6] != "UND":
             name = fields[7].split("@")[0]
             if name.startswith(("C_", "NSC_", "FC_")):
-                values.setdefault(name, int(fields[1], 16))
+                values.setdefault(name, set()).add(int(fields[1], 16))
     segments = []
     for line in readelf("-l", str(binary)).splitlines():
         fields = line.split()
         if fields and fields[0] == "LOAD" and "E" in fields[6:-1]:
             segments.append((int(fields[1], 16), int(fields[2], 16), int(fields[4], 16)))
     out = {}
-    for name, value in values.items():
-        for offset, vaddr, filesz in segments:
-            if vaddr <= value < vaddr + filesz:
-                out[name] = value - vaddr + offset
+    for name, addresses in values.items():
+        for value in addresses:
+            for offset, vaddr, filesz in segments:
+                if vaddr <= value < vaddr + filesz:
+                    out.setdefault(name, set()).add(value - vaddr + offset)
     return out
 
 
@@ -67,7 +77,8 @@ F(C_Verify)
 int C_Digest = 7;
 static __attribute__((noinline, used)) int C_Login(void) { return 3; }
 static __attribute__((noinline, used)) int C_MessageSignInit(void) { return 4; }
-int use(void) { return C_Login() + C_MessageSignInit(); }
+static __attribute__((noinline, used)) int C_VerifyV2(void) { return 5; }
+int use(void) { return C_Login() + C_MessageSignInit() + C_VerifyV2(); }
 """
 
 
@@ -82,11 +93,12 @@ def places(document):
 
 
 def expected_places(binary):
-    """The same from readelf: C_, NSC_ and FC_ names are one function."""
+    """The same from readelf: C_, NSC_ and FC_ names are one function, with or
+    without the ending V2."""
     out = {}
-    for name, offset in oracle_offsets(binary).items():
+    for name, offsets in oracle_offsets(binary).items():
         short = name.split("_", 1)[1]
-        out.setdefault("C_" + short.removesuffix("V2"), set()).add(offset)
+        out.setdefault("C_" + short.removesuffix("V2"), set()).update(offsets)
     return out
 
 
@@ -110,10 +122,10 @@ class Scratch(unittest.TestCase):
     def out(self, name):
         return Path(self.dir.name) / name
 
-    def library(self, name, *flags, source=LIBRARY):
+    def library(self, name, *flags, source=LIBRARY, identity="sha1"):
         self.out(f"{name}.c").write_text(source)
         path = self.out(name)
-        subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-Wl,--build-id", *flags, "-o",
+        subprocess.run(["cc", "-shared", "-fPIC", "-O1", f"-Wl,--build-id={identity}", *flags, "-o",
                         str(path), str(self.out(f"{name}.c"))], check=True)
         return path
 
@@ -130,17 +142,103 @@ class FunctionTests(Scratch):
         document = self.written(result, target)
         expected = expected_places(library)
         self.assertEqual(places(document), expected)
-        # NSS: two places for one name. A data symbol is no function.
+        # NSS: two places for one name, and a second form of one. A data
+        # symbol is no function.
         self.assertEqual(len(expected["C_Sign"]), 2)
+        self.assertEqual(len(expected["C_Verify"]), 2)
+        self.assertRegex(result.stderr, r"more than one place: [^\n]*C_Sign \(2\)")
         self.assertNotIn("C_Digest", expected)
         self.assertIn("C_Login", expected)
         self.assertIn("7 of 104 functions found", result.stderr)
         self.assertRegex(result.stderr, r"not found \(no symbol of this name\): [^\n]*C_Digest,")
-        first = document["surfaces"][0]["functions"]
-        self.assertEqual(len(first), 68)
-        missing = next(f for f in first if f["name"] == "C_Digest")
+        surface, = document["surfaces"]
+        self.assertEqual(surface["source"], {"kind": "symbols"})
+        records = surface["functions"]
+        # Every name of the three versions, and one record for each place.
+        self.assertEqual(len({f["name"] for f in records}), 104)
+        self.assertEqual(len(records), 104 + sum(len(v) - 1 for v in expected.values()))
+        missing = next(f for f in records if f["name"] == "C_Digest")
         self.assertEqual(missing["resolution"]["status"], "unusable_file")
         self.assertNotIn("getters", document)
+
+    def test_every_name_under_every_prefix_is_written(self):
+        functions = script().FUNCTIONS
+        self.assertEqual(len(functions), 104)
+        source = "".join(
+            f'__attribute__((noinline)) int {prefix}{name[2:]}(void) '
+            f'{{ static volatile int n; return ++n + {line}; }}\n'
+            for line, (prefix, name) in enumerate(
+                (p, f) for p in ("C_", "NSC_", "FC_") for f in functions))
+        # Loaded at an address that differs from the place in the file.
+        library = self.library("all.so", "-Wl,-Ttext-segment=0x200000", source=source)
+        target = self.out("all-names.json")
+        document = self.written(run(library, "-o", target), target)
+        expected = expected_places(library)
+        self.assertEqual(sorted(expected), sorted(functions))
+        self.assertTrue(all(len(v) == 3 for v in expected.values()))
+        self.assertEqual(places(document), expected)
+        address = int(re.search(r" ([0-9a-f]+) +\d+ FUNC .* C_Sign$",
+                                readelf("-s", str(library)), re.M).group(1), 16)
+        self.assertNotIn(address, places(document)["C_Sign"])
+
+    def test_a_debug_file_with_a_wrong_checksum_is_not_used(self):
+        # Without build ids only the checksum in the link tells the files apart.
+        library = self.library("crc.so", identity="none")
+        debug = self.out("crc.so.debug")
+        subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
+        subprocess.run(["strip", "--strip-all", library], check=True)
+        subprocess.run(["objcopy", f"--add-gnu-debuglink={debug}", library], check=True)
+        target = self.out("crc.json")
+        good = places(self.written(run(library, "-o", target), target))
+        self.assertIn("C_Login", good)
+        with open(debug, "ab") as stream:
+            stream.write(b"changed")
+        result = run(library, "-o", target, "--force")
+        self.assertIn("another build", result.stderr)
+        self.assertNotIn("C_Login", places(self.written(result, target)))
+
+    def test_a_debug_file_that_contradicts_the_exports_is_refused(self):
+        same = "0x0123456789abcdef"
+        library, _, _ = self.split("moved.so", identity=same)
+        other = self.library("moved-other.so", identity=same,
+                             source="int first(void) { return 7; }\n" + LIBRARY)
+        debug = self.out("moved-other.debug")
+        subprocess.run(["objcopy", "--only-keep-debug", other, debug], check=True)
+        target = self.out("moved.json")
+        result = run(library, "-o", target, "--debug", debug)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("does not export it", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_it_refuses_to_start_where_a_planted_file_could_be_imported(self):
+        folder = self.out("planted")
+        folder.mkdir()
+        shutil.copy(HELPER, folder / HELPER.name)
+        (folder / "json.py").write_text("print('planted')\n")
+        result = subprocess.run([sys.executable, str(folder / HELPER.name), "--help"],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("python3 -I", result.stderr)
+        self.assertNotIn("planted", result.stdout)
+
+    def test_files_that_cannot_be_named_or_read_end_without_a_traceback(self):
+        short = self.out("short")
+        short.write_bytes(b"\x7fELF\x02")
+        library = self.library("odd.so")
+        other_processor = self.out("mips.so")
+        data = bytearray(library.read_bytes())
+        data[18:20] = (8).to_bytes(2, "little")
+        other_processor.write_bytes(bytes(data))
+        name = os.fsdecode(os.fsencode(self.dir.name) + b"/name-\xff.so")
+        shutil.copy(library, name)
+        for file, says in ((short, "little-endian"), (other_processor, "processor type 8"),
+                           (name, "UTF-8")):
+            result = subprocess.run(
+                [sys.executable, "-I", str(HELPER), file, "-o", self.out("odd.json")],
+                capture_output=True, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(says.encode(), result.stderr)
+            self.assertNotIn(b"Traceback", result.stderr)
 
     def test_32_bit_library(self):
         library = self.library("lib32.so", "-m32", "-nostdlib")
@@ -148,9 +246,9 @@ class FunctionTests(Scratch):
         document = self.written(run(library, "-o", target), target)
         self.assertEqual(places(document), expected_places(library))
 
-    def split(self, name):
+    def split(self, name, **build):
         """A stripped library, its debug file and the offsets before stripping."""
-        library = self.library(name)
+        library = self.library(name, **build)
         expected = expected_places(library)
         debug = self.out(f"{name}.debug")
         subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
@@ -251,7 +349,7 @@ class GetterTests(Scratch):
         self.assertEqual(document["surfaces"], [])
         self.assertEqual(document["interface_list"], {"status": "absent"})
         self.assertEqual(document["selection_evidence"]["acquisition"], "export_absent")
-        got = {g["name"]: g["resolution"]["file_offset"] for g in document["getters"]}
+        got = {g["name"]: {g["resolution"]["file_offset"]} for g in document["getters"]}
         self.assertEqual(set(got), {"C_GetFunctionList", "C_GetInterface",
                                     "C_GetInterfaceList"})
         self.assertEqual(got, oracle_offsets(self.binary))
@@ -328,7 +426,7 @@ class GetterTests(Scratch):
         document = self.written(run(binary, "-o", target), target)
         self.assertEqual([g["name"] for g in document["getters"]], ["C_GetFunctionList"])
 
-    def test_two_functions_of_one_name_are_not_guessed(self):
+    def test_two_functions_of_one_name_are_both_written(self):
         one = self.out("one.c")
         one.write_text("__attribute__((noinline, used)) static int C_GetFunctionList(void)"
                        " { return 1; }\n"
@@ -345,9 +443,12 @@ class GetterTests(Scratch):
         target = self.out("two.json")
         result = run(binary, "-o", target)
         document = self.written(result, target)
-        self.assertIn("C_GetFunctionList is defined at 2 places", result.stderr)
-        self.assertEqual({g["name"]: g["resolution"]["file_offset"] for g in document["getters"]},
-                         {"C_GetInterface": oracle_offsets(binary)["C_GetInterface"]})
+        self.assertIn("C_GetFunctionList (2)", result.stderr)
+        got = {}
+        for getter in document["getters"]:
+            got.setdefault(getter["name"], set()).add(getter["resolution"]["file_offset"])
+        self.assertEqual(got, oracle_offsets(binary))
+        self.assertEqual(len(got["C_GetFunctionList"]), 2)
 
 
 if __name__ == "__main__":

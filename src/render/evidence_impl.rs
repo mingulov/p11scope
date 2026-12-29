@@ -10,6 +10,7 @@ use super::{
     Evidence, GapClass, GapClasses, NULL_POINTER_REASON, StopQuiescence, VERDICT_ATTRIBUTION_ONLY,
     VERDICT_CLEAN_BUT_UNPROVEN, VERDICT_CLEAN_PROVEN, VERDICT_CONCRETE_GAP, ring_unexplained,
 };
+use crate::manifest_input::walk_read_the_table;
 
 /// A word of the verdict: `completeness` or `verdict_detail`. Only
 /// [`Evidence::verdict`] chooses one, because nothing outside this file can
@@ -198,7 +199,7 @@ impl Evidence {
             "surfaces",
             self.surfaces
                 .iter()
-                .any(|s| s.walk != "full" || s.acquisition != "ok"),
+                .any(|s| !walk_read_the_table(&s.walk) || s.acquisition != "ok"),
         );
         cause(o, "vendor_interfaces", self.vendor_interfaces > 0);
         cause(

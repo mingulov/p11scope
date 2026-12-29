@@ -26,7 +26,12 @@ pub(in crate::discovery::engine) fn fallback_requirements(
     is_module: bool,
 ) -> Option<Vec<SurfaceRequirement>> {
     let mut requirements = Vec::new();
-    for surface in &manifest.surfaces {
+    // Places from symbols ask for no table of a scan.
+    let tables = manifest
+        .surfaces
+        .iter()
+        .filter(|surface| !matches!(surface.source, SurfaceSource::Symbols));
+    for surface in tables {
         let mut all_names = BTreeMap::new();
         let mut resolved_names = BTreeMap::new();
         for function in &surface.functions {

@@ -234,15 +234,15 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
                 .all(|table| table.entries.is_empty())
         });
         let outcome = corroborate_manifest(
-            crate::manifest_input::is_getter_only(&manifest),
+            crate::manifest_input::claims_no_table(&manifest),
             counters.scan_unavailable.is_some(),
             view.as_ref().map(|view| view.agrees),
-            |getter_only| {
+            |places_only| {
                 scan_targets
                     .as_ref()
                     .zip(own_targets.as_ref())
                     .is_some_and(|(scan, own)| {
-                        if getter_only {
+                        if places_only {
                             pinned.shares_targets(scan, manifest_pins, own)
                         } else {
                             pinned.exactly_same_targets(scan, manifest_pins, own)

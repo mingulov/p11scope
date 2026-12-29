@@ -12,8 +12,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 - `scripts/p11scope-manifest.py` writes a manifest from the symbols of a
   library or program and of its separate debug file, without loading it: all
-  `C_*`, `NSC_*` and `FC_*` functions, or the three getters when nothing else
-  has a symbol. It replaces `scripts/getter-manifest.py`.
+  `C_*`, `NSC_*` and `FC_*` functions, or the getters when nothing else
+  has a symbol. A function can stand at several places (the exported one and
+  another one in the library's table); every place is written and hooked. It
+  replaces `scripts/getter-manifest.py`.
 
 ### Fixed
 
@@ -64,6 +66,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A table of a manifest whose functions are all there is no longer reported as
+  "incompletely read", with "calls may be missing", because its version is not
+  known.
 - A library whose only functions to get a table are those of NSS
   (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
   provider when a program opens it during a capture.

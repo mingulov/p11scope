@@ -320,7 +320,7 @@ fn render_coverage(out: &mut String, outcome: &ScanOutcome) {
             let partial_tables = modules
                 .iter()
                 .flat_map(|module| &module.tables)
-                .filter(|table| table.walk != "full")
+                .filter(|table| !crate::manifest_input::walk_read_the_table(table.walk))
                 .count();
             let parts = coverage_parts(skipped.len(), partial_tables, false);
             if parts.is_empty() {
@@ -342,7 +342,7 @@ fn render_coverage(out: &mut String, outcome: &ScanOutcome) {
 /// `version`). Shared by pid and system inspect.
 pub(crate) fn table_walk_words(walk: &str, count: usize) -> String {
     let noun = if count == 1 { "function" } else { "functions" };
-    if walk == "full" {
+    if crate::manifest_input::walk_read_the_table(walk) {
         format!("{count} {noun} (fully walked)")
     } else {
         format!("{count} known {noun} (newer functions unknown)")

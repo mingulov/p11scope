@@ -151,6 +151,7 @@ pub struct SurfaceSummary {
 pub(crate) fn source_label(s: &SurfaceSource) -> String {
     match s {
         SurfaceSource::LegacyFunctionList => "legacy_function_list".into(),
+        SurfaceSource::Symbols => "symbols".into(),
         SurfaceSource::Interface {
             index,
             classification,

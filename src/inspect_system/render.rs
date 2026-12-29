@@ -440,7 +440,7 @@ pub(super) fn render_coverage(out: &mut String, catalog: &Catalog) {
         .iter()
         .flat_map(|object| &object.observations)
         .flat_map(|observation| &observation.tables)
-        .filter(|table| table.walk != "full")
+        .filter(|table| !crate::manifest_input::walk_read_the_table(table.walk))
         .count();
     let scan_incomplete = catalog.scan_status != "complete";
     let parts =

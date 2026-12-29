@@ -80,7 +80,7 @@ pub(in crate::discovery::engine) fn corroborate(
 ///
 /// One re-derived outcome per opened object: the recorded outcome does not
 /// carry which manifest produced it. Walking manifests are compared as one
-/// union; each getter-only manifest is judged on its own, and the object
+/// union; each manifest of places only is judged on its own, and the object
 /// keeps the weakest reading ([`weakest_corroboration`]).
 pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
     pinned: &PinnedObjects,
@@ -123,14 +123,13 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
             .iter()
             .flat_map(|module| &module.tables)
             .all(|table| table.entries.is_empty());
-        let (getter_only, walking): (Vec<&Manifest>, Vec<&Manifest>) = describing
+        let (places_only, walking): (Vec<&Manifest>, Vec<&Manifest>) = describing
             .iter()
-            .partition(|manifest| crate::manifest_input::is_getter_only(manifest));
-        // Walking manifests keep the exact-set rule over their union. Each
-        // getter-only manifest claims only where its own getters are, so it
-        // is judged on its own: a table holding a sibling's getter, or a
-        // sibling's agreeing walk, never vouches for it, and a table that
-        // lacks its getter says nothing against it.
+            .partition(|manifest| crate::manifest_input::claims_no_table(manifest));
+        // Walking manifests keep the exact-set rule over their union. A
+        // manifest that names places only is judged on its own: a table holding
+        // a sibling's place, or a sibling's agreeing walk, never vouches for
+        // it, and a table that lacks its places says nothing against it.
         let mut outcomes = Vec::new();
         if !walking.is_empty() {
             let Some(own_targets) = walking
@@ -145,7 +144,7 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
         }
         // A manifest with no comparable target set leaves the recorded
         // outcome standing for the whole object, as a walk's does.
-        let Some(getter_targets) = getter_only
+        let Some(getter_targets) = places_only
             .iter()
             .map(|manifest| manifest_targets(manifest, pinned))
             .collect::<Option<Vec<_>>>()
@@ -155,15 +154,15 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
         outcomes.extend(getter_targets.into_iter().map(|targets| (true, targets)));
         let Some(outcome) = outcomes
             .into_iter()
-            .map(|(getter_only, own_targets)| {
+            .map(|(places_only, own_targets)| {
                 corroborate_manifest(
-                    getter_only,
+                    places_only,
                     false,
                     // Scan and manifest resolved to one opened object, so
                     // the identity comparison already succeeded.
                     Some(true),
-                    |getter_only| {
-                        if getter_only {
+                    |places_only| {
+                        if places_only {
                             pinned.shares_targets(&scan_targets, pinned, &own_targets)
                         } else {
                             pinned.exactly_same_targets(&scan_targets, pinned, &own_targets)

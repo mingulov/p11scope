@@ -549,9 +549,12 @@ fn getter_records_are_validated_like_function_records() {
         &getter_only_manifest(&[("C_Initialize", 0x10)]),
         "is not one of C_GetFunctionList, C_GetInterfaceList, C_GetInterface",
     );
-    refused(
-        &getter_only_manifest(&[("C_GetFunctionList", 0x10), ("C_GetFunctionList", 0x20)]),
-        "duplicate getter",
+    // One name can have two places; one place cannot have two hooks.
+    let two_places =
+        getter_only_manifest(&[("C_GetFunctionList", 0x10), ("C_GetFunctionList", 0x20)]);
+    assert_eq!(
+        crate::manifest_input::validate_structure(&two_places),
+        Vec::<String>::new()
     );
     let mut missing = getter_only_manifest(&[("C_GetFunctionList", 0x10)]);
     missing.getters[0].resolution = Resolution::Resolved {

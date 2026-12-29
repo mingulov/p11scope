@@ -303,6 +303,11 @@ pub struct SurfaceRecord {
 pub enum SurfaceSource {
     /// The legacy table from C_GetFunctionList.
     LegacyFunctionList,
+    /// Places that the symbols of a file give, not a table that the library
+    /// hands out: standard names in any order, a name once for each of its
+    /// places (the exported function and the one in a table can differ, and a
+    /// program can call either).
+    Symbols,
     /// One standard or independently corroborated C_GetInterfaceList entry.
     Interface {
         index: usize,

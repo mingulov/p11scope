@@ -123,6 +123,7 @@ pub fn selection_surface_usable(surface: &SurfaceRecord) -> bool {
     let source = match surface.source {
         SurfaceSource::LegacyFunctionList => Surface::LegacyFunctionList { version },
         SurfaceSource::Interface { .. } => Surface::StandardInterface { version },
+        SurfaceSource::Symbols => return false,
     };
     if matches!(tables_for(source), TableSet::Refuse) {
         return false;

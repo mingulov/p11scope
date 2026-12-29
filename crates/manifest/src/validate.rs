@@ -7,7 +7,7 @@
 
 use crate::identity::{IdentityKind, ObjectIdentity};
 use crate::manifest::*;
-use p11scope_file_functions::{GETTERS, getter_kind};
+use p11scope_file_functions::{GETTERS, function_id, getter_kind};
 use pkcs11_module::{Surface, TableSet, tables_for};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -22,6 +22,9 @@ const MAX_SURFACES: usize = 257; // legacy + the shared acquisition cap
 const MAX_FUNCTIONS: usize = 32_768;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_DETAIL_BYTES: usize = 4096;
+/// A getter can stand at several places (the three names of NSS, two files of
+/// one program with a static function of the same name).
+const MAX_GETTERS: usize = 64;
 const MAX_SELECTION_TABLES: usize = 10;
 const MAX_SELECTION_MATCHES: usize = 16;
 const SELECTION_QUERIES: usize = 10;
@@ -130,6 +133,10 @@ fn expected_surface(surface: &SurfaceRecord) -> Vec<&'static str> {
 /// Function-word completeness for a structurally validated surface. An
 /// unreadable metadata header is independent of the observed ordinal extent.
 pub fn surface_function_inventory_complete(surface: &SurfaceRecord) -> bool {
+    if matches!(surface.source, SurfaceSource::Symbols) {
+        // It is no table, so no field of one can be missing.
+        return matches!(surface.acquisition, Acquisition::Ok);
+    }
     matches!(surface.acquisition, Acquisition::Ok)
         && surface.functions.len() == expected_surface(surface).len()
         && match surface.walk {
@@ -139,8 +146,20 @@ pub fn surface_function_inventory_complete(surface: &SurfaceRecord) -> bool {
         }
 }
 
+/// Whether a table with the walk label of [`effective_surface_walk`] was read
+/// whole. That a version could not be read is a fact of its own: it takes no
+/// function away.
+pub fn walk_read_the_table(walk: &str) -> bool {
+    walk.strip_suffix(NO_VERSION).unwrap_or(walk) == "full"
+}
+
+const NO_VERSION: &str = "; version metadata unavailable";
+
 /// Normalize obsolete `Full` claims without dropping their observed prefix.
 pub fn effective_surface_walk(surface: &SurfaceRecord) -> String {
+    if matches!(surface.source, SurfaceSource::Symbols) {
+        return walk_name(&surface.walk).into();
+    }
     let normalized_prefix = matches!(surface.walk, WalkOutcome::Full)
         && surface.functions.len() < expected_surface(surface).len();
     let mut label = match &surface.walk {
@@ -151,7 +170,7 @@ pub fn effective_surface_walk(surface: &SurfaceRecord) -> String {
     if surface.version.is_none()
         && matches!(surface.walk, WalkOutcome::Full | WalkOutcome::KnownPrefix)
     {
-        label.push_str("; version metadata unavailable");
+        label.push_str(NO_VERSION);
     }
     label
 }
@@ -166,17 +185,16 @@ fn walk_name(walk: &WalkOutcome) -> &'static str {
     }
 }
 
-/// Getter records: each a distinct getter that is known by its name, resolved inside the
+/// Getter records: each a getter that is known by its name, resolved inside the
 /// `module_path` object, at a location no other getter shares. A getter
 /// named beside a walked surface or selection table must agree with that
 /// walk's own record of the same function, so two claims about one name
 /// can never disagree inside one manifest.
 fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec<String>) {
-    if m.getters.len() > GETTERS.len() {
+    if m.getters.len() > MAX_GETTERS {
         problems.push(format!(
-            "manifest has {} getters; limit is {}",
-            m.getters.len(),
-            GETTERS.len()
+            "manifest has {} getters; limit is {MAX_GETTERS}",
+            m.getters.len()
         ));
         return;
     }
@@ -185,7 +203,6 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
         .iter()
         .find(|object| object.path == m.module_path)
         .map(|object| object.id);
-    let mut names = BTreeSet::new();
     let mut locations = BTreeSet::new();
     for getter in &m.getters {
         bounded("getter name", &getter.name, 128, problems);
@@ -195,9 +212,6 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
                 getter.name,
                 GETTERS.map(|(name, _)| name).join(", ")
             ));
-        }
-        if !names.insert(getter.name.as_str()) {
-            problems.push(format!("duplicate getter {:?}", getter.name));
         }
         let Resolution::Resolved {
             object,
@@ -234,6 +248,7 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
         let disagreeing = m
             .surfaces
             .iter()
+            .filter(|surface| !matches!(surface.source, SurfaceSource::Symbols))
             .flat_map(|surface| &surface.functions)
             .chain(
                 m.selection_evidence
@@ -255,6 +270,34 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
                 getter.name
             ));
         }
+    }
+}
+
+/// The records of a surface from symbols: each name is a standard function, each
+/// place is named once, and a name is not both found and not found.
+fn validate_places(records: &[FunctionRecord], problems: &mut Vec<String>) {
+    let (mut places, mut found, mut missing) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for record in records {
+        let name = record.name.as_str();
+        if function_id(name).is_none() {
+            problems.push(format!("{name:?} is not a standard function"));
+        }
+        let new = match record.resolution {
+            Resolution::Resolved {
+                object,
+                file_offset,
+            } => {
+                found.insert(name);
+                places.insert((name, object, file_offset))
+            }
+            _ => missing.insert(name),
+        };
+        if !new {
+            problems.push(format!("{name} names one place twice"));
+        }
+    }
+    for name in found.intersection(&missing) {
+        problems.push(format!("{name} is both found and not found"));
     }
 }
 
@@ -404,6 +447,7 @@ pub fn validate_structure(m: &Manifest) -> Vec<String> {
     }
 
     let mut legacy_seen = false;
+    let mut symbols_seen = false;
     let mut interface_indices = BTreeSet::new();
     let mut total_functions = 0usize;
     for (surface_index, surface) in m.surfaces.iter().enumerate() {
@@ -429,6 +473,18 @@ pub fn validate_structure(m: &Manifest) -> Vec<String> {
             );
         }
         match &surface.source {
+            SurfaceSource::Symbols => {
+                if symbols_seen {
+                    problems.push("manifest contains more than one surface from symbols".into());
+                }
+                symbols_seen = true;
+                if !matches!(surface.acquisition, Acquisition::Ok)
+                    || !matches!(surface.walk, WalkOutcome::Full)
+                    || surface.version.is_some()
+                {
+                    problems.push("a surface from symbols is ok, full and without version".into());
+                }
+            }
             SurfaceSource::LegacyFunctionList => {
                 if legacy_seen {
                     problems.push(
@@ -568,6 +624,10 @@ pub fn validate_structure(m: &Manifest) -> Vec<String> {
             }
             continue;
         }
+        if matches!(surface.source, SurfaceSource::Symbols) {
+            validate_places(&surface.functions, &mut problems);
+            continue;
+        }
         let expected = expected_surface(surface);
         let actual: Vec<_> = surface
             .functions
@@ -584,7 +644,7 @@ pub fn validate_structure(m: &Manifest) -> Vec<String> {
 
     // A getter-only manifest walks no table, so it may carry no surface at
     // all; any manifest that records surfaces records the legacy one.
-    if !legacy_seen && !(m.surfaces.is_empty() && !m.getters.is_empty()) {
+    if !legacy_seen && !symbols_seen && !(m.surfaces.is_empty() && !m.getters.is_empty()) {
         problems.push("manifest must contain exactly one legacy acquisition surface".into());
     }
     validate_getters(m, &object_ids, &mut problems);

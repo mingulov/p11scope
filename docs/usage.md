@@ -649,8 +649,15 @@ sudo p11scope profile --pid <PID> --manifest app.json \
 only) is short enough to read before use. It names the `C_*` functions that
 have a symbol in the file or in its separate debug file (found by
 `.gnu_debuglink` or build ID under `/usr/lib/debug`, or given with `--debug`),
-with NSS's `NSC_` and `FC_` names, and says by name what it did not find. For
-a file with no such symbol but the three getters, as here, it writes a
+with NSS's `NSC_` and `FC_` names and the second forms ending in `V2`, and
+says by name what it did not find. An exported name need not be what the table
+of the library holds, and a program can call either, so **every** place of a
+name is written and the names with more than one are listed. p11scope hooks
+all of them. In the manifest they are one surface of source `symbols`: a list
+of places, a name once for each, which claims no table (a table of the running
+program that does not hold them all is no contradiction). Run it as shown; it
+refuses to start without `python3 -I`, so that no file beside it is imported.
+For a file with no such symbol but the three getters, as here, it writes a
 getter-only manifest. The manifest can be made on another machine for the same
 file: `python3 -I p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
 reads `./lib.so` and names it `/usr/lib/lib.so`; several files and paths
@@ -661,8 +668,9 @@ You can also write the manifest yourself: it is a
 `p11scope-manifest/5` document whose `getters` array holds
 `{"name": ..., "resolution": {"status": "resolved", "object": ID,
 "file_offset": N}}` records with `surfaces: []`; the field is optional and
-manifests without it are unchanged. Each name may appear once, must be one
-of the three standard getters or their NSS forms (`NSC_...`, `FC_...`), must resolve to the `module_path` object inside one
+manifests without it are unchanged. Each name must be one
+of the three standard getters or their NSS forms (`NSC_...`, `FC_...`); one
+name may stand at several places. A getter must resolve to the `module_path` object inside one
 of its executable segments, and no two getters may share one location. Manifest trust is unchanged: the file is
 pinned, its SHA-256 and identity must match the mapped program, and a
 getter named beside a walked surface must agree with that surface's

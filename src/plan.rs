@@ -308,6 +308,7 @@ fn manifest_surface_label_bytes(
 ) -> (usize, usize, usize) {
     let source = match &surface.source {
         SurfaceSource::LegacyFunctionList => "legacy_function_list".len(),
+        SurfaceSource::Symbols => "symbols".len(),
         SurfaceSource::Interface { .. } => 48,
     };
     let walk = match &surface.walk {

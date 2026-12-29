@@ -11,6 +11,9 @@ Read it before you run it.
   p11scope-manifest.py -o lib.json /usr/lib64/pkcs11/libsofthsm2.so
   p11scope-manifest.py -d out ./libfoo.so:/usr/lib/libfoo.so:/opt/app/libfoo.so
 
+Start it as shown, or with "python3 -I": it refuses to run otherwise, so that
+no file beside it can be imported in place of a part of Python.
+
 Each argument is FILE[:PATH...]. FILE is read here. PATH is where p11scope
 will find the same file (default: the full path of FILE). Every PATH gets a
 manifest of its own; pass each to p11scope with --manifest. p11scope uses a
@@ -18,8 +21,11 @@ manifest only for a file with the same SHA-256, and must be able to open PATH.
 
 A function is taken from the symbol tables of the file and of its separate
 debug file (.gnu_debuglink or build id), under its name C_..., NSC_... or
-FC_... (NSS). What has no symbol is named on the error output and marked as
-not found in the manifest; no place is ever guessed. A file with nothing but
+FC_... (NSS), each also with the ending V2. A function can stand at several
+places: the one the library exports and another one in its table, which a
+program can also call. EVERY such place is written, and the names with more
+than one are listed. What has no symbol is named on the error output and marked
+as not found in the manifest; no place is ever guessed. A file with nothing but
 C_GetFunctionList, C_GetInterface or C_GetInterfaceList gets a manifest that
 names these, and p11scope reads the tables they return while it runs.
 
@@ -27,13 +33,18 @@ Exit 0: written. 1: a file has no PKCS#11 function, nothing written.
 2: wrong use or a file that cannot be read.
 """
 
+import sys
+
+if __name__ == "__main__" and not sys.flags.isolated:
+    sys.exit("p11scope-manifest: start it with python3 -I, or by its own path, so that "
+             "nothing beside it is imported:\n  python3 -I p11scope-manifest.py ...")
+
 import argparse
 import hashlib
 import json
 import os
 import stat
 import struct
-import sys
 import zlib
 
 SCHEMA = "p11scope-manifest/5"
@@ -62,10 +73,13 @@ VerifySignatureFinal GetSessionValidationFlags AsyncComplete AsyncGetID AsyncJoi
 WrapKeyAuthenticated UnwrapKeyAuthenticated
 """.split()]
 GETTERS = ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface")
-# NSS has one set of functions per mode. A name is looked for in this order.
+# NSS has one set of functions per mode.
 PREFIXES = ("C_", "NSC_", "FC_")
-# NSS has a second form of these two, and its 2.x tables hold that one.
-SECOND_FORMS = ("C_GetInfo", "C_GetMechanismInfo")
+# Some libraries have a second form of a function (NSS, OpenSC), and a table
+# holds that one.
+FORMS = ("", "V2")
+# The processors p11scope runs on: x86-64, i386 and ARM64.
+MACHINES = (62, 3, 183)
 
 PT_LOAD, PF_X = 1, 1
 SHT_SYMTAB, SHT_NOTE, SHT_NOBITS, SHT_DYNSYM = 2, 7, 8, 11
@@ -94,8 +108,11 @@ class Elf:
         self.data, self.info = read_file(path)
         if self.data[:4] != b"\x7fELF":
             raise Problem(f"{path}: not an ELF file")
-        if self.data[4] not in (1, 2) or self.data[5] != 1:
+        if len(self.data) < 20 or self.data[4] not in (1, 2) or self.data[5] != 1:
             raise Problem(f"{path}: only little-endian ELF32 and ELF64 are read")
+        machine = self.unpack("<H", 18)[0]
+        if machine not in MACHINES:
+            raise Problem(f"{path}: the processor type {machine} is not x86-64, i386 or ARM64")
         self.is64 = self.data[4] == 2
         if self.is64:
             phoff, shoff = self.unpack("<QQ", 0x20)
@@ -149,7 +166,7 @@ class Elf:
         return None
 
     def symbols(self):
-        """(name, address, exported) of every function the file defines."""
+        """(name, address, exported, global) of every function the file defines."""
         entry = 24 if self.is64 else 16
         for _, kind, offset, size, link, entsize in self.sections:
             if kind not in (SHT_SYMTAB, SHT_DYNSYM):
@@ -163,8 +180,9 @@ class Elf:
                 else:
                     name, value, _, info, _, index = self.unpack("<IIIBBH", at)
                 if index not in (SHN_UNDEF, SHN_ABS) and info & 0xF == STT_FUNC:
-                    exported = kind == SHT_DYNSYM and info >> 4 != STB_LOCAL
-                    yield self.text(strings + name).split("@")[0], value, exported
+                    bound = info >> 4 != STB_LOCAL
+                    yield (self.text(strings + name).split("@")[0], value,
+                           kind == SHT_DYNSYM and bound, bound)
 
     def file_offset(self, address):
         """Where in the file the code at this address is, or None."""
@@ -202,36 +220,49 @@ def debug_files(elf, given, directories):
         else:
             same = crc is not None and zlib.crc32(other.data) == crc
         if same:
+            refuse_contradiction(elf, other)
             yield other
         elif path not in given:
             print(f"{elf.path}: {path} is the debug file of another build, not used", file=sys.stderr)
+
+
+def refuse_contradiction(elf, debug):
+    """A debug file that puts an exported function elsewhere is not of this build,
+    whatever its build id says: its places cannot be used."""
+    exported, theirs = {}, {}
+    for symbol, address, is_exported, _ in elf.symbols():
+        if is_exported:
+            exported.setdefault(symbol, set()).add(address)
+    for symbol, address, _, bound in debug.symbols():
+        if bound and symbol in exported:
+            theirs.setdefault(symbol, set()).add(address)
+    for symbol, addresses in sorted(theirs.items()):
+        if addresses.isdisjoint(exported[symbol]):
+            raise Problem(f"{debug.path}: puts {symbol} where {elf.path} does not export it; "
+                          "this debug file is not of this build")
 
 
 def find_places(elf, debug):
     """{function: [file offsets]} and {function: why none was written}."""
     addresses, exported = {}, {}
     for source in [elf, *debug]:
-        for symbol, address, is_exported in source.symbols():
+        for symbol, address, is_exported, _ in source.symbols():
             addresses.setdefault(symbol, set()).add(address)
             if is_exported and source is elf:
                 exported.setdefault(symbol, set()).add(address)
     places, why = {}, {}
     for function in FUNCTIONS:
+        symbols = [prefix + function[2:] + form for form in FORMS for prefix in PREFIXES]
+        # Exported first; then what only the symbol or debug tables name.
+        values = [value for table in (exported, addresses)
+                  for symbol in symbols for value in sorted(table.get(symbol, ()))]
         found = []
-        symbols = [prefix + function[2:] for prefix in PREFIXES]
-        if function in SECOND_FORMS:
-            symbols += [prefix + function[2:] + "V2" for prefix in PREFIXES[1:]]
-        for symbol in symbols:
-            # What the library exports is what an application gets by name.
-            values = exported.get(symbol) or addresses.get(symbol, set())
-            if len(values) > 1:
-                why[function] = f"{symbol} is defined at {len(values)} places"
-            elif values:
-                offset = elf.file_offset(min(values))
-                if offset is None:
-                    why[function] = f"{symbol} is not in the code of the file"
-                elif offset not in found:
-                    found.append(offset)
+        for value in values:
+            offset = elf.file_offset(value)
+            if offset is None:
+                why[function] = "a symbol of this name is not in the code of the file"
+            elif offset not in found:
+                found.append(offset)
         if found:
             places[function] = found
         else:
@@ -240,38 +271,24 @@ def find_places(elf, debug):
 
 
 def surfaces_for(places, why, path):
-    """The tables that hold the places found, in the manifest's form.
+    """Every place of every function, as the manifest's surface from symbols.
 
-    A table has 68, 92 or 104 functions. The first table takes the first place
-    of each name. A name with further places (NSS) gets further tables,
-    which otherwise repeat the first place."""
-    highest = max(FUNCTIONS.index(name) for name in places)
-    length = 68 if highest < 68 else 92 if highest < 92 else 104
+    It names the 68 functions of version 2.x, and the later ones when one of
+    them is there. A name has one record for each of its places."""
+    later = any(name in places for name in FUNCTIONS[68:])
     path_hex = os.fsencode(path).hex()
-
-    def records(count, which):
-        for function in FUNCTIONS[:count]:
-            found = places.get(function)
-            if found:
-                offset = found[which] if which < len(found) else found[0]
-                resolution = {"status": "resolved", "object": 0, "file_offset": offset}
-            else:
-                resolution = {"status": "unusable_file", "reason": why[function], "path_hex": path_hex}
-            yield {"name": function, "resolution": resolution}
-
-    def surface(source, version, walk, count, which):
-        return {"source": source, "acquisition": {"status": "ok"}, "version": version,
-                "walk": {"status": walk}, "functions": list(records(count, which))}
-
-    surfaces = [surface({"kind": "legacy_function_list"}, None, "full", 68, 0)]
-    version = {68: None, 92: {"major": 3, "minor": 0}, 104: {"major": 3, "minor": 2}}[length]
-    sets = max(len(found) for found in places.values())
-    for index, which in enumerate(range(0 if length > 68 else 1, sets)):
-        source = {"kind": "interface", "index": index, "raw_name_hex": None, "name_lossy": None,
-                  "name_error": "no interface was asked; names are from symbols", "flags": 0,
-                  "classification": "corroborated_standard_prefix"}
-        surfaces.append(surface(source, version, "known_prefix", length, which))
-    return surfaces
+    records = []
+    for index, function in enumerate(FUNCTIONS):
+        if index >= 68 and not later:
+            break
+        for offset in places.get(function, ()):
+            records.append({"name": function, "resolution": {
+                "status": "resolved", "object": 0, "file_offset": offset}})
+        if function not in places:
+            records.append({"name": function, "resolution": {
+                "status": "unusable_file", "reason": why[function], "path_hex": path_hex}})
+    return [{"source": {"kind": "symbols"}, "acquisition": {"status": "ok"}, "version": None,
+             "walk": {"status": "full"}, "functions": records}]
 
 
 def manifest(elf, places, why, path):
@@ -286,11 +303,13 @@ def manifest(elf, places, why, path):
         surfaces = surfaces_for(places, why, path)
     else:
         # Only getters: p11scope reads the tables that they return.
+        taken = set()
         for name in GETTERS:
-            if name in places and all(places[name][0] != g["resolution"]["file_offset"] for g in getters):
-                getters.append({"name": name, "resolution": {
-                    "status": "resolved", "object": 0, "file_offset": places[name][0]}})
-    interfaces = any(s["source"]["kind"] == "interface" for s in surfaces)
+            for offset in places.get(name, ()):
+                if offset not in taken:
+                    taken.add(offset)
+                    getters.append({"name": name, "resolution": {
+                        "status": "resolved", "object": 0, "file_offset": offset}})
     document = {
         "schema": SCHEMA,
         "module_path": path,
@@ -300,7 +319,7 @@ def manifest(elf, places, why, path):
             "path": path, "device_major": os.major(elf.info.st_dev),
             "device_minor": os.minor(elf.info.st_dev), "inode": elf.info.st_ino,
             "identity": identity}],
-        "interface_list": {"status": "ok" if interfaces else "absent"},
+        "interface_list": {"status": "absent"},
         "surfaces": surfaces,
         "vendor_interfaces": [],
         "alias_groups": [],
@@ -313,17 +332,18 @@ def manifest(elf, places, why, path):
 
 
 def describe(path, places, why):
-    """Says on the error output what was found, and by name what was not."""
+    """Says on the error output what was found, where a name has more than one
+    place, and by name what was not found."""
     print(f"{path}: {len(places)} of {len(FUNCTIONS)} functions found", file=sys.stderr)
+    several = [f"{name} ({len(found)})" for name, found in places.items() if len(found) > 1]
+    if several:
+        print(f"{path}: more than one place: {', '.join(several)}", file=sys.stderr)
+    wanted = FUNCTIONS
     if not set(places) - set(GETTERS):
         print(f"{path}: only {', '.join(places)}; no other function has a symbol. p11scope "
               "will read the tables that these return while it runs.", file=sys.stderr)
-        for name in GETTERS:
-            if name not in places:
-                print(f"{path}: not found ({why[name]}): {name}", file=sys.stderr)
-        return
-    count = 68 if not any(f in places for f in FUNCTIONS[68:]) else 104
-    missing = [f for f in FUNCTIONS[:count] if f not in places]
+        wanted = GETTERS
+    missing = [f for f in wanted if f not in places]
     for reason in sorted({why[f] for f in missing}):
         names = ", ".join(f for f in missing if why[f] == reason)
         print(f"{path}: not found ({reason}): {names}", file=sys.stderr)
@@ -376,6 +396,12 @@ def run(args):
     used = set()
     for entry in args.files:
         file, *seen_at = entry.split(":")
+        for name in (os.path.realpath(file), *seen_at):
+            try:
+                name.encode()
+            except UnicodeEncodeError:
+                raise Problem(f"{entry}: the path is not valid UTF-8, so no manifest "
+                              "can name it") from None
         if any(not os.path.isabs(path) for path in seen_at):
             raise Problem(f"{entry}: the paths after ':' must start with '/'")
         elf = Elf(file)

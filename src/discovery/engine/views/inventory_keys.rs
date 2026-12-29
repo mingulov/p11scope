@@ -17,6 +17,8 @@ pub(in crate::discovery::engine) fn manifest_inventory_surface_key(
             PrivateSelectionName::Legacy,
             0,
         ),
+        // No table, so no key of one.
+        SurfaceSource::Symbols => return None,
         SurfaceSource::Interface {
             classification,
             flags,

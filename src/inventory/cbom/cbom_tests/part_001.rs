@@ -186,6 +186,11 @@ fn complete_inventory(mut document: Value) -> Vec<u8> {
         "../../../../tests/fixtures/inventory-diff/scan-current.json"
     ))
     .unwrap();
+    let rows = document.as_object_mut().unwrap();
+    for section in ["instances", "semantic_edges", "object_observations"] {
+        rows.entry(section)
+            .or_insert_with(|| shipped[section].clone());
+    }
     document["budgets"] = shipped["budgets"].clone();
     document["pid_namespace"] = shipped["pid_namespace"].clone();
     document["observation"]["native_witnesses"] =

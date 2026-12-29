@@ -61,7 +61,7 @@ fn a_refused_table_of_another_process_stops_no_claim() {
         .find(|slot| slot.file_offset == 0x100)
         .expect("the selected function has a slot");
     assert!(engine.publish.plan.is_active(slot.index), "it is attached");
-    assert!(engine.interface_selection().selection_truncated);
+    assert!(engine.interface_selection(&Default::default()).selection_truncated);
 }
 
 /// A table that conflicted stays refused; one refused for another reason is
@@ -72,7 +72,7 @@ fn a_refused_table_needs_new_proof_and_a_conflicting_one_stays_refused() {
     let key = returned_table_key(&engine);
     engine.refuse_conflicting_selection(&key, "twin conflict");
     assert!(!claims_the_selection(&mut engine, &mut session, &queued));
-    assert!(engine.interface_selection().selection_truncated);
+    assert!(engine.interface_selection(&Default::default()).selection_truncated);
 
     for (refusals, accepted) in [(1, true), (4, false)] {
         let (_fixture, mut engine, mut session, queued) = selection_candidate_route();
@@ -85,7 +85,7 @@ fn a_refused_table_needs_new_proof_and_a_conflicting_one_stays_refused() {
             accepted,
             "after {refusals} refusals"
         );
-        assert!(engine.interface_selection().selection_truncated);
+        assert!(engine.interface_selection(&Default::default()).selection_truncated);
     }
 }
 

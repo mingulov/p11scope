@@ -122,7 +122,7 @@ fn assert_tick_evidence_equal(fast: &Engine, full: &Engine) {
     fast_discovery.as_object_mut().unwrap().remove("scan_ms");
     full_discovery.as_object_mut().unwrap().remove("scan_ms");
     assert_eq!(fast_discovery, full_discovery);
-    assert_eq!(fast.interface_selection(), full.interface_selection());
+    assert_eq!(fast.interface_selection(&Default::default()), full.interface_selection(&Default::default()));
     assert_eq!(fast.publish.counters.corroboration, full.publish.counters.corroboration);
     assert_eq!(
         fast.publish.counters.manifest_fallbacks,
@@ -250,6 +250,7 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
         retired: false,
         provider: plan::ModuleId(0),
         observed: false,
+        answers: 0,
         coverage: SelectionCoverageState::OwnedOpen(generation),
     };
     let other = LoaderContextId::view_owned(1).unwrap();

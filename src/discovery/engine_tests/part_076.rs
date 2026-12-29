@@ -252,6 +252,7 @@ fn refresh_queue_full_consumed_selection_record_with_exit_files_live_loss() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
         },
     );

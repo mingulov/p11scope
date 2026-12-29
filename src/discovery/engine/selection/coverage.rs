@@ -5,7 +5,9 @@
 use super::*;
 
 impl Engine {
-    pub(crate) fn interface_selection(&self) -> render::InterfaceSelection {
+    /// `unseen` are the answers of getters that p11scope did not see
+    /// ([`Self::unseen_answers`]).
+    pub(crate) fn interface_selection(&self, unseen: &UnseenAnswers) -> render::InterfaceSelection {
         let history = self.publish.capture_facts().visible_history();
         let public_modules: BTreeMap<_, _> = history
             .modules
@@ -57,13 +59,14 @@ impl Engine {
             .selection_bindings
             .values()
             .map(|binding| binding.provider)
+            .chain(unseen.libraries())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter_map(|stable| {
                 let module = public_modules.get(&stable).copied();
                 selection_truncated |= module.is_none();
                 module
-                    .zip(self.selection_coverage(stable))
+                    .zip(self.selection_coverage(stable, unseen))
                     .map(|(module, coverage)| render::SelectionProvider {
                         module,
                         coverage: match coverage {
@@ -173,9 +176,13 @@ impl Engine {
         }
     }
 
+    /// Whether the hooks saw every answer of the library's getters. A hook that
+    /// saw no call says that there was none; a counted call without a seen
+    /// answer contradicts it, also when other answers were seen.
     pub(crate) fn selection_coverage(
         &self,
         provider: plan::ModuleId,
+        unseen: &UnseenAnswers,
     ) -> Option<SelectionCoverageVerdict> {
         let bindings: Vec<_> = self
             .selection
@@ -183,13 +190,15 @@ impl Engine {
             .values()
             .filter(|binding| binding.provider == provider)
             .collect();
-        if bindings.is_empty() {
+        let missed = unseen.concern(provider);
+        if bindings.is_empty() && !unseen.name(provider) {
             return None;
         }
         let observed = bindings.iter().any(|binding| binding.observed);
-        let uncovered = bindings
-            .iter()
-            .any(|binding| !binding.observed && !self.is_silently_covered(binding));
+        let uncovered = missed
+            || bindings
+                .iter()
+                .any(|binding| !binding.observed && !self.is_silently_covered(binding));
         Some(match (observed, uncovered) {
             (true, true) => SelectionCoverageVerdict::ObservedUncovered,
             (true, false) => SelectionCoverageVerdict::Observed,
@@ -271,9 +280,12 @@ impl Engine {
         }
     }
 
-    pub(in crate::discovery::engine) fn observe_selection(&mut self, id: u64) {
+    /// The hook saw a call return. `answered`: with CKR_OK, so it gave an
+    /// interface.
+    pub(in crate::discovery::engine) fn observe_selection(&mut self, id: u64, answered: bool) {
         if let Some(binding) = self.selection.selection_bindings.get_mut(&id) {
             binding.observed = true;
+            binding.answers = binding.answers.saturating_add(u64::from(answered));
         }
     }
 

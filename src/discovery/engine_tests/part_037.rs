@@ -198,9 +198,9 @@ fn owned_run_selection_coverage() {
     let (_fixture, mut engine, _session, binding) = attached_selection_route();
     let provider = binding.provider;
     assert_eq!(binding.coverage, SelectionCoverageState::Uncovered);
-    assert_eq!(engine.selection_coverage(plan::ModuleId(u32::MAX)), None);
+    assert_eq!(engine.selection_coverage(plan::ModuleId(u32::MAX), &Default::default()), None);
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::AbsentUncovered)
     );
     engine
@@ -209,7 +209,7 @@ fn owned_run_selection_coverage() {
         .unwrap()
         .observed = true;
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::Observed)
     );
     engine
@@ -225,7 +225,7 @@ fn owned_run_selection_coverage() {
         SelectionCoverageState::OwnedPending(generation)
     );
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::AbsentUncovered)
     );
     engine.open_owned_selection(binding.id);
@@ -251,18 +251,19 @@ fn owned_run_selection_coverage() {
     );
     assert!(engine.selection.selection_bindings[&binding.id].observed);
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::Observed)
     );
     let uncovered = SelectionBindingFact {
         id: binding.id + 1,
         observed: false,
+        answers: 0,
         coverage: SelectionCoverageState::Uncovered,
         ..binding
     };
     engine.selection.selection_bindings.insert(uncovered.id, uncovered);
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::ObservedUncovered)
     );
     engine.selection.selection_bindings.remove(&uncovered.id);
@@ -289,7 +290,7 @@ fn owned_run_selection_coverage() {
         SelectionCoverageState::OwnedClosed(generation)
     );
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::AbsentCovered)
     );
 
@@ -304,7 +305,7 @@ fn owned_run_selection_coverage() {
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
-        engine.selection_coverage(provider),
+        engine.selection_coverage(provider, &Default::default()),
         Some(SelectionCoverageVerdict::AbsentUncovered)
     );
 }
@@ -330,7 +331,7 @@ fn public_selection_coverage_uses_the_private_four_state_reducer() {
         let retained = engine.selection.selection_bindings.get_mut(&binding.id).unwrap();
         retained.observed = observed;
         retained.coverage = coverage;
-        let public = engine.interface_selection();
+        let public = engine.interface_selection(&Default::default());
         assert_eq!(public.providers[0].coverage, expected);
     }
     let mut silent = binding;
@@ -344,7 +345,7 @@ fn public_selection_coverage_uses_the_private_four_state_reducer() {
         .unwrap()
         .observed = true;
     assert_eq!(
-        engine.interface_selection().providers[0].coverage,
+        engine.interface_selection(&Default::default()).providers[0].coverage,
         "observed_uncovered"
     );
 }
@@ -367,7 +368,7 @@ fn selection_ring_loss_invalidates_silent_coverage() {
         SelectionCoverageState::Uncovered
     );
     assert_eq!(
-        engine.selection_coverage(binding.provider),
+        engine.selection_coverage(binding.provider, &Default::default()),
         Some(SelectionCoverageVerdict::AbsentUncovered)
     );
 
@@ -498,6 +499,7 @@ fn selection_bindings_isolate_provider_attribution_and_refusal() {
         retired: false,
         provider: first_id,
         observed: false,
+        answers: 0,
         coverage: SelectionCoverageState::OwnedOpen(generation),
     };
     let second_binding = SelectionBindingFact {

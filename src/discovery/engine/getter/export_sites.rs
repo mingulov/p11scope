@@ -78,6 +78,7 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         self.note_getter_return(pid, record.hook_ts_ns);
+        self.note_getter_answer(record);
         let Some(position) = self.view_table.position_for(pid, record.hook_ts_ns) else {
             self.request_refresh_consumed_for_record(
                 pid,
@@ -419,6 +420,10 @@ impl Engine {
             };
             Some(binding)
         } else {
+            let facts = self.publish.capture_facts();
+            if let Ok(library) = facts.module_id_for_object(pinned, object) {
+                (self.selection).note_getter_hook(hook_id, abi, library, file_offset);
+            }
             None
         };
         let cookie = if let Some(binding) = selection_binding {

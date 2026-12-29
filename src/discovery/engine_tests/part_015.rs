@@ -762,6 +762,7 @@ fn leader_exit_loss_closes_only_the_owned_selection_view() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );

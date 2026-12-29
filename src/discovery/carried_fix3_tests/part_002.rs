@@ -301,6 +301,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::Uncovered,
         },
     );

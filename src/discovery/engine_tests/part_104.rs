@@ -132,6 +132,7 @@ fn collected_finish_names_check_is_bounded() {
                         retired: false,
                         provider: plan::ModuleId(0),
                         observed: false,
+                        answers: 0,
                         coverage: SelectionCoverageState::OwnedOpen(generation),
                     },
                 )
@@ -177,6 +178,7 @@ fn collected_finish_names_check_small_world_settles_without_graph() {
                         retired: false,
                         provider: plan::ModuleId(0),
                         observed: false,
+                        answers: 0,
                         coverage: SelectionCoverageState::OwnedOpen(generation),
                     },
                 )

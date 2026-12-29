@@ -8,6 +8,7 @@ pub(super) use self::claim_gate::ClaimLosses;
 pub(super) use self::publication::*;
 pub(super) use self::selection_names::*;
 pub(super) use self::table_reads::*;
+pub(crate) use self::unseen_answers::UnseenAnswers;
 
 mod claim_gate;
 mod coverage;
@@ -15,6 +16,7 @@ mod lowering;
 mod publication;
 mod selection_names;
 mod table_reads;
+mod unseen_answers;
 
 owned_state! {
     pub(in crate::discovery::engine) struct SelectionState {
@@ -29,6 +31,11 @@ owned_state! {
         /// mapped. They cover it from its first call, as long as every stop of
         /// the process held.
         held_since_mapped: BTreeSet<u64>,
+        /// The lists that each getter of the hook registry handed out as its
+        /// hook saw it. `C_GetInterface` counts at its binding.
+        answers: BTreeMap<u32, u64>,
+        /// Where the hooks of these getters are.
+        getter_hooks: BTreeMap<u32, unseen_answers::GetterHook>,
         /// Task 1.6 experiment: broad admission. Set once from
         /// `P11SCOPE_BROAD_ADMIT=1` in `discover_plan` (production) or directly
         /// by broad tests; `false` preserves selected admission everywhere.
@@ -181,6 +188,8 @@ impl SelectionState {
             gate: claim_gate::ClaimGate::default(),
             owned: None,
             held_since_mapped: BTreeSet::new(),
+            answers: BTreeMap::new(),
+            getter_hooks: BTreeMap::new(),
             broad_admit: false,
             counter_hint: false,
         }

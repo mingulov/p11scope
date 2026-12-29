@@ -653,7 +653,7 @@ fn assert_loader_planning_evidence_equal(left: &Engine, right: &Engine) {
         serde_json::to_value(&left.publish.discovery).unwrap(),
         serde_json::to_value(&right.publish.discovery).unwrap()
     );
-    assert_eq!(left.interface_selection(), right.interface_selection());
+    assert_eq!(left.interface_selection(&Default::default()), right.interface_selection(&Default::default()));
     assert_eq!(left.publish.counters.corroboration, right.publish.counters.corroboration);
     assert_eq!(
         left.publish.counters.manifest_fallbacks,

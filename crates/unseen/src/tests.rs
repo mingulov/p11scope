@@ -689,6 +689,32 @@ fn nothing_is_missing_of_a_program_that_was_held() {
     assert_eq!(counts(&book), (0, 0, 0));
 }
 
+/// A copy that runs no program of its own is told apart, also after its row had
+/// to make room. The command itself and one that started a program are none.
+#[test]
+fn a_copy_without_a_program_of_its_own_is_told() {
+    assert!(!UnseenPrograms::default().copies_were_held());
+    let mut book = held();
+    assert!(!book.copies_were_held());
+    book.arrived(60, Some(20), None);
+    assert!(book.copies_were_held());
+    book.started(60, 30, true);
+    assert!(!book.copies_were_held());
+    end(&mut book, 61, 40);
+    assert!(book.copies_were_held());
+    for round in 0..3 {
+        let at = 1_000 + round * 100;
+        list(&mut book, &[PID], at);
+        for pid in 0..MAX_UNSEEN as u32 {
+            let pid = 100_000 + pid + round as u32 * MAX_UNSEEN as u32;
+            book.started(pid, at + 10, true);
+            end(&mut book, pid, at + 20);
+        }
+    }
+    assert!(!book.is_known(61));
+    assert!(book.copies_were_held());
+}
+
 #[test]
 fn what_the_command_starts_in_its_place_is_not_held() {
     let mut book = held();

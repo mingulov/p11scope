@@ -116,7 +116,7 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
         (1..=16).map(|index| (17, index)).collect()
     );
 
-    let projected = engine.interface_selection();
+    let projected = engine.interface_selection(&Default::default());
     assert_eq!(projected.inventory_surfaces.len(), 16);
     assert!(
         projected
@@ -170,11 +170,11 @@ fn manifest_selection_queries_merge_once_and_preserve_manifest_loss() {
     assert_eq!(inventory_matches.len(), 32);
     assert!(inventory_matches.contains(&Some((17, 1))));
     assert!(inventory_matches.contains(&Some((18, 16))));
-    let reprojected = engine.interface_selection();
+    let reprojected = engine.interface_selection(&Default::default());
     engine.publish_current_capture_facts().unwrap();
     assert_eq!(engine.publish.capture_facts.history.selections, twice);
     assert_eq!(
-        engine.interface_selection(),
+        engine.interface_selection(&Default::default()),
         reprojected,
         "the second manifest ordinal reprojects identically after republication"
     );
@@ -248,7 +248,7 @@ fn offline_helper_failure_alone_marks_exact_loss_and_partial() {
         Some(&loss)
     );
     let mut evidence = evidence_verdict(&engine.publish.plan, &engine.publish.pinned, &engine.publish.counters);
-    evidence.interface_selection = engine.interface_selection();
+    evidence.interface_selection = engine.interface_selection(&Default::default());
     evidence.verdict();
     assert_eq!(evidence.completeness, "PARTIAL");
 }

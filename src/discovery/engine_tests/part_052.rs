@@ -478,7 +478,7 @@ fn loader_pin_reuse_preserves_published_proof_and_selection_state() {
     fixture.warm(&mut reference);
     assert!(!engine.publish.counters.corroboration.is_empty());
     assert!(!engine.selection.selection_tables.is_empty());
-    assert_eq!(engine.interface_selection().tuples[0].count, 2);
+    assert_eq!(engine.interface_selection(&Default::default()).tuples[0].count, 2);
     let before = loader_planning_operation_counts(&engine);
     let (candidate, _) = fixture.candidate(&mut engine, false);
     let (full, _) = fixture.candidate(&mut reference, true);
@@ -486,7 +486,7 @@ fn loader_pin_reuse_preserves_published_proof_and_selection_state() {
     let full_outcome = apply_loader_planning_candidate(&mut reference, full);
     assert_eq!(outcome.changed, full_outcome.changed);
     assert_loader_planning_evidence_equal(&engine, &reference);
-    assert_eq!(engine.interface_selection().tuples[0].count, 2);
+    assert_eq!(engine.interface_selection(&Default::default()).tuples[0].count, 2);
     assert_eq!(loader_planning_operation_counts(&engine), before);
 }
 

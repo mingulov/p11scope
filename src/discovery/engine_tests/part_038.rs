@@ -27,7 +27,7 @@ fn task_8d_public_selection_projection_preserves_authority_distinct_tuples() {
         },
     ]);
 
-    let tuples = engine.interface_selection().tuples;
+    let tuples = engine.interface_selection(&Default::default()).tuples;
     assert_eq!(tuples.len(), 2);
     assert!(
         tuples
@@ -389,7 +389,7 @@ fn public_selection_projection_is_sorted_bounded_and_address_free() {
     engine.publish.capture_facts.history.selections.push(tuple.clone());
     engine.publish.capture_facts.history.selections.push(tuple);
 
-    let selection = engine.interface_selection();
+    let selection = engine.interface_selection(&Default::default());
     assert_eq!(
         selection
             .inventory_surfaces
@@ -445,7 +445,7 @@ fn public_selection_module_rows_stop_at_exactly_512_dense_indices() {
             engine.selection.selection_bindings.insert(retained.id, retained);
         }
 
-        let selection = engine.interface_selection();
+        let selection = engine.interface_selection(&Default::default());
         let expected = (0..512.min(count as u32)).collect::<Vec<_>>();
         assert_eq!(
             selection
@@ -506,7 +506,7 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
         retained.observed = true;
         engine.selection.selection_bindings.insert(retained.id, retained);
         assert_eq!(
-            engine.selection_coverage(stable),
+            engine.selection_coverage(stable, &Default::default()),
             Some(SelectionCoverageVerdict::Observed)
         );
         assert_eq!(public, usize::try_from(stable.0 - 1).unwrap());
@@ -529,7 +529,7 @@ fn public_module_indices_are_dense_after_stable_id_zero_is_refused() {
             count: 1,
         });
 
-    let selection = engine.interface_selection();
+    let selection = engine.interface_selection(&Default::default());
     assert_eq!(
         selection
             .providers
@@ -658,7 +658,7 @@ fn invalid_selection_cross_reference_is_dropped_and_truncated() {
             count: 1,
         });
 
-    let selection = engine.interface_selection();
+    let selection = engine.interface_selection(&Default::default());
     assert_eq!(selection.inventory_surfaces.len(), 1);
     assert_eq!(selection.inventory_surfaces[0].module, 1);
     assert_eq!(selection.tuples.len(), 1);
@@ -710,7 +710,7 @@ fn optional_export_absence_is_complete_independently_of_table_version() {
                 &BTreeMap::new(),
             )
             .unwrap();
-        let exports = engine.interface_selection().standard_exports;
+        let exports = engine.interface_selection(&Default::default()).standard_exports;
         assert!(
             !exports.is_empty(),
             "version {version:?} lost the absence fact"
@@ -808,7 +808,7 @@ fn retained_standard_export_facts_project_through_public_selection() {
         BTreeSet::from([StandardExportFact::Absent, StandardExportFact::Present]),
     );
 
-    let selection = engine.interface_selection();
+    let selection = engine.interface_selection(&Default::default());
     assert_eq!(
         selection
             .standard_exports

@@ -79,6 +79,7 @@ fn closed_terminal_selection(
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedClosed(NonZeroU64::new(1).unwrap()),
         },
     );
@@ -494,6 +495,7 @@ fn terminal_drain_promotes_pending_leader_loss_with_retained_journal() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );

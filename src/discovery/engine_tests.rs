@@ -250,6 +250,8 @@ mod returned_tables;
 mod foreign_functions;
 #[path = "engine_tests/nss_getters.rs"]
 mod nss_getters;
+#[path = "engine_tests/unseen_answers.rs"]
+pub(crate) mod unseen_answers;
 
 #[path = "engine_tests/prearm_health.rs"]
 mod prearm_health;

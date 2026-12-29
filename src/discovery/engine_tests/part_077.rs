@@ -431,6 +431,7 @@ fn matched_exit_orders_selection_reuse_loss() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
         },
     );

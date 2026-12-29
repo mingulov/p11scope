@@ -358,8 +358,8 @@ fn a_loader_context_whose_every_hit_was_paused_is_pause_protected() {
 /// A program loads a library and asks for its functions with `C_GetFunctionList`
 /// only. The hook on `C_GetInterface` sees no call then. It was set in the stop
 /// in which the library was mapped, so that proves that there was none. Where the
-/// program ran meanwhile, had the library before, or a record was lost, it does
-/// not.
+/// program ran meanwhile, had the library before, a record was lost, or the hook
+/// could not be set, it does not.
 #[test]
 fn a_getter_hooked_in_the_stop_of_the_load_covers_its_library() {
     let covered = Some(SelectionCoverageVerdict::AbsentCovered);
@@ -370,6 +370,7 @@ fn a_getter_hooked_in_the_stop_of_the_load_covers_its_library() {
         ("mapped before", uncovered),
         ("a later load runs", uncovered),
         ("a record was lost before", uncovered),
+        ("a hook failed", None),
     ] {
         let (_fixture, mut engine, _context, mut record, mut session) = match scene {
             "mapped before" => armed_seed_route_with_retained_provider(2),
@@ -382,6 +383,9 @@ fn a_getter_hooked_in_the_stop_of_the_load_covers_its_library() {
             engine.mark_live_loss("live interface selection", "a scripted loss");
         }
 
+        if scene == "a hook failed" {
+            session.fail_dynamic_attach_for(engine.view_table.views[0].pid());
+        }
         engine.set_pause_owned_batch(scene != "running");
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
         engine.set_pause_owned_batch(false);
@@ -391,10 +395,16 @@ fn a_getter_hooked_in_the_stop_of_the_load_covers_its_library() {
         }
 
         let bindings: Vec<_> = engine.selection.selection_bindings.values().collect();
+        if scene == "a hook failed" {
+            assert!(bindings.is_empty());
+            let gaps = &engine.publish.counters.object_skips;
+            assert!(!gaps.is_empty(), "the report says so");
+            continue;
+        }
         assert_eq!(bindings.len(), 1, "{scene}");
         assert!(bindings[0].attached && !bindings[0].observed, "{scene}");
         let provider = bindings[0].provider;
-        assert_eq!(engine.selection_coverage(provider), expected, "{scene}");
+        assert_eq!(engine.selection_coverage(provider, &Default::default()), expected, "{scene}");
     }
 }
 

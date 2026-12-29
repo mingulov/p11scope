@@ -122,7 +122,7 @@ fn evidence_for_metrics_excludes_hidden_selection_at_the_call_boundary() {
     assert_eq!(profile.completeness, "PARTIAL");
 
     assert_eq!(
-        clean.interface_selection().providers[0].coverage,
+        clean.interface_selection(&Default::default()).providers[0].coverage,
         "absent_covered"
     );
     let gap_profile = build(&clean, &clean_state, true);
@@ -825,4 +825,51 @@ fn rejected_regression_retains_the_prior_triple_and_names_the_cross_check() {
         evidence.completeness, "PARTIAL",
         "a stale terminal cross-check never certifies COMPLETE"
     );
+}
+
+/// A child asked a getter that no hook watched: no command says that nothing is
+/// missing, whatever else confirms the functions.
+#[test]
+fn a_getter_call_without_a_seen_answer_leaves_no_report_exact() {
+    use crate::discovery::engine::tests::unseen_answers::{covered_library, row};
+    let (engine, library, place) = covered_library();
+    let state = semantics::State::new(engine.plan());
+    for profile in [true, false] {
+        for (calls, missing) in [(0, false), (1, true)] {
+            let rows = [row("C_GetInterface", Some(library), place, calls)];
+            let evidence = evidence_for(
+                &engine,
+                engine.capture_facts(),
+                0,
+                false,
+                false,
+                Default::default(),
+                render::ObjectCaptureEvidence::for_build(cfg!(feature = "stub-object-attributes")),
+                &[],
+                &Default::default(),
+                &rows,
+                metrics::KernelEvidence::default(),
+                process::TrackingEvidence::default(),
+                0,
+                &state,
+                false,
+                profile,
+                Default::default(),
+                0,
+                None,
+                None,
+                render::SchedulingEvidence::default(),
+                None,
+                None,
+                0,
+                None,
+            );
+            let cause = if profile { "interface_selection" } else { "skipped" };
+            let causes = &evidence.gap_classes.observation.causes;
+            assert_eq!(causes.contains(&cause), missing, "{profile} {calls}: {causes:?}");
+            if missing {
+                assert_eq!(evidence.completeness, "PARTIAL");
+            }
+        }
+    }
 }

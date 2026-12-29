@@ -24,3 +24,4 @@ mod split_sources;
 include!("run_tree/part_001.rs");
 include!("run_tree/part_002.rs");
 include!("run_tree/part_003.rs");
+include!("run_tree/part_004.rs");

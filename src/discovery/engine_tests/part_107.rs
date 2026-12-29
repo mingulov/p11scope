@@ -232,6 +232,7 @@ fn insert_sizing_selection_rows(engine: &mut Engine, views: u32) {
                 retired: false,
                 provider: plan::ModuleId(index),
                 observed: false,
+                answers: 0,
                 coverage: SelectionCoverageState::OwnedOpen(generation),
             },
         );

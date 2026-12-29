@@ -19,6 +19,8 @@ pub(crate) struct Hold {
     except: u32,
     /// Times, from and to, in which a program could use a file without hooks.
     gaps: Vec<(u64, u64)>,
+    /// A copy ([`UnseenPrograms::copies_were_held`]) is no more on record.
+    forgot_copy: bool,
 }
 
 impl Hold {
@@ -35,6 +37,15 @@ impl Hold {
             && !(self.gaps.iter()).any(|(from, to)| first <= *to && *from <= last)
     }
 
+    fn is_copy(&self, pid: u32, life: &Life) -> bool {
+        pid != self.except && life.exec.is_none()
+    }
+
+    /// The process goes off the record.
+    pub(crate) fn forget(&mut self, pid: u32, life: &Life) {
+        self.forgot_copy |= self.is_copy(pid, life);
+    }
+
     fn is_open(&self) -> bool {
         self.gaps.last().is_some_and(|(_, to)| *to == u64::MAX)
     }
@@ -47,6 +58,7 @@ impl UnseenPrograms {
         self.hold.get_or_insert(Hold {
             except,
             gaps: Vec::new(),
+            forgot_copy: false,
         });
     }
 
@@ -94,6 +106,19 @@ impl UnseenPrograms {
             ..Life::default()
         };
         self.add_running(pid, at, life);
+    }
+
+    /// Whether a stopped capture had a process that started as a copy of
+    /// another one and ran no program of its own (fork without exec).
+    /// Nothing stops it: it has the files of the other one, hooks included,
+    /// but none of the hooks that belong to one process.
+    pub fn copies_were_held(&self) -> bool {
+        self.hold.as_ref().is_some_and(|hold| {
+            hold.forgot_copy
+                || (self.lives.iter())
+                    .flat_map(|(pid, lives)| lives.iter().map(move |life| (pid, life)))
+                    .any(|(pid, life)| hold.is_copy(*pid, life))
+        })
     }
 
     /// Whether the program that runs under `pid` was held so that nothing of

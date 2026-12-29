@@ -127,6 +127,7 @@ fn facts_inject_pair1_rows(
             retired: false,
             provider: survivor_module,
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
@@ -193,6 +194,7 @@ fn facts_inject_pair1_rows(
             retired: false,
             provider: rejected_module,
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
@@ -237,6 +239,7 @@ fn facts_inject_pair1_rows(
             retired: true,
             provider: survivor_module,
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );
@@ -391,6 +394,7 @@ fn facts_inject_pair2_rows(engine: &mut Engine) {
             retired: false,
             provider: module,
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );

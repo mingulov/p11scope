@@ -371,8 +371,9 @@ pub(crate) fn evidence_for(
     let some_unseen = unseen.total() > 0;
     let read_late = engine.pid_descendant_gaps_admitted();
     let (member_stop_attached, member_stop_unattached) = engine.member_stop_coverage();
+    let unseen_answers = engine.unseen_answers(reports);
     let mut interface_selection = if include_selection {
-        engine.interface_selection()
+        engine.interface_selection(&unseen_answers)
     } else {
         Default::default()
     };
@@ -595,6 +596,10 @@ pub(crate) fn evidence_for(
                 reason: render::METRICS_SHORT_LIVED_REASON.into(),
             },
         ));
+    }
+    // These reports have no word of their own for it.
+    if !include_selection && !unseen_answers.is_empty() {
+        push_discovery_unavailable(&mut ev);
     }
     ev.watched_late = render::watched_late(&ev, reports);
     ev.facts.counts_only = !include_selection;

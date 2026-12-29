@@ -537,7 +537,7 @@ jobs:
           else
             scripts/ci/run-tree-vng.sh "$RUNTREE_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
-          # The shared closed-set gate: the same 13 cells on every leg,
+          # The shared closed-set gate: the same 14 cells on every leg,
           # all exact-positive except two declared intermittent failures
           # (run-run-tree.sh EXPECTED_FAILURES): each may pass, or fail
           # only with one of its known signatures; any other failure or
@@ -571,6 +571,7 @@ jobs:
             --require privileged_run_tree_pause_never_stops_no_child_or_grandchild \
             --require privileged_run_tree_children_show_mechanisms_and_sessions \
             --require privileged_run_tree_library_touched_in_a_container_is_counted_on \
+            --require privileged_run_tree_a_list_that_only_a_forked_child_got_is_told \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/run-run-tree.sh \
             --known-failing-host "$kf_host"

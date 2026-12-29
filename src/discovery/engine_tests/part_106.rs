@@ -343,6 +343,7 @@ fn collected_graph_consume_disposes_every_view_owner() {
             retired: false,
             provider: plan::ModuleId(0),
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::OwnedOpen(generation),
         },
     );

@@ -239,5 +239,7 @@ pub(in crate::discovery::engine) struct SelectionBindingFact {
     pub(in crate::discovery::engine) retired: bool,
     pub(in crate::discovery::engine) provider: plan::ModuleId,
     pub(in crate::discovery::engine) observed: bool,
+    /// The calls that it saw return with CKR_OK.
+    pub(in crate::discovery::engine) answers: u64,
     pub(in crate::discovery::engine) coverage: SelectionCoverageState,
 }

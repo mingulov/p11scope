@@ -372,7 +372,7 @@ fn f_e21_gi_public_output_carries_no_raw_pointers() {
         "GI publication admits before privacy is assessed"
     );
     let selection_json =
-        serde_json::to_string(&gi_engine.interface_selection()).expect("selection serializes");
+        serde_json::to_string(&gi_engine.interface_selection(&Default::default())).expect("selection serializes");
     assert!(
         !canary_address_leaked(&selection_json, heap17.addr),
         "the selection projection carries no table address"

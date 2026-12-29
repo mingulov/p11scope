@@ -509,7 +509,7 @@ impl Engine {
                 version: result_version,
                 flags: record.interface_flags,
             };
-            self.observe_selection(binding.id);
+            self.observe_selection(binding.id, true);
             read_loss = matches!(result_name, SelectionNameClass::Unreadable)
                 || matches!(result_version, SelectionVersionClass::Unreadable);
             let assessed = (|| -> Result<Vec<LiveInventoryMatch>, ()> {
@@ -619,10 +619,10 @@ impl Engine {
             }
             result = Some(observed);
         } else if record.return_rv == 0 {
-            self.observe_selection(binding.id);
+            self.observe_selection(binding.id, true);
             read_loss = true;
         } else {
-            self.observe_selection(binding.id);
+            self.observe_selection(binding.id, false);
         }
 
         let authority_shape = request.name == SelectionNameClass::ExactStandard
@@ -896,6 +896,7 @@ impl Engine {
             retired: false,
             provider,
             observed: false,
+            answers: 0,
             coverage: SelectionCoverageState::Uncovered,
         })
     }

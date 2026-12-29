@@ -121,6 +121,10 @@ pub struct Evidence {
     /// makes the report partial only when this is not zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calls_behind_doubts: Option<completeness::RowDoubts>,
+    /// The sentence about calls that were made before the hooks were set,
+    /// in the words of the text. Absent when none are known to be possible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calls_before_hooks: Option<String>,
     pub in_flight_at_end: u64,
     /// Per-surface discovery provenance (walk outcome, acquisition status).
     /// A surface that was not fully walked or failed to acquire means

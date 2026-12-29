@@ -415,6 +415,7 @@ pub(crate) fn evidence_for(
         semantic_unverified_slots: plan.semantic_unverified_slot_count(),
         child_programs_not_included: engine.child_programs_not_included(),
         calls_behind_doubts: None,
+        calls_before_hooks: None,
         in_flight_at_end: crate::provider_sum::ProviderSum::of_rows(reports, &[]).in_flight,
         surfaces: plan.surfaces.clone(),
         vendor_interfaces: plan.vendor_interfaces,
@@ -610,6 +611,7 @@ pub(crate) fn evidence_for(
         || ev.discovery.module_ambiguous > 0;
     ev.calls_behind_doubts = doubted.then(|| render::completeness::RowDoubts::of(reports));
     ev.facts.members_not_held = engine.members_not_held();
+    ev.calls_before_hooks = render::early_calls_line(&ev);
     ev.verdict();
     ev
 }

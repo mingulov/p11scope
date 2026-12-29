@@ -3623,6 +3623,10 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False):
         require(seen is None or (type(seen) is int and seen > 0),
                 f"invalid child_programs_not_included: {seen!r}")
     # Present only when some row is in doubt.
+    if "calls_before_hooks" in evidence:
+        wanted.add("calls_before_hooks")
+        said = evidence["calls_before_hooks"]
+        require(isinstance(said, str) and said, f"invalid calls_before_hooks: {said!r}")
     if "calls_behind_doubts" in evidence:
         wanted.add("calls_behind_doubts")
         doubts = evidence["calls_behind_doubts"]

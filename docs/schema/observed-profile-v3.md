@@ -1500,6 +1500,9 @@ trace evidence object.
 - `child_programs_not_included` is present only when the process of `--pid`
   had child programs, which that scope leaves out: their number, or `null` when
   they ended too fast to be counted. It does not make the report `PARTIAL`.
+- `calls_before_hooks` is present when a program had a library mapped before
+  its hooks were set, or could use one before all its functions were hooked.
+  It holds the same sentences that the text report prints.
 - `calls_behind_doubts` is present when some row is in doubt:
   `unread_calls` (the arguments were not read), `aliased_calls` (the address
   has more than one name) and `shared_calls` (two provider files claim the

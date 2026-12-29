@@ -51,7 +51,7 @@ fn a_doubt_is_partial_only_when_it_can_cost_data() {
             "unverified",
             unverified,
             sign,
-            "not confirmed from a second source",
+            "names are unconfirmed",
         ),
         (
             "shared address",

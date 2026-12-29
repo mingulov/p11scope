@@ -26,7 +26,7 @@ fn installed(candidates: &[&str]) -> PathBuf {
 fn written(file: &Path, into: &Path) -> Manifest {
     let out = into.join("manifest.json");
     let run = Command::new("python3")
-        .arg("-I")
+        .args(["-I", "-S"])
         .arg(repo("scripts/p11scope-manifest.py"))
         .arg(file)
         .args(["--force", "-o"])

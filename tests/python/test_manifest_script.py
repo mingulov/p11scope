@@ -28,7 +28,7 @@ FIXTURE = ROOT / "tests" / "fixtures" / "manifest-getter" / "static_getter_app.c
 
 
 def run(*args):
-    return subprocess.run([sys.executable, "-I", str(HELPER), *map(str, args)],
+    return subprocess.run([sys.executable, "-I", "-S", str(HELPER), *map(str, args)],
                           capture_output=True, text=True, check=False)
 
 
@@ -224,6 +224,34 @@ int FC_Digest(void) { return 7; }
         self.assertIn("does not export it", result.stderr)
         self.assertFalse(target.exists())
 
+    def test_nothing_that_openssl_cnf_names_is_loaded(self):
+        # An OpenSSL "provider" of our own: loading it writes a file. It stands
+        # for any library that the system's openssl.cnf names, a PKCS#11 one
+        # too. Python's hashlib starts OpenSSL, which reads that file.
+        mark = self.out("loaded")
+        source = self.out("plug.c")
+        source.write_text(
+            "#include <fcntl.h>\n#include <unistd.h>\n"
+            "__attribute__((constructor)) static void mark(void)\n"
+            f'{{ close(open("{mark}", O_CREAT | O_WRONLY, 0644)); }}\n')
+        plug = self.out("plug.so")
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", plug, source], check=True)
+        config = self.out("openssl.cnf")
+        config.write_text("openssl_conf = init\n[init]\nproviders = list\n[list]\n"
+                          f"plug = one\n[one]\nmodule = {plug}\nactivate = 1\n")
+        library = self.library("victim.so")
+        hostile = {**os.environ, "OPENSSL_CONF": str(config)}
+        # The control: this configuration does reach Python's hashlib.
+        subprocess.run([sys.executable, "-I", "-c", "import hashlib"], env=hostile,
+                       capture_output=True, check=False)
+        self.assertTrue(mark.exists(), "the plug-in was not loaded even by hashlib")
+        mark.unlink()
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", str(HELPER), library, "-o", self.out("m.json")],
+            env=hostile, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(mark.exists(), "openssl.cnf made the script load a library")
+
     def test_it_refuses_to_start_where_a_planted_file_could_be_imported(self):
         folder = self.out("planted")
         folder.mkdir()
@@ -234,6 +262,11 @@ int FC_Digest(void) { return 7; }
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("python3 -I", result.stderr)
         self.assertNotIn("planted", result.stdout)
+        # Without -S the add-ons of the installation run first, and one of them
+        # can start OpenSSL before the script can stop it.
+        result = subprocess.run([sys.executable, "-I", str(HELPER), "--help"],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
 
     def test_files_that_cannot_be_named_or_read_end_without_a_traceback(self):
         short = self.out("short")
@@ -248,7 +281,7 @@ int FC_Digest(void) { return 7; }
         for file, says in ((short, "little-endian"), (other_processor, "processor type 8"),
                            (name, "UTF-8")):
             result = subprocess.run(
-                [sys.executable, "-I", str(HELPER), file, "-o", self.out("odd.json")],
+                [sys.executable, "-I", "-S", str(HELPER), file, "-o", self.out("odd.json")],
                 capture_output=True, check=False)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn(says.encode(), result.stderr)

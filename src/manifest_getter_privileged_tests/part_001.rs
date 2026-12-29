@@ -144,7 +144,7 @@ enum CellScope {
 /// keeps every one it names, else only those.
 fn getter_manifest(app: &Path, out: &Path, getters: &[&str]) -> Result<()> {
     let output = Command::new("python3")
-        .arg("-I")
+        .args(["-I", "-S"])
         .arg(repo("scripts/p11scope-manifest.py"))
         .arg(app)
         .arg("-o")

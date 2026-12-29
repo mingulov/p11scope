@@ -355,7 +355,7 @@ should not be installed, `scripts/p11scope-manifest.py` (one Python file, only
 reads) writes a manifest to use with `--manifest` on the observed machine:
 
 ```bash
-python3 -I p11scope-manifest.py -o libfoo.json ./libfoo.so:/usr/lib/libfoo.so
+python3 -I -S p11scope-manifest.py -o libfoo.json ./libfoo.so:/usr/lib/libfoo.so
 ```
 
 See [usage](usage.md#getter-only-manifests-providers-linked-into-a-program).

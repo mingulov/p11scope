@@ -377,7 +377,7 @@ fn privileged_a_call_through_two_places_counts_once() -> Result<()> {
         .arg(source("prog.c"))
         .arg("-ldl"))?;
     cc(Command::new("python3")
-        .arg("-I")
+        .args(["-I", "-S"])
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/p11scope-manifest.py"))
         .arg(&library)
         .arg("-o")

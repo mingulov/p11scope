@@ -640,7 +640,7 @@ manifest:
 
 ```bash
 # Only reads the file (and its debug file); loads and runs nothing.
-python3 -I scripts/p11scope-manifest.py /opt/app/bin/app -o app.json
+python3 -I -S scripts/p11scope-manifest.py /opt/app/bin/app -o app.json
 sudo p11scope profile --pid <PID> --manifest app.json \
   --duration 60 -o observed-profile.json
 ```
@@ -661,10 +661,11 @@ that name does contradict it: the report says that manifest and scan disagree.
 When the scan's table holds none of the places, the report says that the provider
 file is not confirmed from a second source.
 Run the script as shown; it
-refuses to start without `python3 -I`, so that no file beside it is imported.
+refuses to start without `python3 -I -S`, so that no file beside it and no
+add-on of Python is imported.
 For a file with no such symbol but the three getters, as here, it writes a
 getter-only manifest. The manifest can be made on another machine for the same
-file: `python3 -I p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
+file: `python3 -I -S p11scope-manifest.py -o m.json ./lib.so:/usr/lib/lib.so`
 reads `./lib.so` and names it `/usr/lib/lib.so`; several files and paths
 (`-d DIR`) give one manifest each. It exits 1 when a file has no PKCS#11
 function symbol and 2 on a usage or file error, and never replaces a file

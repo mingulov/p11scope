@@ -1,4 +1,4 @@
-#!/usr/bin/env -S python3 -I
+#!/usr/bin/env -S python3 -I -S
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 """Write p11scope manifests: where the PKCS#11 functions of a library are.
@@ -11,8 +11,8 @@ Read it before you run it.
   p11scope-manifest.py -o lib.json /usr/lib64/pkcs11/libsofthsm2.so
   p11scope-manifest.py -d out ./libfoo.so:/usr/lib/libfoo.so:/opt/app/libfoo.so
 
-Start it as shown, or with "python3 -I": it refuses to run otherwise, so that
-no file beside it can be imported in place of a part of Python.
+Start it as shown, or with "python3 -I -S": it refuses to run otherwise, so
+that no file beside it or among Python's add-ons can be imported.
 
 Each argument is FILE[:PATH...]. FILE is read here. PATH is where p11scope
 will find the same file (default: the full path of FILE). Every PATH gets a
@@ -35,14 +35,19 @@ Exit 0: written. 1: a file has no PKCS#11 function, nothing written.
 
 import sys
 
-if __name__ == "__main__" and not sys.flags.isolated:
-    sys.exit("p11scope-manifest: start it with python3 -I, or by its own path, so that "
-             "nothing beside it is imported:\n  python3 -I p11scope-manifest.py ...")
+if __name__ == "__main__" and not (sys.flags.isolated and sys.flags.no_site):
+    sys.exit("p11scope-manifest: start it with python3 -I -S, or by its own path, so that "
+             "nothing beside it is imported:\n  python3 -I -S p11scope-manifest.py ...")
+
+import os
+
+# hashlib starts OpenSSL, which loads whatever the system's openssl.cnf names, a
+# PKCS#11 provider too: point it at an empty file first.
+os.environ["OPENSSL_CONF"] = os.devnull
 
 import argparse
 import hashlib
 import json
-import os
 import stat
 import struct
 import zlib

@@ -195,13 +195,6 @@ impl Evidence {
         cause(o, "kept_hooks", !self.kept_hooks.is_empty());
         cause(
             o,
-            "used_before_hooks",
-            crate::render::verdict::early_causes(self)
-                .iter()
-                .any(|cause| matches!(cause, Cause::UsedBeforeHooks(_))),
-        );
-        cause(
-            o,
             "skipped",
             self.skipped
                 .iter()

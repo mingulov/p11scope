@@ -48,7 +48,7 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
 /// hooked. An unobserved window alone does not say the first, because it
 /// starts with the capture also for a file that an option names and a program
 /// loads later.
-pub(crate) fn early_causes(ev: &Evidence) -> Vec<Cause> {
+fn early_causes(ev: &Evidence) -> Vec<Cause> {
     let before = library_names(ev, |module| {
         module.mapped_at_start && has_window(module, UnobservedReason::PreAttach)
     });

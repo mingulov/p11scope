@@ -57,7 +57,7 @@ class ManifestInputTests(unittest.TestCase):
             provider, helper = (HARNESS['FilePin'](path) for path in paths[:2])
             manifest = None
             try:
-                document = dict(schema='p11scope-manifest/5', module_path=str(provider.path),
+                document = dict(schema='p11scope-manifest/6', module_path=str(provider.path),
                     objects=[dict(path=str(provider.path), identity=dict(sha256=provider.digest))])
                 paths[2].write_text(json.dumps(document))
                 manifest = HARNESS['FilePin'](paths[2])
@@ -100,7 +100,7 @@ class ManifestInputTests(unittest.TestCase):
                 provider, helper = (HARNESS['FilePin'](root / name) for name in ('provider.so', 'helper'))
                 manifests = []
                 try:
-                    document = dict(schema='p11scope-manifest/5', module_path=str(provider.path),
+                    document = dict(schema='p11scope-manifest/6', module_path=str(provider.path),
                         objects=[dict(path=str(provider.path), identity=dict(sha256=provider.digest))])
                     for name in ('first.json', 'second.json'):
                         path = root / name
@@ -126,7 +126,7 @@ class ManifestInputTests(unittest.TestCase):
                 (root / name).write_bytes(name.encode())
             provider, helper = (HARNESS['FilePin'](root / name) for name in ('provider.so', 'helper'))
             try:
-                document = dict(schema='p11scope-manifest/5', module_path=str(provider.path),
+                document = dict(schema='p11scope-manifest/6', module_path=str(provider.path),
                     objects=[dict(path=str(provider.path), identity=dict(sha256=provider.digest))])
                 for mutation in ('hash', 'path', 'duplicate', 'schema', 'shape', 'oversize'):
                     value = json.loads(json.dumps(document))

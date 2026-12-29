@@ -375,7 +375,7 @@ int FC_Digest(void) { return 7; }
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertEqual(other.read_text(), "mine")
         self.assertEqual(run(library, "-o", other, "--force").returncode, 0)
-        self.assertEqual(json.loads(other.read_text())["schema"], "p11scope-manifest/5")
+        self.assertEqual(json.loads(other.read_text())["schema"], "p11scope-manifest/6")
 
     def test_a_file_without_a_function_writes_nothing(self):
         plain = self.library("plain.so", source="int nothing(void) { return 1; }\n")
@@ -392,7 +392,7 @@ class GetterTests(Scratch):
         result = run(self.binary, "-o", target)
         self.assertEqual(result.returncode, 0, result.stderr)
         document = json.loads(target.read_text())
-        self.assertEqual(document["schema"], "p11scope-manifest/5")
+        self.assertEqual(document["schema"], "p11scope-manifest/6")
         self.assertEqual(document["surfaces"], [])
         self.assertEqual(document["interface_list"], {"status": "absent"})
         self.assertEqual(document["selection_evidence"]["acquisition"], "export_absent")

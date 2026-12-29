@@ -254,7 +254,7 @@ def validate(provider, document):
 def synthetic(provider):
     name, _, interface_status, surfaces = provider
     return {
-        "schema": "p11scope-manifest/5",
+        "schema": "p11scope-manifest/6",
         "module_path": f"/synthetic/{name}.so",
         "objects": [],
         "provenance_objects": [],

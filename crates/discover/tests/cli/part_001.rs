@@ -23,7 +23,7 @@ fn manifest_json_on_stdout() {
         .unwrap();
     assert!(out.status.success());
     let m: p11scope_discover::manifest::Manifest = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
     assert_eq!(m.surfaces[0].functions.len(), 68);
 }
 
@@ -120,7 +120,7 @@ fn o_writes_manifest_file() {
     assert!(Path::new(&outfile).exists());
     let contents = std::fs::read(&outfile).unwrap();
     let m: p11scope_discover::manifest::Manifest = serde_json::from_slice(&contents).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
 }
 
 #[test]
@@ -338,7 +338,7 @@ fn o_publishes_a_private_file_atomically() {
     assert!(out.status.success(), "{out:?}");
     let m: p11scope_discover::manifest::Manifest =
         serde_json::from_slice(&std::fs::read(&stale).unwrap()).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
     assert_eq!(
         std::fs::metadata(&stale).unwrap().permissions().mode() & 0o777,
         0o600
@@ -481,7 +481,7 @@ fn isolation_constructor_access_is_enforced_before_provider_load() {
         "file write was not fenced: {stderr}"
     );
     let m: p11scope_discover::manifest::Manifest = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
     let legacy = &m.surfaces[0];
     assert!(matches!(legacy.acquisition, Acquisition::Ok));
     assert!(matches!(legacy.walk, WalkOutcome::Full));
@@ -686,7 +686,7 @@ fn isolation_o_writes_through_the_fenced_output_directory() {
     assert!(String::from_utf8_lossy(&out.stdout).is_empty());
     let m: p11scope_discover::manifest::Manifest =
         serde_json::from_slice(&std::fs::read(&outfile).unwrap()).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
     assert_eq!(
         std::fs::metadata(&outfile).unwrap().permissions().mode() & 0o777,
         0o600

@@ -613,7 +613,7 @@ fn schema_identifiers_versioned_separately_from_product() {
 
     assert_eq!(inventory["object_observations"]["version"], 9);
     assert_eq!(OBSERVATIONS_VERSION, 9);
-    assert_eq!(p11scope_manifest::manifest::SCHEMA, "p11scope-manifest/5");
+    assert_eq!(p11scope_manifest::manifest::SCHEMA, "p11scope-manifest/6");
 
     // No schema identifier embeds the product version.
     let product = env!("CARGO_PKG_VERSION");

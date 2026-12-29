@@ -503,7 +503,7 @@ fn canonical_selection_table(id: u8) -> SelectionTable {
 fn manifest_v5_selection_matrix_is_exact() {
     let path = Path::new("/bin/true");
     let mut manifest = manifest_for(path);
-    manifest.schema = "p11scope-manifest/5".into();
+    manifest.schema = "p11scope-manifest/6".into();
     manifest.selection_evidence = queried_selection_matrix();
     assert!(
         p11scope::manifest_input::validate_structure(&manifest).is_empty(),
@@ -534,7 +534,7 @@ fn emitted_selection_fixtures_validate_as_v5_manifests() {
 fn selection_agreement_requires_readable_fields() {
     let path = Path::new("/bin/true");
     let mut base = manifest_for(path);
-    base.schema = "p11scope-manifest/5".into();
+    base.schema = "p11scope-manifest/6".into();
     base.interface_list = Acquisition::Ok;
     let mut interface = base.surfaces[0].clone();
     interface.source = SurfaceSource::Interface {

@@ -1,5 +1,5 @@
 {
-  "schema": "p11scope-manifest/5",
+  "schema": "p11scope-manifest/6",
   "module_path": "/usr/lib/softhsm/libsofthsm2.so",
   "objects": [
     {

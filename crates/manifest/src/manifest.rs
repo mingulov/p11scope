@@ -9,7 +9,7 @@
 use crate::identity::ObjectIdentity;
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "p11scope-manifest/5";
+pub const SCHEMA: &str = "p11scope-manifest/6";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -508,7 +508,7 @@ mod tests {
             getters: Vec::new(),
         };
         let json = serde_json::to_string_pretty(&m).unwrap();
-        assert!(json.contains("\"schema\": \"p11scope-manifest/5\""));
+        assert!(json.contains("\"schema\": \"p11scope-manifest/6\""));
         assert!(json.contains("\"sha256\": \"1111"));
         assert!(json.contains("\"status\": \"null_pointer\""));
         assert!(json.contains("\"classification\": \"exact_standard\""));

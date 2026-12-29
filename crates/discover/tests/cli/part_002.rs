@@ -360,7 +360,7 @@ fn isolation_output_directory_holding_only_the_target_is_accepted() {
     assert_eq!(run.status.code(), Some(0), "{run:?}");
     let m: p11scope_discover::manifest::Manifest =
         serde_json::from_slice(&std::fs::read(&outfile).unwrap()).unwrap();
-    assert_eq!(m.schema, "p11scope-manifest/5");
+    assert_eq!(m.schema, "p11scope-manifest/6");
     assert_eq!(
         std::fs::metadata(&outfile).unwrap().permissions().mode() & 0o777,
         0o600

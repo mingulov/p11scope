@@ -186,7 +186,7 @@ fn selection_helper_makes_exactly_ten_queries() {
     let provider = build_fixture(FixtureMode::Normal);
     let m = discover(&provider).unwrap();
     let json = serde_json::to_value(&m).unwrap();
-    assert_eq!(json["schema"], "p11scope-manifest/5");
+    assert_eq!(json["schema"], "p11scope-manifest/6");
     assert_eq!(json["selection_evidence"]["acquisition"], "queried");
     assert_eq!(
         json["selection_evidence"]["queries"]

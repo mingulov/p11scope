@@ -536,7 +536,7 @@ report format.
   [usage.md](usage.md#honest-claims).
 - The schema is `p11scope/observed-profile/v3` for `profile` and
   `p11scope/observed-profile/v3-metrics` for `metrics`, with optional
-  discovery input at `p11scope-manifest/5`, documented at
+  discovery input at `p11scope-manifest/6`, documented at
   [schema/observed-profile-v3.md](schema/observed-profile-v3.md).
   Schema ids are opaque exact dispatch keys; the major/minor spelling grants
   no compatibility.

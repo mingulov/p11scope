@@ -69,7 +69,7 @@ STALE = (
 KEEPERS = ("provider.conf", "stdout.log", "stderr.log", "tokens/keep")
 
 KRYOPTIC_MANIFEST = {
-    "schema": "p11scope-manifest/5",
+    "schema": "p11scope-manifest/6",
     "interface_list": {"status": "ok"},
     "surfaces": [
         {"source": {"kind": "legacy_function_list"},

@@ -372,7 +372,7 @@ fn helper_stdout_remains_manifest_json() {
     );
     let manifest: p11scope_discover::manifest::Manifest =
         serde_json::from_slice(&stdout.stdout).unwrap();
-    assert_eq!(manifest.schema, "p11scope-manifest/5");
+    assert_eq!(manifest.schema, "p11scope-manifest/6");
     assert!(!manifest.surfaces.is_empty());
     assert!(!stdout.stdout.contains(&0x1b));
     let notice = String::from_utf8(stdout.stderr).unwrap();

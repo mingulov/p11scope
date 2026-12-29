@@ -10,7 +10,7 @@ fn helper_failure_cross_fields_are_exact() {
     };
     let check = |failure, query_result, authority, selection_table, diagnostic: Option<&str>| {
         let mut manifest = manifest_for(Path::new("/bin/true"));
-        manifest.schema = "p11scope-manifest/5".into();
+        manifest.schema = "p11scope-manifest/6".into();
         manifest.selection_evidence = queried_selection_matrix();
         if let Some(table_id) = selection_table {
             manifest.selection_evidence.tables = vec![SelectionTable {
@@ -211,7 +211,7 @@ fn manifest_v4_is_rejected_precisely() {
     manifest.schema = "p11scope-manifest/4".into();
     let problems = p11scope::manifest_input::validate_structure(&manifest);
     assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("p11scope-manifest/5"));
+    assert!(problems[0].contains("p11scope-manifest/6"));
 }
 
 /// The `(device, inode)` a mapping of this file would show — the key every pin is

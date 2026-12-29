@@ -42,12 +42,12 @@ describing an old CI run as an exact-new-commit result.
   that report. No reader, field, test or document is kept for the old form.
 - The current identifiers are `p11scope/observed-profile/v3` and
   `p11scope/observed-profile/v3-metrics` (profile lanes),
-  `p11scope-manifest/5` (optional discovery input),
+  `p11scope-manifest/6` (optional discovery input),
   `p11scope/inventory/v1` and `p11scope/inventory-events/v1` (inventory),
   `p11scope/inventory-diff/v1` (offline comparison),
   `p11scope/inventory-diagnostics/v1` (diagnostics), and
   `p11scope/inspect/v1` / `p11scope/inspect-system/v1` (inspection). Each is
-  defined under [docs/schema](docs/schema) except `p11scope-manifest/5`,
+  defined under [docs/schema](docs/schema) except `p11scope-manifest/6`,
   whose contract is code in
   [crates/manifest/src/manifest.rs](crates/manifest/src/manifest.rs)
   (the `SCHEMA` constant and its writer).

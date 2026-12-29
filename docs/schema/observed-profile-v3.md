@@ -22,7 +22,7 @@ attachment and its maps are frozen, so the label describes kernel behavior
 rather than a userspace intention.
 
 A capture no longer needs a manifest at all: it discovers providers by reading
-the target's own mapped memory. `p11scope-manifest/4` remains a separate,
+the target's own mapped memory. `p11scope-manifest/6` remains a separate,
 **optional** discovery *input* schema produced by the offline helper
 `p11scope-discover`, for a provider whose table the scan cannot read. It keeps a
 GNU build-ID when present and the whole-file SHA-256 that the observer matches

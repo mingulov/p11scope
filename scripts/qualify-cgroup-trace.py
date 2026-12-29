@@ -606,7 +606,7 @@ def manifest_arguments(manifests, provider, helper, helper_revision):
         if not isinstance(document, dict):
             raise ValueError('manifest must be an object')
         objects = document.get('objects')
-        if (document.get('schema') != 'p11scope-manifest/5'
+        if (document.get('schema') != 'p11scope-manifest/6'
                 or document.get('module_path') != str(provider.path)
                 or not isinstance(objects, list) or len(objects) != 1
                 or not isinstance(objects[0], dict) or objects[0].get('path') != str(provider.path)

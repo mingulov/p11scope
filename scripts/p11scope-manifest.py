@@ -52,7 +52,7 @@ import stat
 import struct
 import zlib
 
-SCHEMA = "p11scope-manifest/5"
+SCHEMA = "p11scope-manifest/6"
 # The functions in the order of the PKCS#11 tables: 68 of version 2.x,
 # 24 more of 3.0, 12 more of 3.2.
 FUNCTIONS = ["C_" + name for name in """

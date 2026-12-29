@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! Manifest input hygiene: bounded read of `p11scope-manifest/5`
+//! Manifest input hygiene: bounded read of `p11scope-manifest/6`
 //! documents. Trusted operator input, validated before use.
 //! Structural validation lives in `p11scope_manifest::validate` and is
 //! re-exported here, so writer and reader check identical predicates.
@@ -95,7 +95,7 @@ mod tests {
     /// `fstat` and the read is refused, never parsed as a shorter document.
     #[test]
     fn a_manifest_that_changed_size_while_reading_is_refused() {
-        let document = br#"{"schema":"p11scope-manifest/5"}"#;
+        let document = br#"{"schema":"p11scope-manifest/6"}"#;
         assert_eq!(
             read_bounded(&document[..], document.len() as u64).unwrap(),
             document

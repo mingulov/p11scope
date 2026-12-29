@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Hostile manifest regression tests: oversize, truncated, extreme-valued
-//! and mutated `p11scope-manifest/5` documents must be refused before or
+//! and mutated `p11scope-manifest/6` documents must be refused before or
 //! during parsing, or validate only when structurally sound. Untrusted
 //! counts, ids and string lengths never drive unbounded work, and a
 //! malformed document never validates clean with invented structure.
@@ -172,6 +172,7 @@ fn wrong_schema_and_counts_are_named_problems() {
         json!("bogus"),
         json!(""),
         json!("p11scope-manifest/4"),
+        json!("p11scope-manifest/5"),
         json!(5),
     ] {
         let mut value = base.clone();
@@ -369,7 +370,7 @@ fn oversize_and_deeply_nested_documents_stay_bounded() {
     // Deep nesting refuses at the deserializer recursion limit, without a
     // stack overflow, at depths both sides of it.
     for depth in [129, 200, 10_000] {
-        let mut nested = String::from("{\"schema\":\"p11scope-manifest/5\",\"a\":");
+        let mut nested = String::from("{\"schema\":\"p11scope-manifest/6\",\"a\":");
         for _ in 0..depth {
             nested.push_str("{\"a\":");
         }

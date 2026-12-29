@@ -90,30 +90,6 @@ asuser() {
 pin() {
   python3 -I "$HERE/mapped-provider-pin.py" "$COPY"
 }
-register_owned_child() {
-  local candidate=$1 parent=$2 line rest
-  local -a observed_fields
-  [[ "$candidate" =~ ^[1-9][0-9]*$ ]] && [ ${#candidate} -le 20 ] && alive "$parent" || return 1
-  { IFS= read -r line < "/proc/$candidate/stat"; } 2>/dev/null || return 1
-  rest=${line##*) }; read -ra observed_fields <<< "$rest"
-  [ "${observed_fields[0]:-Z}" != Z ] && [ "${observed_fields[1]:-}" = "$parent" ] &&
-    [[ "${observed_fields[19]:-}" =~ ^[0-9]+$ ]] || return 1
-  CHILDREN[$candidate]=${observed_fields[19]}
-  alive "$parent" && alive "$candidate"
-}
-await_signal_child() {
-  local file=$1 parent=$2 candidate
-  CUSTODY_CHILD=''
-  for ((j=0;j<READY_TICKS;j++)); do
-    alive "$parent" || return 1
-    if [ -s "$file" ]; then
-      candidate=$(cat -- "$file")
-      if register_owned_child "$candidate" "$parent"; then CUSTODY_CHILD=$candidate; return 0; fi
-    fi
-    sleep 0.1
-  done
-  return 1
-}
 cleanup_all() {
   local pid
   for pid in "${!CHILDREN[@]}"; do terminate "$pid" || true; done

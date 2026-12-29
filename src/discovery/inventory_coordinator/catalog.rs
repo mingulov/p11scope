@@ -364,7 +364,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Names why a program that maps a watched file was not matched to it, if
     /// the sweep has no row about that. A missing proof on an overlay is over
     /// once a pass has looked at the program.
-    fn name_refused_match(
+    pub(super) fn name_refused_match(
         &mut self,
         catalog: &crate::inspect_system::Catalog,
         process: &crate::inspect_system::ProcessRecord,
@@ -390,7 +390,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             units: None,
         };
         if AttributionLoss::named_by(loss).is_some_and(|loss| !loss.fails_the_pass()) {
-            self.record_until_looked(row);
+            self.record_until_proven(row);
         } else {
             self.registry.record_gap(row);
         }

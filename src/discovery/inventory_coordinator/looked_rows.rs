@@ -9,15 +9,24 @@ use crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON;
 use crate::discovery::scan_pass::{LookedMembers, MappedFiles, MemberOutcome, MemberTask};
 use crate::inspect_system::MemberStatus;
 
+/// What is known of a filed row.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FiledRow {
+    /// The pass that filed it is still to be judged.
+    pub(super) new: bool,
+    /// It names a process that was not looked at. Another one names a process
+    /// that was, with a file that is not proven yet.
+    pub(super) not_looked_at: bool,
+}
+
 owned_state! {
     /// Whom the passes looked at, and the filed rows that say whom they did
     /// not. A row is remembered when it is filed, so taking it back needs no
     /// look at its words.
     pub(crate) struct LookedRows {
         looked: LookedMembers,
-        /// Every filed row a later look can take back, with whether the pass
-        /// that filed it is still to be judged.
-        filed: HashMap<RegistryGap, bool>,
+        /// Every filed row a later look can take back.
+        filed: HashMap<RegistryGap, FiledRow>,
         /// A process exited before any pass looked at it: its row stays, and
         /// so do the rows about the whole scope.
         exited_unseen: bool,
@@ -46,7 +55,8 @@ impl LookedRows {
 
     /// The processes that a row names as not looked at.
     pub(crate) fn named_pids(&self) -> Vec<u32> {
-        self.filed.keys().filter_map(|row| row.pid).collect()
+        let not_looked_at = self.filed.iter().filter(|(_, filed)| filed.not_looked_at);
+        not_looked_at.filter_map(|(row, _)| row.pid).collect()
     }
 
     pub(crate) fn all_looked(&self) -> bool {
@@ -58,14 +68,24 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Files a row of the pass being applied that goes once what it names has
     /// been looked at: the process of its pid, or without a pid everybody.
     pub(super) fn record_until_looked(&mut self, row: RegistryGap) {
-        self.looked_rows.filed.insert(row.clone(), true);
-        self.registry.record_gap(row);
+        self.file_row(row, true, true);
     }
 
     /// The same for a row filed after the pass was judged: the next pass may
     /// already take it back.
     pub(super) fn record_until_next_look(&mut self, row: RegistryGap) {
-        self.looked_rows.filed.insert(row.clone(), false);
+        self.file_row(row, false, true);
+    }
+
+    /// The same for a process that was looked at, but one of its files is not
+    /// proven yet. What it runs later can still be a program that nobody read.
+    pub(super) fn record_until_proven(&mut self, row: RegistryGap) {
+        self.file_row(row, true, false);
+    }
+
+    fn file_row(&mut self, row: RegistryGap, new: bool, not_looked_at: bool) {
+        let filed = FiledRow { new, not_looked_at };
+        self.looked_rows.filed.insert(row.clone(), filed);
         self.registry.record_gap(row);
     }
 
@@ -154,10 +174,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // this pass reach it with the commit.
         if filed.len() > self.registry.gaps().len() {
             let held: HashSet<&RegistryGap> = self.registry.gaps().iter().collect();
-            filed.retain(|row, new| *new || held.contains(row));
+            filed.retain(|row, filed| filed.new || held.contains(row));
         }
-        filed.retain(|row, new| {
-            let new = std::mem::take(new);
+        filed.retain(|row, filed| {
+            let new = std::mem::take(&mut filed.new);
             let Some(pid) = row.pid else {
                 if !new {
                     scope.push(row.clone());

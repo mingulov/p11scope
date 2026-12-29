@@ -369,18 +369,42 @@ fn a_process_with_a_row_of_its_own_is_not_counted_again() {
     let me = std::process::id();
     let mut scene = Scene::system();
     scene.read((10, 20), &[1]);
-    let row = RegistryGap {
+    scene.0.record_until_next_look(row_about(me));
+    scene.exec(me, 25);
+    assert_eq!(scene.stop(&[1, me]), Unseen::default());
+}
+
+fn row_about(pid: u32) -> RegistryGap {
+    RegistryGap {
         caller: None,
         module: None,
-        pid: Some(me),
-        subject: "not looked at yet".into(),
+        pid: Some(pid),
+        subject: "a row about this process".into(),
         reason: "test".into(),
         budget: None,
         units: None,
+    }
+}
+
+/// A process was read, and which file it has below a container is not proven.
+/// That row says nothing about the program that it starts in its place.
+#[test]
+fn a_program_after_one_with_an_unproven_file_is_named() {
+    let me = std::process::id();
+    let mut scene = Scene::system();
+    scene.read((10, 20), &[1, me]);
+    let pins = crate::discovery::identity::PinnedObjects::empty();
+    let mut catalog = super::tests::capture_catalog(&pins, &[], me, None);
+    catalog.processes[0].status = MemberStatus::NotSelected {
+        loss: Some("overlay_kernel_unavailable: no kernel proof covered it".into()),
     };
-    scene.0.looked_rows.filed.insert(row, false);
+    (scene.0).name_refused_match(&catalog, &catalog.processes[0], None);
+    assert!(
+        (scene.0.registry.gaps().iter()).any(|row| row.pid == Some(me)),
+        "the row is there"
+    );
     scene.exec(me, 25);
-    assert_eq!(scene.stop(&[1, me]), Unseen::default());
+    assert_eq!(scene.stop(&[1, me]), Unseen::new(&[], &[me], 0));
 }
 
 /// p11scope forks helpers to learn what the kernel can do. They are no

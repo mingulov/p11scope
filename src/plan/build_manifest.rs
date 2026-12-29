@@ -186,6 +186,7 @@ pub(super) fn lower_manifest<'m>(
             Resolution::NonFileBacked => skip("non-file-backed".into()),
             Resolution::Unmapped => skip("unmapped".into()),
             Resolution::UnusableFile { reason, .. } => skip(reason.clone()),
+            Resolution::NoSymbol => skip("no symbol of this name".into()),
         }
     };
     for surface in &m.surfaces {
@@ -284,6 +285,7 @@ pub(super) fn lower_manifest<'m>(
                 Resolution::NonFileBacked => Some("non-file-backed".into()),
                 Resolution::Unmapped => Some("unmapped".into()),
                 Resolution::UnusableFile { reason, .. } => Some(reason.clone()),
+                Resolution::NoSymbol => Some("no symbol of this name".into()),
             };
             if let Some(reason) = reason {
                 selection_gaps.push(Skipped {

@@ -14,6 +14,8 @@ pub(super) struct CaptureHistory {
     pub(super) surfaces: BTreeMap<SurfaceOccurrence, plan::SurfaceSummary>,
     pub(super) tables: BTreeMap<TableOccurrence, plan::TableSummary>,
     pub(super) skips: BTreeMap<DecodedOccurrence, Skipped>,
+    /// Which of these rows only say that a manifest has no place for a name.
+    pub(super) nameless: BTreeSet<DecodedOccurrence>,
     /// Which of these rows are there only until a process shows the rest of a
     /// table.
     pub(super) open_in_files: OpenInFiles,
@@ -242,4 +244,23 @@ pub(super) fn selection_tables_from_claims(
             ))
         })
         .collect()
+}
+
+impl CaptureHistory {
+    /// Keeps the row of a function of a manifest that could not be hooked. Only
+    /// its resolution says whether the manifest merely has no place for it.
+    pub(super) fn note_manifest_skip(
+        &mut self,
+        key: DecodedOccurrence,
+        resolution: &p11scope_manifest::manifest::Resolution,
+        skipped: Skipped,
+    ) {
+        if matches!(
+            resolution,
+            p11scope_manifest::manifest::Resolution::NoSymbol
+        ) {
+            self.nameless.insert(key.clone());
+        }
+        self.skips.entry(key).or_insert(skipped);
+    }
 }

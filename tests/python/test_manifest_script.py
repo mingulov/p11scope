@@ -158,7 +158,7 @@ class FunctionTests(Scratch):
         self.assertEqual(len({f["name"] for f in records}), 104)
         self.assertEqual(len(records), 104 + sum(len(v) - 1 for v in expected.values()))
         missing = next(f for f in records if f["name"] == "C_Digest")
-        self.assertEqual(missing["resolution"]["status"], "unusable_file")
+        self.assertEqual(missing["resolution"], {"status": "no_symbol"})
         self.assertNotIn("getters", document)
 
     def test_every_name_under_every_prefix_is_written(self):

@@ -149,6 +149,7 @@ pub(in crate::discovery::engine) fn manifest_function_skip(
         Resolution::NonFileBacked => "non-file-backed".into(),
         Resolution::Unmapped => "unmapped".into(),
         Resolution::UnusableFile { reason, .. } => reason.clone(),
+        Resolution::NoSymbol => "no symbol of this name".into(),
     };
     Some(Skipped {
         subject: name.into(),

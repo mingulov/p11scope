@@ -276,7 +276,8 @@ fn validate_getters(m: &Manifest, object_ids: &BTreeSet<u32>, problems: &mut Vec
 /// The records of a surface from symbols: each name is a standard function, each
 /// place is named once, and a name is not both found and not found.
 fn validate_places(records: &[FunctionRecord], problems: &mut Vec<String>) {
-    let (mut places, mut found, mut missing) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut places, mut found, mut unusable) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let mut nameless = BTreeSet::new();
     for record in records {
         let name = record.name.as_str();
         if function_id(name).is_none() {
@@ -290,13 +291,17 @@ fn validate_places(records: &[FunctionRecord], problems: &mut Vec<String>) {
                 found.insert(name);
                 places.insert((name, object, file_offset))
             }
-            _ => missing.insert(name),
+            Resolution::NoSymbol => nameless.insert(name),
+            _ => unusable.insert(name),
         };
         if !new {
             problems.push(format!("{name} names one place twice"));
         }
     }
-    for name in found.intersection(&missing) {
+    for name in nameless
+        .iter()
+        .filter(|n| found.contains(*n) || unusable.contains(*n))
+    {
         problems.push(format!("{name} is both found and not found"));
     }
 }
@@ -569,6 +574,14 @@ pub fn validate_structure(m: &Manifest) -> Vec<String> {
             {
                 problems.push(format!(
                     "{} refers to missing object id {object}",
+                    function.name
+                ));
+            }
+            if matches!(function.resolution, Resolution::NoSymbol)
+                && !matches!(surface.source, SurfaceSource::Symbols)
+            {
+                problems.push(format!(
+                    "{} has no symbol, which only a surface from symbols says",
                     function.name
                 ));
             }

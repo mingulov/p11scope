@@ -206,6 +206,10 @@ pub(super) fn validate_selection_table(
                 "selection function {} refers to missing object {}",
                 function.name, object
             )),
+            Resolution::NoSymbol => problems.push(format!(
+                "selection function {} has no symbol, which only a surface from symbols says",
+                function.name
+            )),
             Resolution::UnusableFile { reason, path_hex } => {
                 bounded(
                     "selection unusable-file reason",

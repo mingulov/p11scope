@@ -512,7 +512,7 @@ impl CaptureFacts {
                         &function.name,
                         &function.resolution,
                     ) {
-                        history.skips.entry(key).or_insert(skipped);
+                        history.note_manifest_skip(key, &function.resolution, skipped);
                     }
                 }
             }
@@ -686,23 +686,23 @@ impl CaptureFacts {
         let history = self.visible_history();
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
-        // A manifest without the place of a function says it is missing, unless
-        // something else of the same library gave it a probe: the table that the
-        // scan read, or another manifest.
-        let found: BTreeSet<(plan::ModuleId, &str)> = history
-            .decoded
+        // A manifest with no place for a name is no gap when the function has a
+        // probe from something else: the scan's table or another manifest.
+        let planned: BTreeSet<(plan::ModuleId, &str)> = plan
+            .slots
             .iter()
-            .filter_map(|occurrence| match occurrence {
-                DecodedOccurrence::Target { module, name, .. } => Some((*module, name.as_ref())),
-                _ => None,
+            .filter(|slot| plan.is_active(slot.index))
+            .flat_map(|slot| {
+                (slot.module_ids.iter())
+                    .flat_map(|module| slot.names.iter().map(|name| (*module, name.as_str())))
             })
             .collect();
         let skipped: Vec<Skipped> = history
             .skips
             .iter()
             .filter(|(occurrence, skip)| {
-                !matches!(occurrence, DecodedOccurrence::ManifestFunction { module, .. }
-                    if found.contains(&(*module, skip.subject.as_str())))
+                !(history.nameless.contains(occurrence)
+                    && planned.contains(&(occurrence.module(), skip.subject.as_str())))
             })
             .map(|(_, skip)| skip)
             .chain(history.losses.values())

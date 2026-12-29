@@ -243,7 +243,7 @@ def refuse_contradiction(elf, debug):
 
 
 def find_places(elf, debug):
-    """{function: [file offsets]} and {function: why none was written}."""
+    """{function: [file offsets]} and {function: why a place of it cannot be used}."""
     addresses, exported = {}, {}
     for source in [elf, *debug]:
         for symbol, address, is_exported, _ in source.symbols():
@@ -265,8 +265,6 @@ def find_places(elf, debug):
                 found.append(offset)
         if found:
             places[function] = found
-        else:
-            why.setdefault(function, "no symbol of this name")
     return places, why
 
 
@@ -284,9 +282,11 @@ def surfaces_for(places, why, path):
         for offset in places.get(function, ()):
             records.append({"name": function, "resolution": {
                 "status": "resolved", "object": 0, "file_offset": offset}})
-        if function not in places:
+        if function in why:
             records.append({"name": function, "resolution": {
                 "status": "unusable_file", "reason": why[function], "path_hex": path_hex}})
+        elif function not in places:
+            records.append({"name": function, "resolution": {"status": "no_symbol"}})
     return [{"source": {"kind": "symbols"}, "acquisition": {"status": "ok"}, "version": None,
              "walk": {"status": "full"}, "functions": records}]
 
@@ -344,9 +344,12 @@ def describe(path, places, why):
               "will read the tables that these return while it runs.", file=sys.stderr)
         wanted = GETTERS
     missing = [f for f in wanted if f not in places]
-    for reason in sorted({why[f] for f in missing}):
-        names = ", ".join(f for f in missing if why[f] == reason)
-        print(f"{path}: not found ({reason}): {names}", file=sys.stderr)
+    absent = ", ".join(f for f in missing if f not in why)
+    if absent:
+        print(f"{path}: not found (no symbol of this name): {absent}", file=sys.stderr)
+    for reason in sorted(set(why.values())):
+        names = ", ".join(f for f in why if why[f] == reason)
+        print(f"{path}: cannot use a place ({reason}): {names}", file=sys.stderr)
 
 
 def output_paths(args, documents):

@@ -383,6 +383,9 @@ pub enum Resolution {
         reason: String,
         path_hex: String,
     },
+    /// The manifest knows no place for this name (surface from symbols only):
+    /// no gap when the function is hooked through something else.
+    NoSymbol,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -235,51 +235,55 @@ fn a_function_found_elsewhere_is_not_skipped() {
     }
     let (_provider, mut engine, _, mut loader) = e07_planted();
     loader.rescan(&mut engine);
-    let pins = engine.publish.pinned.clone();
-    let key = pins
-        .pinned()
-        .find_map(|pin| pins.owned_timing_key(pin.id))
-        .expect("a pinned file with a digest");
-    let (library, other) = (plan::ModuleId(900), plan::ModuleId(901));
+    let mut plan = engine.publish.plan.clone();
+    let slot = (plan.slots.iter())
+        .find(|slot| plan.is_active(slot.index) && !slot.names.is_empty())
+        .expect("a planned hook")
+        .clone();
+    let (library, hooked) = (slot.module_ids[0], slot.names[0].clone());
+    let other = plan::ModuleId(library.0 + 900);
+    let (nameless, unusable) = (
+        Resolution::NoSymbol,
+        Resolution::UnusableFile {
+            reason: "the place cannot be used".into(),
+            path_hex: String::new(),
+        },
+    );
     let mut facts = CaptureFacts::default();
-    facts.history.decoded.insert(DecodedOccurrence::Target {
-        module: library,
-        name: "C_Sign".into(),
-        object: Arc::new(key),
-        file_offset: 0x10,
-        occurrence: 0,
-    });
-    for (function, (module, name)) in
-        [(library, "C_Sign"), (library, "C_Verify"), (other, "C_Sign")]
-            .into_iter()
-            .enumerate()
-    {
-        facts.history.skips.insert(
+    let rows = [
+        // No place in the manifest, hooked from elsewhere: no gap.
+        (library, hooked.as_str(), &nameless),
+        // Another place of the same name, known and not usable: a gap.
+        (library, hooked.as_str(), &unusable),
+        // Nothing hooks these two.
+        (library, "C_NotHooked", &nameless),
+        (other, hooked.as_str(), &nameless),
+    ];
+    for (function, (module, name, resolution)) in rows.into_iter().enumerate() {
+        facts.history.note_manifest_skip(
             DecodedOccurrence::ManifestFunction {
                 module,
                 manifest: 0,
                 surface: 0,
                 function,
             },
+            resolution,
             Skipped {
                 subject: name.into(),
-                reason: format!("no symbol of this name ({function})"),
+                reason: format!("row {function}"),
             },
         );
     }
-    let mut plan = engine.publish.plan.clone();
-    facts.apply_to_plan(&mut plan);
-    let left: Vec<_> = plan
-        .skipped
-        .iter()
-        .map(|skip| (skip.subject.as_str(), skip.reason.as_str()))
-        .collect();
+    let left = |facts: &mut CaptureFacts, plan: &mut plan::AttachPlan| -> Vec<String> {
+        facts.apply_to_plan(plan);
+        plan.skipped.iter().map(|skip| skip.reason.clone()).collect()
+    };
+    assert_eq!(left(&mut facts, &mut plan), ["row 1", "row 2", "row 3"]);
+    // Refused later, it has no hook any more: the gap is back.
+    plan.slots.clear();
     assert_eq!(
-        left,
-        [
-            ("C_Verify", "no symbol of this name (1)"),
-            ("C_Sign", "no symbol of this name (2)")
-        ]
+        left(&mut facts, &mut plan),
+        ["row 0", "row 1", "row 2", "row 3"]
     );
 }
 

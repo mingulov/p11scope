@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
-# Shared parts of the key-operation cells (key-operations-*.sh). Source it
+# Shared parts of the key-operation and nest-verify cells
+# (key-operations-*.sh, nest-verify-keysize.sh). Source it
 # from the repository root, after scripts/lib.sh, with KEYOPS_NAME set to
 # the cell's name. The caller defines the variables the functions read
 # (OUTDIR, PROVIDER, the timeouts) before it calls them.

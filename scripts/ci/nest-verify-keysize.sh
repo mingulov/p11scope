@@ -66,6 +66,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD
 . scripts/lib.sh
+KEYOPS_NAME=nest-verify-keysize
+# shellcheck source=scripts/ci/key-operations-lib.sh
+. scripts/ci/key-operations-lib.sh
 
 LOCK=${LOCK:-/var/tmp/p11scope-ws-tmp/privileged.lock}
 READY_TIMEOUT_S=${READY_TIMEOUT_S:-600}
@@ -79,23 +82,8 @@ N_DRIVERS=${N_DRIVERS:-3}
 DRIVER_SETTLE_MS=${DRIVER_SETTLE_MS:-2000}
 N_VERIFY=${N_VERIFY:-3}
 DRIVER_POST_MS=${DRIVER_POST_MS:-500}
-SEAL_LINE="p11scope: semantic lane ready"
 SELFTEST=${NESTVK_SELFTEST_NO_PRIV:-0}
 UNSEEN_DRIVERS=${NESTVK_UNSEEN_DRIVERS:-refuse}
-
-is_positive_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    [ "$1" -gt 0 ]
-}
-
-is_non_negative_int() {
-    case $1 in ''|*[!0-9]*) return 1 ;; esac
-    return 0
-}
-
-say() { echo "nest-verify-keysize: $*"; }
-die() { echo "nest-verify-keysize: harness error: $*" >&2; exit 2; }
-missing() { echo "nest-verify-keysize: missing prerequisite: $*" >&2; exit 77; }
 
 if [ "${1-}" = "--self-test" ]; then
     observer_control_self_test nest-verify-keysize
@@ -141,18 +129,6 @@ cleanup() {
 }
 . scripts/cleanup-traps.sh
 
-row() {
-    python3 -I - "$OUTDIR/results.jsonl" "$1" "$2" "$3" "$4" <<'EOF' || die "results write failed"
-import json, sys
-path, cell, passed, qual, detail = sys.argv[1:6]
-row = {"cell": cell, "pass": passed == "1",
-       "qualification": qual, "detail": detail}
-with open(path, "a", encoding="utf-8") as handle:
-    handle.write(json.dumps(row) + "\n")
-print(json.dumps(row))
-EOF
-}
-
 if [ "$SELFTEST" != 1 ]; then
     command -v gcc >/dev/null || missing "gcc"
     command -v flock >/dev/null || missing "flock"
@@ -197,19 +173,6 @@ say "drivers: $N_DRIVERS verify-per-driver: $N_VERIFY"
 SUDO="sudo -n"
 if [ "$SELFTEST" = 1 ] || [ "$(id -u)" = 0 ]; then SUDO=""; fi
 
-wait_for_line() {
-    end=$(( $(date +%s) + $3 ))
-    while ! grep -Fq "$2" "$1" 2>/dev/null; do
-        if [ -n "$OBSERVER_PID" ] && ! pid_alive "$OBSERVER_PID"; then
-            echo "observer died before [$2]" >&2
-            return 1
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { echo "never saw [$2] within $3s" >&2; return 1; }
-        sleep 0.2
-    done
-    return 0
-}
-
 # Finished scan passes so far, from the observer's own progress lines.
 passes_done() {
     grep -c '^p11scope: pass [0-9]*: [0-9]* scanned (' "$1" 2>/dev/null || true
@@ -226,25 +189,6 @@ wait_for_later_pass() {
         sleep 0.2
     done
     return 0
-}
-
-start_seed() {
-    "$GATED" "$PROVIDER" 0 0 "$1/gate-never" \
-        > "$1/seed.log" 2>&1 &
-    SEED_PID=$!
-    end=$(( $(date +%s) + 60 ))
-    while ! grep -q "^READY" "$1/seed.log" 2>/dev/null; do
-        kill -0 "$SEED_PID" 2>/dev/null || { echo "seed died" >&2; return 1; }
-        [ "$(date +%s)" -lt "$end" ] || { echo "seed never READY" >&2; return 1; }
-        sleep 0.05
-    done
-    return 0
-}
-
-stop_seed() {
-    [ -z "$SEED_PID" ] || kill -TERM "$SEED_PID" 2>/dev/null || true
-    [ -z "$SEED_PID" ] || wait "$SEED_PID" 2>/dev/null || true
-    SEED_PID=
 }
 
 dir=$WORK/run

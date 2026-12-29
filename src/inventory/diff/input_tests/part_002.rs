@@ -160,7 +160,7 @@ fn regular_symlink_preserves_open_descriptor() {
     std::os::unix::fs::symlink(&path, &alias).unwrap();
     let loaded = read_inventory(&alias).unwrap();
     let original = loaded.source.metadata().unwrap();
-    assert_eq!(loaded.snapshot.scope, "pid:4242");
+    assert_eq!(loaded.content.scope, "pid:4242");
     fs::remove_file(&path).unwrap();
     fs::write(&path, b"replacement").unwrap();
     assert_ne!((original.dev(), original.ino()), {

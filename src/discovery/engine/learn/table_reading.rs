@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::discovery::engine::rewritten_files::{doubled_pause, maps_deadline, pin_maps};
+use crate::discovery::identity::kernel_key::are_apart;
 
 const SECOND: u64 = 1_000_000_000;
 /// Processes remembered for one file.
@@ -164,18 +165,19 @@ impl UnreadTable {
     }
 }
 
-/// What a scan told of the table of a learned file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a scan told of the table of a learned file. Of two files under one key
+/// the later answer counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ReadTable {
-    /// It leads to functions that neither the exports nor the file's own
-    /// tables name.
-    Beyond,
     /// All its functions are known.
     Known,
     /// The same, but the file has functions that only its tables name, and no
     /// program was seen receiving a table. It can be another one, on the heap,
     /// where no scan finds it.
     NotReturned,
+    /// It leads to functions that neither the exports nor the file's own
+    /// tables name.
+    Beyond,
 }
 
 /// Whether a process maps a file.
@@ -253,41 +255,57 @@ impl Engine {
         self.owe_table(key, identity, &BTreeSet::new());
     }
 
-    /// Where the exported functions of the staged file `key` start.
-    pub(super) fn proved_exports(&self, key: ObjectKey) -> BTreeSet<u64> {
+    /// The exported functions of the staged file. A changed copy is another file
+    /// under the same key.
+    fn proved_functions(&self, key: ObjectKey, path: &str) -> impl Iterator<Item = &(String, u64)> {
+        let own = self.inputs.kernel_file(key, path);
         let staged = self.inputs.prearm_input().into_iter();
         let inputs = staged.flat_map(|staged| &staged.inputs);
         inputs
-            .filter(|input| input.key == key)
-            .flat_map(|input| input.proved.iter().map(|(_, offset)| *offset))
-            .collect()
+            .filter(move |input| input.key == key)
+            .filter(move |input| !are_apart(self.inputs.kernel_file(key, &input.path), own))
+            .flat_map(|input| &input.proved)
+    }
+
+    /// Where the exported functions of the staged file start.
+    pub(super) fn proved_exports(&self, key: ObjectKey, path: &str) -> BTreeSet<u64> {
+        let proved = self.proved_functions(key, path);
+        proved.map(|(_, offset)| *offset).collect()
     }
 
     /// Whether the staged file `key` exports all functions that a provider of
     /// its version has.
     pub(in crate::discovery::engine) fn exports_every_function(&self, key: ObjectKey) -> bool {
-        let staged = self.inputs.prearm_input().into_iter();
-        let inputs = staged.flat_map(|staged| &staged.inputs);
-        let exported: BTreeSet<&str> = inputs
-            .filter(|input| input.key == key)
-            .flat_map(|input| input.proved.iter().map(|(name, _)| name.as_ref()))
-            .collect();
-        crate::render::standard_functions(&exported).all(|name| exported.contains(name))
+        let mut paths = self.inputs.staged_paths(key).peekable();
+        paths.peek().is_some()
+            && paths.all(|path| {
+                let proved = self.proved_functions(key, path);
+                let exported: BTreeSet<&str> = proved.map(|(name, _)| name.as_str()).collect();
+                crate::render::standard_functions(&exported).all(|name| exported.contains(name))
+            })
     }
 
-    /// `None` while no scan has read the table of `key`.
+    /// `None` while no scan has read the table of `key`. A library and its
+    /// changed copy have one key: then the tables of both are to be read.
     fn read_table(&self, key: ObjectKey) -> Option<ReadTable> {
+        let paths = self.inputs.staged_paths(key);
+        let read: Option<Vec<_>> = paths
+            .map(|path| self.read_table_of_file(key, path))
+            .collect();
+        read?
+            .into_iter()
+            .max()
+            .or_else(|| self.read_table_of_file(key, ""))
+    }
+
+    fn read_table_of_file(&self, key: ObjectKey, path: &str) -> Option<ReadTable> {
         let modules = self.publish.modules();
-        // Several processes can have the file; it is one object all the same.
-        let planned: BTreeSet<_> = modules.iter().map(|module| module.object).collect();
-        let planned: Vec<_> = planned.into_iter().collect();
-        let pins = self.publish.pinned();
-        let file = pins
-            .resolve_exact_note_target(key, &planned)
-            .or_else(|| pins.resolve_split_note_target(key, &planned))?;
-        let mut known = self.proved_exports(key);
+        let planned = modules.iter().map(|module| module.object);
+        let file = self.object_of_file(key, path, planned.collect())?;
+        let mut known = self.proved_exports(key, path);
         let exported = known.len();
-        let from_file = self.learn.tables_read_from_file(key);
+        let own = self.inputs.kernel_file(key, path);
+        let from_file = (self.learn).tables_read_from_file(&self.inputs, key, own);
         known.extend(from_file.flat_map(|table| table.entries.iter().map(|it| it.file_offset)));
         // The file may tell more as long as it is searched.
         let only_in_tables = known.len() > exported || self.learn.is_searched(key);
@@ -380,6 +398,17 @@ impl Engine {
         Some(read)
     }
 
+    /// Whether tables were read from each of the staged files with this key.
+    fn every_file_has_a_table(&self, key: ObjectKey) -> bool {
+        let mut paths = self.inputs.staged_paths(key).peekable();
+        paths.peek().is_some()
+            && paths.all(|path| {
+                let file = self.inputs.kernel_file(key, path);
+                let mut tables = (self.learn).tables_read_from_file(&self.inputs, key, file);
+                tables.next().is_some()
+            })
+    }
+
     /// The capture ends: a table that was never read is a gap, and so is one
     /// that no program was seen receiving.
     pub(super) fn name_unread_tables(&mut self) {
@@ -388,7 +417,7 @@ impl Engine {
             self.settle_read_table(key);
         }
         for key in std::mem::take(&mut self.learn.unread_tables).into_keys() {
-            if self.learn.tables_read_from_file(key).next().is_some() {
+            if self.every_file_has_a_table(key) {
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
                     crate::render::LEARNED_TABLE_FILE_ONLY_REASON,

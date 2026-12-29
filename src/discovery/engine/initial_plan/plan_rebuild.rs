@@ -582,7 +582,9 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         };
         // Also those of a table that a process showed: the plan has them from
         // there.
-        let tables = (discovered.learn).tables_read_from_file(module.scanned.key);
+        let file = pinned.kernel_file(module.object);
+        let tables =
+            (discovered.learn).tables_read_from_file(&discovered.inputs, module.scanned.key, file);
         for entry in tables.flat_map(|table| &table.entries) {
             let key = plan::AttachKey {
                 object: module.object,

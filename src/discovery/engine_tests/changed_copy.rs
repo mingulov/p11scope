@@ -437,3 +437,58 @@ fn a_touch_between_the_opening_and_the_reading_of_the_times_is_noticed() {
     assert_eq!(stats.attached_resumes, 1, "{stats:?}");
     assert!(!files_the_first_use_row(&lab.engine));
 }
+
+/// The library and its copy have one number and can have other bytes. What is
+/// known of the table of one says nothing of the other.
+#[test]
+fn the_tables_of_a_library_and_of_its_copy_are_kept_apart() {
+    let mut lab = InAContainer::new();
+    lab.load(1);
+    lab.pass(2);
+    lab.touch();
+    lab.load(10);
+    lab.pass(11);
+    lab.pass(12);
+    lab.assert_both_are_hooked();
+    let engine = &mut lab.engine;
+    let staged = engine.inputs.prearm_input.as_ref().unwrap();
+    let key = staged.inputs[0].key;
+    let paths: Vec<_> = staged.inputs.iter().map(|it| it.path.clone()).collect();
+    assert_eq!(engine.learn.run_modules().len(), 2, "both files were read");
+    assert!(
+        engine.table_of_file_is_planned(key),
+        "each has its own hooks"
+    );
+
+    // A process showed the table of the one, then that of the other as well.
+    let from_files = engine.publish.modules.clone();
+    assert_eq!(from_files.len(), 2);
+    for (shown, owed) in [(1, true), (2, false)] {
+        let mut modules = from_files.clone();
+        for module in &from_files[..shown] {
+            let mut by_process = module.clone();
+            by_process.scanned.mount_namespace.inode = 1;
+            modules.push(by_process);
+        }
+        engine.publish.modules = modules;
+        engine.learn.unread_tables.clear();
+        engine.owe_table_for_test(key, (key.inode, 0));
+        assert_eq!(!engine.learn.unread_tables.is_empty(), owed, "{shown}");
+    }
+
+    // The bytes of the copy are others: one function is at another place.
+    let modules = &mut engine.learn.run_learned_modules;
+    let copy = modules.iter_mut().find(|it| it.path == paths[1]).unwrap();
+    copy.tables[0].entries[0].file_offset += 1;
+    let first_of = |path: &str| -> Vec<u64> {
+        let file = engine.inputs.kernel_file(key, path);
+        let tables = engine
+            .learn
+            .tables_read_from_file(&engine.inputs, key, file);
+        tables.map(|table| table.entries[0].file_offset).collect()
+    };
+    let [before, after] = [&paths[0], &paths[1]].map(|path| first_of(path));
+    assert_eq!((before.len(), after.len()), (1, 1));
+    assert_eq!(after[0], before[0] + 1);
+    assert!(!engine.table_of_file_is_planned(key));
+}

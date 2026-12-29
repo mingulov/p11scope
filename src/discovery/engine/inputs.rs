@@ -258,6 +258,17 @@ impl CaptureInputs {
         pins.kernel_file(pins.id_for_prearm(key, path)?)
     }
 
+    /// The paths of the staged files with this key.
+    pub(in crate::discovery::engine) fn staged_paths(
+        &self,
+        key: ObjectKey,
+    ) -> impl Iterator<Item = &str> {
+        let staged = self.prearm_input.iter().flat_map(|input| &input.inputs);
+        staged
+            .filter(move |entry| !is_forgotten(entry) && entry.key == key)
+            .map(|entry| entry.path.as_str())
+    }
+
     /// Whether this file is staged already. `any_path` ignores the spelling of
     /// its path. A changed copy is another file under the same key.
     pub(in crate::discovery::engine) fn is_staged(

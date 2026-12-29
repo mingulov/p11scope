@@ -7,7 +7,7 @@
 //! process is still looked at: only that shows a table made at run time.
 
 use super::*;
-use crate::discovery::identity::kernel_key::are_apart;
+use crate::discovery::identity::kernel_key::{KernelFile, are_apart};
 use crate::discovery::scan::{EarlyEnd, FileTableSearch};
 
 /// The time that the search takes from one tick, after a step at least.
@@ -63,14 +63,18 @@ impl LearnState {
         self.file_searches.len()
     }
 
-    /// The tables that were read from the file `key` itself.
+    /// The tables that were read from the file `key` itself. A changed copy is
+    /// another file under the same key: `file` says which of them is meant.
     pub(in crate::discovery::engine) fn tables_read_from_file(
         &self,
+        inputs: &CaptureInputs,
         key: ObjectKey,
+        file: Option<KernelFile>,
     ) -> impl Iterator<Item = &ScannedTable> {
         let modules = self.run_learned_modules.iter();
         modules
             .filter(move |module| module.key == key && module.is_read_from_file())
+            .filter(move |module| !are_apart(inputs.kernel_file(key, &module.path), file))
             .flat_map(|module| &module.tables)
     }
 }
@@ -199,14 +203,32 @@ impl Engine {
         self.learn.file_searches = searches;
     }
 
-    /// Where the file `key` has functions that are in the plan now.
-    fn hooked_places(&self, key: ObjectKey) -> Vec<u64> {
-        let plan = self.publish.plan();
-        let planned: Vec<_> = plan.modules.iter().map(|module| module.object).collect();
+    /// Which of the objects `among` is the staged file.
+    pub(super) fn object_of_file(
+        &self,
+        key: ObjectKey,
+        path: &str,
+        among: BTreeSet<PinnedObjectId>,
+    ) -> Option<PinnedObjectId> {
+        // Several processes can have the file; it is one object all the same.
+        let planned: Vec<_> = among.into_iter().collect();
         let pins = self.publish.pinned();
-        let file = pins
+        let own = self.inputs.kernel_file(key, path);
+        let only = pins
             .resolve_exact_note_target(key, &planned)
             .or_else(|| pins.resolve_split_note_target(key, &planned));
+        only.filter(|id| !are_apart(pins.kernel_file(*id), own))
+            .or_else(|| {
+                let staged = pins.id_for_prearm(key, path)?;
+                planned.contains(&staged).then_some(staged)
+            })
+    }
+
+    /// Where the staged file has functions that are in the plan now.
+    fn hooked_places(&self, key: ObjectKey, path: &str) -> Vec<u64> {
+        let plan = self.publish.plan();
+        let planned = plan.modules.iter().map(|module| module.object);
+        let file = self.object_of_file(key, path, planned.collect());
         let slots = plan.slots.iter();
         slots
             .filter(|slot| Some(slot.object) == file && plan.is_active(slot.index))
@@ -217,14 +239,14 @@ impl Engine {
     /// Whether every function that the tables in the file `key` name is in
     /// the plan.
     pub(in crate::discovery::engine) fn table_of_file_is_planned(&self, key: ObjectKey) -> bool {
-        let mut entries = (self.learn.tables_read_from_file(key))
-            .flat_map(|table| &table.entries)
-            .peekable();
-        if entries.peek().is_none() {
-            return true;
-        }
-        let hooked: BTreeSet<u64> = self.hooked_places(key).into_iter().collect();
-        entries.all(|entry| hooked.contains(&entry.file_offset))
+        let modules = self.learn.run_learned_modules.iter();
+        let mut read = modules.filter(|it| it.key == key && it.is_read_from_file());
+        read.all(|module| {
+            let hooked = self.hooked_places(key, &module.path);
+            let hooked: BTreeSet<u64> = hooked.into_iter().collect();
+            let mut entries = module.tables.iter().flat_map(|table| &table.entries);
+            entries.all(|entry| hooked.contains(&entry.file_offset))
+        })
     }
 
     /// Says whether the search of `waiting` is at its end.
@@ -270,8 +292,8 @@ impl Engine {
             );
         }
         // A scan can have hooked the table before.
-        let mut hooked = self.proved_exports(key);
-        hooked.extend(self.hooked_places(key));
+        let mut hooked = self.proved_exports(key, path);
+        hooked.extend(self.hooked_places(key, path));
         let mut entries = module.tables.iter().flat_map(|table| &table.entries);
         if waiting.late && entries.any(|entry| !hooked.contains(&entry.file_offset)) {
             self.name_unread_table(key);

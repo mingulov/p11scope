@@ -45,22 +45,22 @@ pub(super) const NOT_INSISTED_ON: &[&str] = &[
     "observation.semantic_capture.hook_misses",
 ];
 
-fn schema(text: &str) -> Value {
+fn parsed(text: &str) -> Value {
     serde_json::from_str(text).expect("the embedded schema is JSON")
 }
-static INVENTORY: LazyLock<Value> = LazyLock::new(|| {
-    schema(include_str!(
+pub(super) static INVENTORY: LazyLock<Value> = LazyLock::new(|| {
+    parsed(include_str!(
         "../../../docs/schema/inventory-v1.schema.json"
     ))
 });
 // The key section has its own, fuller contract.
-static OBJECTS: LazyLock<Value> = LazyLock::new(|| {
-    schema(include_str!(
+pub(super) static OBJECTS: LazyLock<Value> = LazyLock::new(|| {
+    parsed(include_str!(
         "../../../docs/schema/inventory-v1-object-observations.schema.json"
     ))
 });
-static PROFILE: LazyLock<Value> = LazyLock::new(|| {
-    schema(include_str!(
+pub(super) static PROFILE: LazyLock<Value> = LazyLock::new(|| {
+    parsed(include_str!(
         "../../../docs/schema/observed-profile-v3.schema.json"
     ))
 });
@@ -86,8 +86,8 @@ fn check(root: &Value, value: &Value, at: &str) -> Result<()> {
     Ok(())
 }
 
-struct Walk<'a> {
-    root: &'a Value,
+pub(super) struct Walk<'a> {
+    pub(super) root: &'a Value,
 }
 impl Walk<'_> {
     /// The path of the first required part of `value` that `schema` does not
@@ -168,7 +168,7 @@ impl Walk<'_> {
     }
 
     /// Whether an alternative is meant for a value of this type.
-    fn fits(&self, schema: &Value, value: &Value) -> bool {
+    pub(super) fn fits(&self, schema: &Value, value: &Value) -> bool {
         let kind = match value {
             Value::Null => "null",
             Value::Bool(_) => "boolean",
@@ -185,7 +185,7 @@ impl Walk<'_> {
     }
 
     /// The conditions the schemas use: `required`, `properties` and `const`.
-    fn holds(&self, condition: &Value, value: &Value) -> bool {
+    pub(super) fn holds(&self, condition: &Value, value: &Value) -> bool {
         if condition
             .get("const")
             .is_some_and(|expected| expected != value)

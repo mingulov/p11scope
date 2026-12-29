@@ -145,7 +145,7 @@ fn cbom_pqc_key_types_keep_established_names() {
             "encoded_bytes": 100, "allocation_refused": false, "refusal_reason": "none"
         }
     });
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let projection = parse_input(&whole(document)).unwrap();
     assert_eq!(projection.keys.len(), 3);
     let document = super::render::render_json(&projection);
     for (object, name) in [(0, "ml_kem"), (1, "ml_dsa"), (2, "slh_dsa")] {

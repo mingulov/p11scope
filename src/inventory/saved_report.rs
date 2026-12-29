@@ -26,6 +26,9 @@ use crate::render::{
 
 #[path = "saved_report/bounded.rs"]
 mod bounded;
+#[cfg(test)]
+#[path = "saved_report/fill.rs"]
+mod fill;
 #[path = "saved_report/inventory.rs"]
 mod inventory;
 #[path = "saved_report/object.rs"]
@@ -45,6 +48,8 @@ pub(crate) use bounded::{
     DEFAULT_INPUT_BYTES, DEFAULT_INPUT_DEPTH, DEFAULT_INPUT_NODES, DEFAULT_INPUT_ROWS,
     DEFAULT_INPUT_STRING_BYTES, InputLimits,
 };
+#[cfg(test)]
+pub(crate) use fill::complete;
 // The rows it hands out.
 pub(crate) use types::{
     Admission, Budgets, Caller, Clock, Coverage, DepartedIdentity, DepartedUse, Edge, Entries,

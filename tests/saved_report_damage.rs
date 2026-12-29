@@ -71,6 +71,7 @@ fn a_profile_row_with_a_wrong_count_is_refused() {
     let good: Value = serde_json::from_slice(PROFILE).unwrap();
     for field in ["errors", "calls", "mechanism"] {
         let mut document = good.clone();
+        document["mechanisms"] = serde_json::json!([{"mechanism": 1, "calls": 1, "errors": 0}]);
         document["mechanisms"][0][field] = "0".into();
         let expected = format!("root.mechanisms[0].{field}: expected u64");
         refused(field, &document, false, &expected);

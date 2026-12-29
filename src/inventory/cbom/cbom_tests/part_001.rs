@@ -181,6 +181,12 @@ fn edge(caller: &str, module: &str, mechanisms: Option<Vec<Value>>) -> Value {
 
 /// The rows a test writes, with what every saved inventory states besides
 /// them, as the shipped fixture has it.
+/// The document with every required part that a test does not spell out.
+fn whole(mut document: Value) -> Vec<u8> {
+    crate::inventory::saved_report::complete(&mut document);
+    serde_json::to_vec(&document).unwrap()
+}
+
 fn complete_inventory(mut document: Value) -> Vec<u8> {
     let shipped: Value = serde_json::from_slice(include_bytes!(
         "../../../../tests/fixtures/inventory-diff/scan-current.json"
@@ -195,7 +201,7 @@ fn complete_inventory(mut document: Value) -> Vec<u8> {
     document["pid_namespace"] = shipped["pid_namespace"].clone();
     document["observation"]["native_witnesses"] =
         shipped["observation"]["native_witnesses"].clone();
-    serde_json::to_vec(&document).unwrap()
+    whole(document)
 }
 
 fn inventory_document(callers: Vec<Value>, modules: Vec<Value>, edges: Vec<Value>) -> Vec<u8> {
@@ -314,7 +320,7 @@ fn projection_reads_semantic_edges_when_summaries_withhold() {
             "coverage": {"lossy": false, "reasons": []}
         }
     ]);
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let projection = parse_input(&whole(document)).unwrap();
     assert_eq!(projection.mechanisms.len(), 1);
     assert_eq!(projection.mechanisms[0].name.as_deref(), Some("CKM_SHA256"));
     assert_eq!(projection.mechanisms[0].calls, 4);
@@ -334,7 +340,8 @@ fn metadata_block(class: Option<u64>, key_type: Option<u64>, len: Option<u64>) -
         "token": slot(Some(0)),
         "value_len": slot(len),
         "modulus_bits": slot(None),
-        "ec_params": {"status": "unknown", "value": null}
+        "ec_params": {"status": "unknown", "value": null},
+        "parameter_set": {"status": "unknown", "value": null}
     })
 }
 
@@ -430,7 +437,7 @@ fn projection_maps_keys_from_established_facts_only() {
             "encoded_bytes": 100, "allocation_refused": false, "refusal_reason": "none"
         }
     });
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let projection = parse_input(&whole(document)).unwrap();
     // The data object and the requested-only object are skipped; the
     // metadata-less object with a proved key use is kept as unknown.
     assert_eq!(projection.keys.len(), 2);
@@ -454,7 +461,7 @@ fn projection_maps_keys_from_established_facts_only() {
 
 #[test]
 fn projection_accepts_profile_mechanisms_and_modules() {
-    let bytes = serde_json::to_vec(&json!({
+    let bytes = whole(json!({
         "schema": "p11scope/observed-profile/v3",
         "capture": {
             "mode": "profile",
@@ -472,8 +479,7 @@ fn projection_accepts_profile_mechanisms_and_modules() {
              "registered": true, "ops": ["encrypt"], "calls": 5, "errors": 0}
         ],
         "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
-    }))
-    .unwrap();
+    }));
     let projection = parse_input(&bytes).unwrap();
     assert!(projection.applications.is_empty());
     assert!(projection.keys.is_empty());
@@ -489,10 +495,11 @@ fn projection_accepts_profile_mechanisms_and_modules() {
 /// unknown)", never the doubled "(scope unknown scope)".
 #[test]
 fn concise_head_names_an_unknown_scope_once() {
-    let bytes = serde_json::to_vec(&json!({
+    let bytes = whole(json!({
         "schema": "p11scope/observed-profile/v3",
         "capture": {
             "mode": "profile",
+            "scope": "other",
             "start": "2026-11-07T00:00:00Z",
             "end": "2026-11-07T00:01:00Z",
             "modules": [
@@ -504,12 +511,11 @@ fn concise_head_names_an_unknown_scope_once() {
         "functions": [],
         "mechanisms": [],
         "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
-    }))
-    .unwrap();
+    }));
     let projection = parse_input(&bytes).unwrap();
     assert!(
         projection.scope_note.is_none(),
-        "the fixture carries no scope"
+        "the fixture declares no known scope"
     );
     let mut output = Vec::new();
     super::render::render_concise(&projection, &mut output).unwrap();
@@ -749,7 +755,7 @@ fn synthetic_v3_with_scope(scope: Option<Value>) -> Vec<u8> {
     if let Some(scope) = scope {
         capture["scope"] = scope;
     }
-    serde_json::to_vec(&json!({
+    whole(json!({
         "schema": "p11scope/observed-profile/v3",
         "capture": capture,
         "evidence": {"completeness": "PARTIAL"},
@@ -757,5 +763,4 @@ fn synthetic_v3_with_scope(scope: Option<Value>) -> Vec<u8> {
         "mechanisms": [],
         "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
     }))
-    .unwrap()
 }

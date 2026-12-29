@@ -175,7 +175,7 @@ fn projection_takes_every_auxiliary_row() {
         ],
         "unknown_key_operations": []
     });
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let projection = parse_input(&whole(document)).unwrap();
     // Every valid row landed.
     assert_eq!(projection.tokens.len(), 1);
     assert_eq!(projection.mechanisms.len(), 1);

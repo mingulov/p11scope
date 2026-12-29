@@ -432,45 +432,36 @@ fn scan_fixture_without_crypto_stays_honest() {
 #[test]
 fn profile_input_projects_mechanisms_without_names() {
     let dir = tempfile::tempdir().unwrap();
-    let profile = json!({
-        "schema": "p11scope/observed-profile/v3",
-        "capture": {
-            "mode": "profile",
-            "modules": [
-                {
-                    "path": "/usr/lib/softhsm/libsofthsm2.so",
-                    "dev": [8, 1],
-                    "ino": 500,
-                    "sha256": "aaaa".repeat(16),
-                    "build_id": null
-                }
-            ]
+    // A whole report, with the rows that this test is about.
+    let mut profile: Value = serde_json::from_slice(PROFILE_FIXTURE).unwrap();
+    profile["capture"]["modules"] = json!([
+        {
+            "path": "/usr/lib/softhsm/libsofthsm2.so",
+            "dev": [8, 1],
+            "ino": 500,
+            "sha256": "aaaa".repeat(16),
+            "build_id": null
+        }
+    ]);
+    profile["mechanisms"] = json!([
+        {
+            "mechanism": 4231,
+            "mechanism_hex": "0x1087",
+            "registered": true,
+            "ops": ["encrypt"],
+            "calls": 10,
+            "errors": 0
         },
-        "evidence": {},
-        "functions": [],
-        "mechanisms": [
-            {
-                "mechanism": 4231,
-                "mechanism_hex": "0x1087",
-                "registered": true,
-                "ops": ["encrypt"],
-                "calls": 10,
-                "errors": 0
-            },
-            {
-                "mechanism": 2147483649u64,
-                "mechanism_hex": "0x80000001",
-                "registered": false,
-                "ops": [],
-                "calls": 1,
-                "errors": 1
-            }
-        ],
-        "sessions": {},
-        "logins": {},
-        "templates": {"operations": []},
-        "cgroups": []
-    });
+        {
+            "mechanism": 2147483649u64,
+            "mechanism_hex": "0x80000001",
+            "registered": false,
+            "ops": [],
+            "calls": 1,
+            "errors": 1
+        }
+    ]);
+    assert_valid_v3(&profile, "profile with mechanisms");
     let input = write_input(
         dir.path(),
         "profile.json",

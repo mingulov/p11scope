@@ -1,15 +1,4 @@
 
-/// A v3 document whose capture section is missing entirely.
-fn synthetic_v3_without_capture() -> Vec<u8> {
-    serde_json::to_vec(&json!({
-        "schema": "p11scope/observed-profile/v3",
-        "evidence": {"completeness": "PARTIAL"},
-        "functions": [],
-        "mechanisms": []
-    }))
-    .unwrap()
-}
-
 fn json_property(document: &Value, name: &str) -> Option<String> {
     document["metadata"]["properties"]
         .as_array()
@@ -144,7 +133,6 @@ fn profile_scope_twins_differ_only_in_scope() {
 #[test]
 fn profile_undeclared_scope_stays_unknown_in_every_sink() {
     let cells: Vec<(&str, Vec<u8>)> = vec![
-        ("v3-absent", synthetic_v3_with_scope(None)),
         ("v3-empty", synthetic_v3_with_scope(Some(json!("")))),
         ("v3-forged", synthetic_v3_with_scope(Some(json!("forged")))),
         (
@@ -161,7 +149,6 @@ fn profile_undeclared_scope_stays_unknown_in_every_sink() {
             "v3-controls",
             synthetic_v3_with_scope(Some(json!("pid\x1b[31m"))),
         ),
-        ("v3-no-capture", synthetic_v3_without_capture()),
     ];
     // Every cell runs even when an earlier one leaks, so one run
     // names each undeclared shape the boundary mishandles.

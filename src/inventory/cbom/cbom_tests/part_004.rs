@@ -53,7 +53,7 @@ fn cbom_folded_key_instance_stays_named_but_unjoinable() {
          "reason": null, "first_seen_ns": 110, "last_seen_ns": 190}
     ]);
     live["object_observations"] = observations.clone();
-    let live = parse_input(&serde_json::to_vec(&live).unwrap()).unwrap();
+    let live = parse_input(&whole(live)).unwrap();
     assert_eq!(live.object_observations, "populated");
     assert_eq!(live.keys.len(), 1);
     assert_eq!(live.unknowns.keys_unjoinable, 0);
@@ -87,7 +87,7 @@ fn cbom_folded_key_instance_stays_named_but_unjoinable() {
     ))
     .unwrap();
     folded["object_observations"] = observations;
-    let folded = parse_input(&serde_json::to_vec(&folded).unwrap()).unwrap();
+    let folded = parse_input(&whole(folded)).unwrap();
     assert_eq!(folded.object_observations, "populated");
     assert_eq!(folded.keys.len(), 1);
     assert_eq!(
@@ -341,7 +341,7 @@ fn keymeta_document() -> Vec<u8> {
             "refusal_reason": "none"
         }
     });
-    serde_json::to_vec(&document).unwrap()
+    whole(document)
 }
 
 /// K4: `creation_success` facts qualify as established (promotion
@@ -472,7 +472,7 @@ fn cbom_folded_instance_rejoins_key_to_provider_and_application() {
          "reason": null, "first_seen_ns": 110, "last_seen_ns": 190}
     ]);
     control["object_observations"] = folded_key_observations();
-    let control = parse_input(&serde_json::to_vec(&control).unwrap()).unwrap();
+    let control = parse_input(&whole(control)).unwrap();
     assert!(control.dependencies.contains(&(
         "p11scope:key:0".to_string(),
         "p11scope:module:0".to_string()
@@ -506,7 +506,7 @@ fn cbom_folded_instance_rejoins_key_to_provider_and_application() {
     ))
     .unwrap();
     folded["object_observations"] = folded_key_observations();
-    let folded = parse_input(&serde_json::to_vec(&folded).unwrap()).unwrap();
+    let folded = parse_input(&whole(folded)).unwrap();
     assert!(folded.dependencies.contains(&(
         "p11scope:key:0".to_string(),
         "p11scope:module:0".to_string()
@@ -546,7 +546,7 @@ fn cbom_folded_instance_of_a_live_caller_takes_the_application_of_its_row() {
     ))
     .unwrap();
     document["object_observations"] = folded_key_observations();
-    let projection = parse_input(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let projection = parse_input(&whole(document)).unwrap();
     let driver = projection
         .applications
         .iter()
@@ -727,7 +727,7 @@ fn cbom_out_write_failure_saves_the_document_to_recovery() {
 }
 
 fn profile_v3_document(mechanisms: Value) -> Vec<u8> {
-    serde_json::to_vec(&json!({
+    whole(json!({
         "schema": "p11scope/observed-profile/v3",
         "capture": {
             "mode": "profile",
@@ -743,7 +743,6 @@ fn profile_v3_document(mechanisms: Value) -> Vec<u8> {
         "mechanisms": mechanisms,
         "sessions": {}, "logins": {}, "templates": {"operations": []}, "cgroups": []
     }))
-    .unwrap()
 }
 
 /// 139-F1 twin: profile-v3 mechanism rows carry their display name;

@@ -3423,8 +3423,10 @@ and the report stays `COMPLETE`:
 
 `inventory` says `coverage: complete` or `coverage: partial` by the same rule,
 and gives the same note for `--pid`. It can say `partial` for a program that
-ended during the capture, where `profile` says `complete`: its gap rows are
-listed in the report.
+ended during the capture, where `profile` says `complete`: `inventory` finds
+libraries by looking at the program about once a second, so it cannot tell
+whether the program loaded another one between the last look and its end
+(`scan pass produced no observation`).
 
 Discovery normally scans the target's mapped memory. An optional `--manifest`
 is explicit operator attestation of exact accepted function-name/offset claims,

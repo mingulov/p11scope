@@ -43,6 +43,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
+- `inventory` no longer reports a gap because a program ended: its counts are
+  read after its end, and a count that no row takes is still named. The weaker
+  way to tell programs apart (`exact image authority unavailable`) is a note
+  where calls are counted.
+- The profile report JSON holds the sentence about calls made before the hooks
+  were set (`evidence.calls_before_hooks`), in the words of the text.
 - All commands now decide in one place whether a library file is one that is
   hooked already. When the kernel cannot tell, `profile`, `trace` and `run` keep
   the hooks they have, name the other file, and read its programs again: this

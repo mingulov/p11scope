@@ -16,8 +16,8 @@ mod notes;
 mod reasons;
 mod skip_rows;
 pub(crate) use library_gaps::{
-    OUT_OF_REACH_START, add_library_gaps, early_calls_line, joined_names, out_of_reach_advice,
-    out_of_reach_line, standard_functions, unheld_children_line,
+    OUT_OF_REACH_START, add_library_gaps, early_calls_line, early_causes, joined_names,
+    out_of_reach_advice, out_of_reach_line, standard_functions, unheld_children_line,
 };
 pub(in crate::render) use library_gaps::{is_partly_watched, says_what_may_be_missing};
 pub(crate) use module_gaps::watched_late;

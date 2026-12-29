@@ -522,6 +522,7 @@ pub(super) fn cause_fragments(
                 "load could not be paused (collected unpaused)",
                 "loads could not be paused (collected unpaused)",
             ),
+            "used_before_hooks" => "a library was used before it was hooked".to_string(),
             "loader_discovery" => {
                 if let Some(folded) = backstop_fold_fragment.take() {
                     fragments.push(folded);

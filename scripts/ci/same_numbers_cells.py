@@ -51,12 +51,13 @@ SETS = {"quick": tuple(cell for cell in MATRIX if cell in _QUICK),
         "full": MATRIX}
 
 
-def tables_not_compared(scene, command):
+def tables_may_be_missing(scene, command):
     """inventory reads a process's key and mechanism tables some time after
     the calls, so the rows of a process image that ends while the program
     goes on (the first image of exec, a forked or shell child) are there or
-    not as the timing falls (R3). Those two kinds of number are not compared
-    in such a cell; its calls, programs and sessions are."""
+    not as the timing falls (R3). In such a cell each of the two tables may
+    be missing those rows as a whole, or be missing altogether; rows that
+    are there must be equal."""
     if not command.startswith("inventory"):
         return False
     return scene == "exec" or (scene in ("fork", "shell")

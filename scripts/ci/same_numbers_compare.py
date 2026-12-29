@@ -29,7 +29,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from same_numbers_cells import (  # noqa: E402
-    COMMANDS, MATRIX, SETS, tables_not_compared)
+    COMMANDS, MATRIX, SETS, tables_may_be_missing)
 
 SCHEMA = "p11scope/known-differences/v1"
 ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
@@ -80,8 +80,16 @@ def call_numbers(calls, errors):
     return numbers
 
 
-def truth(path, command):
-    """What the driver did, as the numbers one command is to print."""
+def surviving_image(lines):
+    """(pid, exec count) of the image that reaches the end of the scene."""
+    first = lines[0].split()[1]
+    return first, sum(line.split()[1::2] == [first, "exec"]
+                      for line in lines)
+
+
+def truth(path, command, image=None):
+    """What the driver did, as the numbers one command is to print. With
+    image, only what that one process image did."""
     attached = command not in ("run", "metrics")
     # --pid is that process: what its children call is not asked of it.
     only_first = command.endswith("-pid")
@@ -106,6 +114,8 @@ def truth(path, command):
             execs[pid] += 1
         first = first or pid
         if only_first and pid != first:
+            continue
+        if image is not None and (pid, execs[pid]) != image:
             continue
         # An attached command starts after the getter call that loads the
         # library; the driver marks what came before that as "pre".
@@ -328,8 +338,39 @@ def read_report(folder, meta, state):
     return profile_numbers(report, meta, state)
 
 
-def differences(folder, state):
-    """{number: value the command printed} where it is not the driver's."""
+def missing_tables(folder, meta, want, got):
+    """Take the rows of the R3 tables that are not there out of want, and
+    say which table lacked what."""
+    lines = (folder / "work" / "truth.txt").read_text(
+        encoding="utf-8").splitlines()
+    survivor = truth(folder / "work" / "truth.txt", meta["command"],
+                     surviving_image(lines))
+    notes = {}
+    for table in ("key", "mechanism"):
+        def rows(numbers):
+            return {name: value for name, value in numbers.items()
+                    if name.startswith(table + " ")
+                    and name != "mechanism tables"}
+        have, full, alive = rows(got), rows(want), rows(survivor)
+        if have == full:
+            continue
+        if not have:
+            notes[table] = "all rows"
+        elif have == alive:
+            notes[table] = "the rows of the ended image"
+        else:
+            continue  # in part, or another number: compared as usual
+        for name in full:
+            del want[name]
+        want.update(have)
+        if table == "mechanism" and not have:
+            got.pop("mechanism tables", None)
+    return notes
+
+
+def differences(folder, state, notes=None):
+    """{number: value the command printed} where it is not the driver's.
+    notes, a dict, takes the tables that R3 let be missing."""
     meta = json.loads((folder / "cell.json").read_text(encoding="utf-8"))
     if meta["error"]:
         raise Damaged(meta["error"])
@@ -338,6 +379,10 @@ def differences(folder, state):
             raise Damaged(f"{key} {meta[key]}")
     want = truth(folder / "work" / "truth.txt", meta["command"])
     got, kinds = read_report(folder, meta, state)
+    if tables_may_be_missing(meta["scene"], meta["command"]):
+        missed = missing_tables(folder, meta, want, got)
+        if notes is not None:
+            notes.update(missed)
     # A number that the command cannot print at all is one difference of
     # its own, not one per row.
     absent = {"key and session tables": ("key", "sessions"),
@@ -348,9 +393,6 @@ def differences(folder, state):
     # total says it once.
     if got.get("calls") == 0 and want.get("calls"):
         skipped.add("per-function")
-    if tables_not_compared(meta["scene"], meta["command"]):
-        skipped |= {"key", "mechanism"}
-        del absent["mechanism tables"]
     result = {}
     for name in set(want) | set(got):
         kind = name.split()[0]
@@ -384,13 +426,14 @@ def load_known(path):
                 raise Damaged(f"{cell} {name}: a number or a word is wanted")
             if name in known[cell]:
                 raise Damaged(f"{cell} {name} is listed twice")
-            known[cell][name] = value
+            known[cell][name] = (row["issue"], value)
     return known
 
 
 def judge(found, listed):
     """The problems of one cell: unlisted differences and stale entries."""
     problems = []
+    listed = {name: value for name, (_, value) in listed.items()}
     for name in sorted(set(found) | set(listed)):
         if name not in listed:
             problems.append(f"{name} is {found[name]}, not the driver's")
@@ -403,8 +446,9 @@ def judge(found, listed):
     return problems
 
 
-def compare(out, known, matrix):
-    """(results rows, {cell: differences}) for the cells of the matrix."""
+def compare(out, known, matrix, missed=None):
+    """(results rows, {cell: differences}) for the cells of the matrix.
+    missed, a dict, takes {cell: {table: what R3 let be missing}}."""
     state = out.resolve() / "state"
     rows, found = [], {}
     extra = sorted(set(known) - set(MATRIX))
@@ -412,10 +456,15 @@ def compare(out, known, matrix):
         name = "same-numbers-" + "-".join(cell)
         folder = out / "cells" / ".".join(cell)
         try:
-            found[cell] = differences(folder, state)
+            notes = {}
+            found[cell] = differences(folder, state, notes)
             problems = judge(found[cell], known.get(cell, {}))
             detail = (f"{len(found[cell])} listed differences"
                       if not problems else "; ".join(problems[:6]))
+            detail += "".join(f"; R3: {table} table without {what}"
+                              for table, what in notes.items())
+            if missed is not None and notes:
+                missed[cell] = notes
         except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
             problems = [f"{type(error).__name__}: {error}"]
             detail = problems[0]
@@ -446,12 +495,26 @@ def main(argv):
     matrix = SETS[args.require] if args.require else tuple(
         cell for cell in MATRIX
         if (args.out / "cells" / ".".join(cell)).is_dir())
-    rows, found = compare(args.out, known, matrix)
+    missed = {}
+    rows, found = compare(args.out, known, matrix, missed)
     (args.out / "results.jsonl").write_text(
         "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     for row in rows:
         print(f"{'PASS' if row['pass'] else 'FAIL'} {row['cell']} "
               f"{row['detail']}")
+    may = [cell for cell in found if tables_may_be_missing(*cell[1:])]
+    if may:
+        counts = ", ".join(
+            f"{table} rows missing in "
+            f"{sum(table in notes for notes in missed.values())}"
+            for table in ("key", "mechanism"))
+        print(f"R3: of {len(may)} cells where they may be: {counts}")
+    if args.require == "full":
+        for cell, numbers in found.items():
+            for name, (issue, value) in sorted(known.get(cell, {}).items()):
+                if name not in numbers:
+                    print(f"not seen: {'.'.join(cell)} {issue} {name} "
+                          f"(listed as {value})")
     if args.print_differences:
         for cell, numbers in found.items():
             if numbers:

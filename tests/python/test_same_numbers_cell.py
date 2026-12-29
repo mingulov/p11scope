@@ -6,9 +6,11 @@
 import contextlib
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -231,30 +233,73 @@ class CompareCase(unittest.TestCase):
         self.assertFalse([n for n in found if n.startswith("calls C_")
                           or n.startswith("error ")])
 
-    def inventory_missing_rows(self, scene, command):
-        cell = ("softhsm", scene, command)
-        report = inventory(entries=4)
-        report["semantic_edges"] = []
-        report["object_observations"]["key_operations"] = []
-        self.cell(report, cell)
-        return self.judge(cell=cell)[1]
+    FORK = ("softhsm", "fork", "inventory-cgroup")
+    # A child (pid 8) that ends while its parent goes on.
+    FORKED = TRUTH.replace("run 7 7 end plain\n", """\
+run 8 8 call C_SignInit 0x0
+run 8 8 use 0x40 0x0
+run 8 8 key sign RSA 2048 0x40
+run 7 7 end fork
+""")
 
-    def test_rows_of_an_image_that_ends_early_are_not_compared(self):
-        for scene, command in (("exec", "inventory-pid"),
-                               ("fork", "inventory-cgroup")):
-            with self.subTest(scene=scene):
-                found = self.inventory_missing_rows(scene, command)
-                self.assertEqual(found["calls"], 4)
-                self.assertFalse([n for n in found
-                                  if n.startswith(("key ", "mechanism "))])
+    def forked(self, started=2, uses=2, cell=FORK):
+        report = inventory(entries=5)
+        report["edges"].append({"module": "m0", "caller": "c1",
+                                "entries": {"count": 1}})
+        operations = report["object_observations"]["key_operations"]
+        operations[0]["started"] = started
+        report["semantic_edges"][0]["mechanisms"][0]["calls"] = uses
+        if not started:
+            operations.clear()
+        if not uses:
+            report["semantic_edges"].clear()
+        self.cell(report, cell, truth=self.FORKED)
+        row, found = self.judge(cell=cell)
+        return row, found
 
-    def test_the_same_rows_are_compared_everywhere_else(self):
-        for scene, command in (("plain", "inventory-pid"),
-                               ("fork", "inventory-pid")):
-            with self.subTest(scene=scene):
-                found = self.inventory_missing_rows(scene, command)
-                self.assertIn("key sign rsa", found)
-                self.assertIn("mechanism tables", found)
+    def test_all_rows_there_pass_without_a_name(self):
+        row, found = self.forked()
+        self.assertTrue(row["pass"], row)
+        self.assertNotIn("R3", row["detail"])
+
+    def test_rows_missing_as_a_whole_pass_with_the_name(self):
+        for started, uses, what in ((0, 0, "all rows"),
+                                    (1, 1, "the rows of the ended image")):
+            with self.subTest(what=what):
+                shutil.rmtree(self.out / "cells", ignore_errors=True)
+                row, found = self.forked(started, uses)
+                self.assertTrue(row["pass"], row)
+                self.assertIn(f"R3: key table without {what}", row["detail"])
+                self.assertIn(f"R3: mechanism table without {what}",
+                              row["detail"])
+
+    def test_another_number_in_those_rows_is_red(self):
+        for started, uses, name in ((3, 2, "key sign rsa"),
+                                    (2, 3, "mechanism 0x40 calls")):
+            with self.subTest(name=name):
+                shutil.rmtree(self.out / "cells", ignore_errors=True)
+                row, found = self.forked(started, uses)
+                self.assertFalse(row["pass"], row)
+                self.assertEqual(found, {name: 3})
+
+    def test_rows_of_a_live_image_may_not_be_missing(self):
+        row, found = self.forked(0, 0, ("softhsm", "plain", "inventory-pid"))
+        self.assertFalse(row["pass"], row)
+
+    def test_missing_tables_are_counted_and_an_unseen_entry_is_printed(self):
+        report = inventory(entries=6)
+        self.cell(report, self.FORK, truth=self.FORKED)
+        known = self.known({"sessions closed": 9}, self.FORK)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), \
+                mock.patch.dict(compare.SETS, {"full": (self.FORK,)}):
+            self.assertEqual(compare.main(
+                [str(self.out), "--known", str(known),
+                 "--require", "full"]), 1)
+        self.assertIn("R3: of 1 cells where they may be: key rows missing "
+                      "in 1, mechanism rows missing in 1", output.getvalue())
+        self.assertIn("not seen: softhsm.fork.inventory-cgroup R10 sessions "
+                      "closed (listed as 9)", output.getvalue())
 
     def test_damaged_list(self):
         for numbers in ({}, {"calls": 1.5}):

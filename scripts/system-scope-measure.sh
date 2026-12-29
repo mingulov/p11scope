@@ -238,56 +238,10 @@ if [ -z "$(git status --porcelain)" ]; then GIT_CLEAN=true; else GIT_CLEAN=false
 if [ -z "$(git status --porcelain | grep -v '^??')" ]; then GIT_TRACKED_CLEAN=true; else GIT_TRACKED_CLEAN=false; fi
 HARNESS_START_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-# Monotonic nanoseconds for phase math (wall clock would mix epochs with the
-# sampler's CLOCK_MONOTONIC; fork cost is a constant sub-50ms offset).
-mono_ns() {
-    python3 -I -c 'import time; print(time.monotonic_ns())'
-}
 KERNEL=$(uname -r)
 CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')
 NCPU=$(nproc)
 POSSIBLE_CPUS=$(python3 -I scripts/system-scope-measure.py --possible-cpu-count 2>/dev/null) || POSSIBLE_CPUS=null
-
-# wait_file <path> <timeout_s> — poll for a file to appear.
-wait_file() {
-    end=$(( $(date +%s) + $2 ))
-    while [ ! -f "$1" ]; do
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        sleep 0.05
-    done
-    return 0
-}
-
-# Classify one exact process generation without signalling it. Permission to
-# send a signal says nothing about liveness for a root observer.
-owned_require_live() {
-    owned_live_state=$(owned_process_state "$1" "$2") || return 2
-    case "$owned_live_state" in
-        live) return 0 ;;
-        terminal) return 1 ;;
-        unknown) return 2 ;;
-    esac
-    return 2
-}
-
-# wait_file_alive <path> <observer-pid> <observer-birth>
-#   <workload-pid> <workload-birth> <timeout_s> — a missing mapped handshake is a
-# harness failure, and an observer that exits before owned calls are released
-# cannot be turned into a short successful capture.
-wait_file_alive() {
-    end=$(( $(date +%s) + $6 ))
-    while [ ! -f "$1" ]; do
-        owned_live_status=0
-        owned_require_live "$2" "$3" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 2 ;; *) return 4 ;; esac
-        owned_live_status=0
-        owned_require_live "$4" "$5" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 3 ;; *) return 5 ;; esac
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        sleep 0.05
-    done
-    return 0
-}
 
 # collect_receipt <condition-dir> — run while the owned child is alive and
 # gated. Root is used only to cross hosts whose ptrace policy denies a sibling
@@ -310,46 +264,6 @@ collect_receipt() {
         --observer-source "$OBSERVER_SOURCE" \
         --source-file "$SOURCE_MODULE" --copy-file "$MODULE" \
         > "$1/receipt-metadata.json" || return 1
-}
-
-# wait_attach <cond_dir> <observer_pid> <observer_birth> <timeout_s> — hold the go file
-# until discovery is done (marker on the timestamped stderr passthrough)
-# AND the attach session is complete: the observer prints its readiness
-# line on stderr once probes are attached and the capture loop starts
-# (capture_ready_line in src/run.rs — "the one readiness line ... scripts
-# and supervisors wait for this line"), so that line is the in-observer
-# attach-end signal: "p11scope: capturing: N probes attached; stop with
-# Ctrl-C" ("1 probe attached" for a single probe; a zero-probe session
-# prints "capturing: waiting for ...; stop with Ctrl-C" instead, which
-# also fires this gate). The discovery summary is
-# a verbose diagnostic, so the observer below runs with
-# P11SCOPE_CAPTURE_DIAGNOSTICS=1 (after the argv receipt, so the recorded
-# command stays the real one).
-# The 0801e79c "p11scope: attached N probe(s)" line is dead: merge
-# 79a54f53 dropped it as a duplicate of the capturing line, so gating on
-# it waits forever. The old first-live-frame stdout signal died with M-10
-# (7eb86f0d made live frames terminal-only) while the harness captures
-# observer stdout to a file, so a frame gate could never fire. An fd
-# plateau is NOT the gate — under load attach stalls for seconds mid-ramp
-# and a plateau detector fires early, releasing the workload burst into a
-# half-attached observer (observed once: 1/20000 calls). A zero-probe
-# capturing line still fires the gate (unlike bench-overhead.sh's
-# zero-probe refusal): readiness means the attach session completed, and
-# post-hoc counts prove the window. Returns 2 if the observer is terminal
-# and 3 if its exact identity cannot be inspected.
-wait_attach() {
-    end=$(( $(date +%s) + $4 ))
-    while :; do
-        owned_live_status=0
-        owned_require_live "$2" "$3" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 2 ;; *) return 3 ;; esac
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        if grep -q "p11scope: discovery:" "$1/stderr.txt" 2>/dev/null \
-            && grep -q -E "p11scope: capturing: ([0-9]+ probes? attached|waiting for .*; stop with Ctrl-C)" "$1/stderr.txt" 2>/dev/null; then
-            return 0
-        fi
-        sleep 0.2
-    done
 }
 
 # wait_marker <cond_dir> <observer_pid> <observer_birth> <timeout_s> — hold until the

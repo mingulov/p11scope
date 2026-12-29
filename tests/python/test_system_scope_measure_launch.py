@@ -38,13 +38,6 @@ def run_condition_source(source=None):
     return source[start:end]
 
 
-def wait_attach_source():
-    source = MEASURE.read_text(encoding="utf-8")
-    start = source.index("owned_require_live() {")
-    end = source.index("\n# fd_plateau_state", start)
-    return source[start:end]
-
-
 def process_starttime(pid):
     fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
     return int(fields[19])
@@ -250,7 +243,6 @@ class SystemScopeMeasureLaunchTests(unittest.TestCase):
                 P11SCOPE_RECEIPT_HELPER={shlex.quote(str(ROOT / 'scripts/system-scope-receipt.py'))}
                 export P11SCOPE_RECEIPT_HELPER
                 . scripts/system-scope-owned.sh
-                {wait_attach_source()}
                 date() {{ printf '100\\n'; }}
                 kill() {{
                     if [ "${{DENY_KILL:-0}}" -eq 1 ]; then
@@ -568,7 +560,6 @@ class PrivilegedAttachGateTests(unittest.TestCase):
             P11SCOPE_RECEIPT_HELPER={shlex.quote(str(ROOT / 'scripts/system-scope-receipt.py'))}
             export P11SCOPE_RECEIPT_HELPER
             . scripts/system-scope-owned.sh
-            {wait_attach_source()}
             wait_attach {shlex.quote(str(condition))} {pid} {birth} {timeout}
             printf 'rc=%s\\n' "$?"
             """

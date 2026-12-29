@@ -246,9 +246,6 @@ if [ -z "$(git status --porcelain)" ]; then GIT_CLEAN=true; else GIT_CLEAN=false
 if [ -z "$(git status --porcelain | grep -v '^??')" ]; then GIT_TRACKED_CLEAN=true; else GIT_TRACKED_CLEAN=false; fi
 HARNESS_START_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-mono_ns() {
-    python3 -I -c 'import time; print(time.monotonic_ns())'
-}
 KERNEL=$(uname -r)
 CPU=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')
 NCPU=$(nproc)
@@ -316,47 +313,6 @@ else
 EOF
 fi
 
-# wait_file <path> <timeout_s> — poll for a file to appear.
-wait_file() {
-    end=$(( $(date +%s) + $2 ))
-    while [ ! -f "$1" ]; do
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        sleep 0.05
-    done
-    return 0
-}
-
-# Classify one exact process generation without signalling it. Permission to
-# send a signal says nothing about liveness for a root observer.
-owned_require_live() {
-    owned_live_state=$(owned_process_state "$1" "$2") || return 2
-    case "$owned_live_state" in
-        live) return 0 ;;
-        terminal) return 1 ;;
-        unknown) return 2 ;;
-    esac
-    return 2
-}
-
-# wait_file_alive <path> <observer-pid> <observer-birth>
-#   <workload-pid> <workload-birth> <timeout_s> — a missing mapped handshake is a
-# harness failure, and an observer that exits before owned calls are released
-# cannot be turned into a short successful capture.
-wait_file_alive() {
-    end=$(( $(date +%s) + $6 ))
-    while [ ! -f "$1" ]; do
-        owned_live_status=0
-        owned_require_live "$2" "$3" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 2 ;; *) return 4 ;; esac
-        owned_live_status=0
-        owned_require_live "$4" "$5" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 3 ;; *) return 5 ;; esac
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        sleep 0.05
-    done
-    return 0
-}
-
 # collect_receipt — run while the owned child is alive and gated. Live mode
 # crosses into the mapping pin with passwordless sudo (hosts whose ptrace
 # policy denies a sibling process access to map_files); dry-run attempts
@@ -388,27 +344,6 @@ collect_receipt() {
         --observer-source "$OBSERVER_SOURCE" \
         --source-file "$SOURCE_MODULE" --copy-file "$MODULE" \
         > "$WORK/receipt-metadata.json" || return 1
-}
-
-# wait_attach — hold the go file until discovery is done (marker on the
-# timestamped stderr passthrough) AND the attach session is complete (the
-# readiness line: "capturing: N probe"/"N probes attached", or the
-# zero-probe "capturing: waiting for ..." line). readiness means the
-# attach session completed; post-hoc counts prove the window. Returns 2
-# if the observer is terminal and 3 if its identity is unknown.
-wait_attach() {
-    end=$(( $(date +%s) + $4 ))
-    while :; do
-        owned_live_status=0
-        owned_require_live "$2" "$3" || owned_live_status=$?
-        case "$owned_live_status" in 0) ;; 1) return 2 ;; *) return 3 ;; esac
-        [ "$(date +%s)" -lt "$end" ] || return 1
-        if grep -q "p11scope: discovery:" "$1/stderr.txt" 2>/dev/null \
-            && grep -q -E "p11scope: capturing: ([0-9]+ probes? attached|waiting for .*; stop with Ctrl-C)" "$1/stderr.txt" 2>/dev/null; then
-            return 0
-        fi
-        sleep 0.2
-    done
 }
 
 echo "=== soak: $CELL mode=$MODE horizon=${HORIZON}s epochs=$EPOCHS ==="

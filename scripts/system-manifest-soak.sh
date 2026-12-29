@@ -228,9 +228,6 @@ else
 fi
 HARNESS_START_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-mono_ns() {
-    python3 -I -c 'import time; print(time.monotonic_ns())'
-}
 # Wall-clock milliseconds, the sampler clock.
 now_ms() { echo $(($(date +%s%N) / 1000000)); }
 KERNEL=$(uname -r)
@@ -321,16 +318,6 @@ else
 {"schema": "manifest-soak-dry-run-manifest/v1", "module": "$MODULE", "note": "shape stand-in; the stub checks existence only"}
 EOF
 fi
-
-owned_require_live() {
-    owned_live_state=$(owned_process_state "$1" "$2") || return 2
-    case "$owned_live_state" in
-        live) return 0 ;;
-        terminal) return 1 ;;
-        unknown) return 2 ;;
-    esac
-    return 2
-}
 
 # wait_attach — hold GO until pass 0 publishes (attach settled). Returns
 # 2 if the observer is terminal and 3 if its identity is unknown.

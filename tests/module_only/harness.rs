@@ -288,6 +288,11 @@ pub struct GuardedChild {
 }
 
 impl GuardedChild {
+    pub fn interrupt(&self) {
+        // SAFETY: SIGINT to our own live child.
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGINT) };
+    }
+
     fn new(child: Child, stream: impl std::os::unix::io::IntoRawFd) -> Self {
         use std::os::unix::io::FromRawFd as _;
         let raw = stream.into_raw_fd();
@@ -440,7 +445,15 @@ pub fn spawn_workload(
 
 /// Spawns a capture with stderr piped; returns the guarded child.
 pub fn spawn_capture(args: &[String], conf: Option<&Path>) -> GuardedChild {
-    let mut command = Command::new(bin());
+    spawn_capture_of(Command::new(bin()), args, conf)
+}
+
+/// The same with a chosen program as the observer.
+pub fn spawn_capture_of(
+    mut command: Command,
+    args: &[String],
+    conf: Option<&Path>,
+) -> GuardedChild {
     command
         .args(args)
         .stdin(Stdio::null())

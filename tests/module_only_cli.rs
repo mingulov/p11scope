@@ -18,6 +18,9 @@
 
 #[path = "module_only/harness.rs"]
 mod harness;
+#[path = "module_only/matrix.rs"]
+mod matrix;
+use matrix::{Library, Naming};
 
 use harness::*;
 
@@ -496,4 +499,367 @@ fn privileged_run_module_only_exact_counts() {
         serde_json::to_string_pretty(record).unwrap_or_default()
     );
     assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
+}
+
+// "Every call of the library you name is counted", one cell per library and
+// way of naming it: see `module_only/matrix.rs`.
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getfunctionlist_module_only() {
+    matrix::cell(
+        "privileged_every_call_only_getfunctionlist_module_only",
+        Library::OnlyGetFunctionList,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getfunctionlist_module() {
+    matrix::cell(
+        "privileged_every_call_only_getfunctionlist_module",
+        Library::OnlyGetFunctionList,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getfunctionlist_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_only_getfunctionlist_module_prearm",
+        Library::OnlyGetFunctionList,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterface_module_only() {
+    matrix::cell(
+        "privileged_every_call_only_getinterface_module_only",
+        Library::OnlyGetInterface,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterface_module() {
+    matrix::cell(
+        "privileged_every_call_only_getinterface_module",
+        Library::OnlyGetInterface,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterface_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_only_getinterface_module_prearm",
+        Library::OnlyGetInterface,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterfacelist_module_only() {
+    matrix::cell(
+        "privileged_every_call_only_getinterfacelist_module_only",
+        Library::OnlyGetInterfaceList,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterfacelist_module() {
+    matrix::cell(
+        "privileged_every_call_only_getinterfacelist_module",
+        Library::OnlyGetInterfaceList,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_getinterfacelist_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_only_getinterfacelist_module_prearm",
+        Library::OnlyGetInterfaceList,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_nss_names_module_only() {
+    matrix::cell(
+        "privileged_every_call_only_nss_names_module_only",
+        Library::OnlyNssNames,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_nss_names_module() {
+    matrix::cell(
+        "privileged_every_call_only_nss_names_module",
+        Library::OnlyNssNames,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_only_nss_names_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_only_nss_names_module_prearm",
+        Library::OnlyNssNames,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_exports_all_module_only() {
+    matrix::cell(
+        "privileged_every_call_exports_all_module_only",
+        Library::ExportsAll,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_exports_all_module() {
+    matrix::cell(
+        "privileged_every_call_exports_all_module",
+        Library::ExportsAll,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_exports_all_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_exports_all_module_prearm",
+        Library::ExportsAll,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_heap_table_module_only() {
+    matrix::cell(
+        "privileged_every_call_heap_table_module_only",
+        Library::HeapTable,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_heap_table_module() {
+    matrix::cell(
+        "privileged_every_call_heap_table_module",
+        Library::HeapTable,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_heap_table_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_heap_table_module_prearm",
+        Library::HeapTable,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_table_into_unlisted_module_only() {
+    matrix::cell(
+        "privileged_every_call_table_into_unlisted_module_only",
+        Library::TableIntoUnlisted,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_table_into_unlisted_module() {
+    matrix::cell(
+        "privileged_every_call_table_into_unlisted_module",
+        Library::TableIntoUnlisted,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_table_into_unlisted_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_table_into_unlisted_module_prearm",
+        Library::TableIntoUnlisted,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_softhsm_module_only() {
+    matrix::cell(
+        "privileged_every_call_softhsm_module_only",
+        Library::SoftHsm,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_softhsm_module() {
+    matrix::cell(
+        "privileged_every_call_softhsm_module",
+        Library::SoftHsm,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_softhsm_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_softhsm_module_prearm",
+        Library::SoftHsm,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_nss_softokn_module_only() {
+    matrix::cell(
+        "privileged_every_call_nss_softokn_module_only",
+        Library::NssSoftokn,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_nss_softokn_module() {
+    matrix::cell(
+        "privileged_every_call_nss_softokn_module",
+        Library::NssSoftokn,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_nss_softokn_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_nss_softokn_module_prearm",
+        Library::NssSoftokn,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_opensc_module_only() {
+    matrix::cell(
+        "privileged_every_call_opensc_module_only",
+        Library::OpenSc,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_opensc_module() {
+    matrix::cell(
+        "privileged_every_call_opensc_module",
+        Library::OpenSc,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_opensc_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_opensc_module_prearm",
+        Library::OpenSc,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_p11_kit_proxy_module_only() {
+    matrix::cell(
+        "privileged_every_call_p11_kit_proxy_module_only",
+        Library::P11KitProxy,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_p11_kit_proxy_module() {
+    matrix::cell(
+        "privileged_every_call_p11_kit_proxy_module",
+        Library::P11KitProxy,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_p11_kit_proxy_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_p11_kit_proxy_module_prearm",
+        Library::P11KitProxy,
+        Naming::ModulePrearm,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_kryoptic_module_only() {
+    matrix::cell(
+        "privileged_every_call_kryoptic_module_only",
+        Library::Kryoptic,
+        Naming::ModuleOnly,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_kryoptic_module() {
+    matrix::cell(
+        "privileged_every_call_kryoptic_module",
+        Library::Kryoptic,
+        Naming::Module,
+    );
+}
+
+#[test]
+#[ignore = "privileged: every call of the named library is counted"]
+fn privileged_every_call_kryoptic_module_prearm() {
+    matrix::cell(
+        "privileged_every_call_kryoptic_module_prearm",
+        Library::Kryoptic,
+        Naming::ModulePrearm,
+    );
 }

@@ -24,7 +24,9 @@ use p11scope_manifest::identity::{
     IdentityKind, InspectedObject, MappingFileKey, fd_mount_id, inspect_file_with_reader_exporting,
     is_missing_mount_id_error, mapping_file_key_in_mountinfo,
 };
-use p11scope_manifest::manifest::{Manifest, Resolution};
+use p11scope_manifest::manifest::Manifest;
+#[cfg(test)]
+use p11scope_manifest::manifest::Resolution;
 use p11scope_providers::Held as FileHeld;
 use p11scope_providers::{
     FileChoice, FileRefusal, FoundBy, Hooks, LookFor, PassFacts, Relation, SeenFile, choose,

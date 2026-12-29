@@ -4,8 +4,10 @@
 //! instruction kills the program that runs it, so a place that comes from
 //! outside (a table found in memory, a manifest) is checked against the file.
 
-use super::*;
+use crate::discovery::scan::Skipped;
 use p11scope_manifest::identity::InspectedObject;
+use p11scope_manifest::manifest::{Manifest, Resolution};
+use std::collections::BTreeMap;
 
 /// Whether `offset` is where a function starts in a file: an export of this
 /// name there, or a known function start (a symbol or an unwind record).

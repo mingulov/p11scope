@@ -31,7 +31,7 @@ fn terminal_loader_batch_route_seeds_without_dynamic_attach() {
             .iter()
             .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
-        1
+        3
     );
 }
 
@@ -126,7 +126,7 @@ fn failed_detach_blocks_fresh_attachment_in_a_later_loader_batch() {
         .iter()
         .flatten()
         .copied()
-        .find(|(slot, _, _)| *slot == 1)
+        .find(|(slot, _, _)| *slot == 3)
         .expect("the later batch proposed a fresh slot ID");
     assert_eq!(
         (later_target.1, later_target.2),
@@ -508,6 +508,7 @@ fn seed_for_unadmitted_closure_skips_the_owner_check() {
         plan.modules_skipped[0].reason
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: modules[0].object,
         object_path: closure.path.clone(),
         file_offset: 60384,
@@ -553,6 +554,7 @@ fn seed_for_admitted_provider_keeps_the_owner_check() {
         "the provider is admitted"
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: provider_object,
         object_path: provider.path.clone(),
         file_offset: 60384,
@@ -594,6 +596,7 @@ fn seed_for_unknown_or_refused_object_keeps_the_owner_check() {
     )
     .expect("a named capture beside an unpublished closure alone starts");
     let unknown = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: modules[0].object,
         object_path: "/opt/unknown-provider.so".to_string(),
         file_offset: 60384,
@@ -607,6 +610,7 @@ fn seed_for_unknown_or_refused_object_keeps_the_owner_check() {
         reason: "module needs 5 more; only 3 attach slots are available".to_string(),
     });
     let refused = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: modules[0].object,
         object_path: "/opt/capped-provider.so".to_string(),
         file_offset: 60384,
@@ -680,6 +684,7 @@ fn seed_loop_skips_an_unadmitted_closure_seed_benignly() {
     )
     .expect("a named capture beside an unpublished closure alone starts");
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: modules[0].object,
         object_path: closure.path.clone(),
         file_offset: 60384,
@@ -733,6 +738,7 @@ fn seed_loop_still_fails_a_non_closure_seed_without_an_owner() {
     )
     .expect("a named capture beside an unpublished closure alone starts");
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object: PinnedObjectId(u32::MAX),
         object_path: "/opt/unknown-provider.so".to_string(),
         file_offset: 60384,
@@ -843,7 +849,8 @@ fn static_seed_attach_failure_detaches_and_deactivates_seed_slot() {
         .id;
     let slot = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),

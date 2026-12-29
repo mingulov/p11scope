@@ -6,16 +6,15 @@
 //! list it got. A forked child has none of its own, so a list that it alone got
 //! has no hooks, and the calls through it are missing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use p11scope_ebpf_common::DiscoveryRecord;
 
-use super::SelectionState;
-use crate::discovery::engine::Engine;
-use crate::discovery::engine::telemetry::StandardExportFact;
+use super::{SelectionBindingFact, SelectionState};
+use crate::discovery::engine::{Engine, EngineSession};
 use crate::discovery::hooks::HookAbi;
 use crate::metrics::SlotReport;
-use crate::plan::ModuleId;
+use crate::plan::{AttachKey, ModuleId};
 
 /// The libraries with a getter that was called more often than its answer was
 /// seen.
@@ -58,16 +57,21 @@ fn handed_out(row: &SlotReport) -> u64 {
 #[derive(Debug)]
 pub(in crate::discovery::engine) struct GetterHook {
     abi: HookAbi,
-    places: BTreeSet<(ModuleId, u64)>,
+    places: BTreeSet<(ModuleId, AttachKey)>,
 }
 
 impl GetterHook {
     fn is_at(&self, row: &SlotReport) -> bool {
         (self.places.iter()).any(|(library, at)| {
-            *at == row.file_offset && row.module.is_none_or(|it| it == *library)
+            at.file_offset == row.file_offset && row.module.is_none_or(|it| it == *library)
         })
     }
 }
+
+/// How many lists the hooks of each name saw being handed out, by the libraries
+/// that can have done it: a record names the program and the getter, not the
+/// library.
+pub(in crate::discovery::engine) type Answers = BTreeMap<(u32, BTreeSet<ModuleId>), u64>;
 
 impl SelectionState {
     /// The hook of a getter is set here. The name of the row that counts the
@@ -78,28 +82,105 @@ impl SelectionState {
         symbol: u32,
         abi: HookAbi,
         library: ModuleId,
-        file_offset: u64,
+        place: AttachKey,
     ) {
         let hook = self.getter_hooks.entry(symbol).or_insert(GetterHook {
             abi,
             places: BTreeSet::new(),
         });
-        hook.places.insert((library, file_offset));
+        hook.places.insert((library, place));
     }
 
-    /// The hook of a getter saw one list being handed out.
-    fn note_answer(&mut self, symbol: u32) {
-        let seen = self.answers.entry(symbol).or_default();
-        *seen = seen.saturating_add(1);
+    /// Learns since when the calls at `place` are counted, if they are.
+    pub(in crate::discovery::engine) fn note_counter(
+        &mut self,
+        place: AttachKey,
+        session: &dyn EngineSession,
+    ) {
+        if let Some((_, since)) = session.key_first_attach(place) {
+            self.counted_since.entry(place).or_insert(since);
+        }
+    }
+
+    /// Whether a call that returned at `at` is among the counted ones. An
+    /// answer of one that is not must not stand for another call.
+    fn was_counted(&self, place: &AttachKey, at: u64) -> bool {
+        (self.counted_since.get(place)).is_some_and(|since| *since <= at)
+    }
+
+    /// The hook of a binding saw a call return with an interface.
+    pub(super) fn note_interface(&mut self, binding: u64, at: u64) {
+        let Some(place) = self.selection_bindings.get(&binding).map(place_of) else {
+            return;
+        };
+        if self.was_counted(&place, at)
+            && let Some(binding) = self.selection_bindings.get_mut(&binding)
+        {
+            binding.answers = binding.answers.saturating_add(1);
+        }
+    }
+
+    /// The libraries of which the answers of `library` cannot be told apart.
+    fn told_together(&self, symbol: u32, library: ModuleId) -> BTreeSet<ModuleId> {
+        let mut together = BTreeSet::from([library]);
+        loop {
+            let before = together.len();
+            for (_, libraries) in self.answers.keys().filter(|(it, _)| *it == symbol) {
+                if !libraries.is_disjoint(&together) {
+                    together.extend(libraries);
+                }
+            }
+            if together.len() == before {
+                return together;
+            }
+        }
+    }
+}
+
+fn place_of(binding: &SelectionBindingFact) -> AttachKey {
+    AttachKey {
+        object: binding.object,
+        file_offset: binding.file_offset,
     }
 }
 
 impl Engine {
     /// A record of `C_GetFunctionList` or `C_GetInterfaceList`. The latter
     /// makes one for each element.
-    pub(in crate::discovery::engine) fn note_getter_answer(&mut self, record: &DiscoveryRecord) {
-        if record.interface_index == 0 {
-            self.selection.note_answer(record.symbol_id);
+    pub(in crate::discovery::engine) fn note_getter_answer(
+        &mut self,
+        record: &DiscoveryRecord,
+        session: &dyn EngineSession,
+    ) {
+        if record.interface_index != 0 {
+            return;
+        }
+        let at = record.hook_ts_ns;
+        let pid = (record.pid_tgid >> 32) as u32;
+        let Some(position) = self.view_table.position_for(pid, at) else {
+            return;
+        };
+        let view = self.view_table.views()[position].id();
+        let modules = self.publish.modules().iter();
+        let mapped: BTreeSet<_> = modules
+            .filter(|module| module.scanned.view == view)
+            .map(|module| module.object)
+            .collect();
+        let Some(hook) = self.selection.getter_hooks.get(&record.symbol_id) else {
+            return;
+        };
+        let can_be: Vec<_> = (hook.places.iter().copied())
+            .filter(|(_, place)| mapped.contains(&place.object))
+            .collect();
+        for (_, place) in &can_be {
+            self.selection.note_counter(*place, session);
+        }
+        let all_counted = (can_be.iter()).all(|(_, place)| self.selection.was_counted(place, at));
+        if all_counted && !can_be.is_empty() {
+            let libraries = can_be.into_iter().map(|(library, _)| library).collect();
+            let answers = &mut self.selection.answers;
+            let seen = answers.entry((record.symbol_id, libraries)).or_default();
+            *seen = seen.saturating_add(1);
         }
     }
 
@@ -111,23 +192,19 @@ impl Engine {
         let looked_at = self.libraries_with_hooked_getters();
         let mut unseen = UnseenAnswers::default();
         let counted: Vec<_> = (counted.iter())
+            .filter(|row| handed_out(row) > 0)
             .filter(|row| match row.module {
                 Some(library) => looked_at.contains(&library),
                 None => !looked_at.is_empty(),
             })
             .collect();
-        for row in counted.iter().filter(|row| handed_out(row) > 0) {
+        for row in &counted {
             if self.is_answer_missing(row, &counted) {
                 match row.module {
                     Some(library) => _ = unseen.libraries.insert(library),
                     None => unseen.of_any = true,
                 }
             }
-        }
-        if self.unseen.copies_were_held() {
-            let uncounted = self.uncounted_getters(&counted);
-            let uncounted = uncounted.filter(|library| looked_at.contains(library));
-            unseen.libraries.extend(uncounted);
         }
         unseen
     }
@@ -138,38 +215,6 @@ impl Engine {
         (hooks.flat_map(|hook| hook.places.iter().map(|(library, _)| *library)))
             .chain(bindings.map(|binding| binding.provider))
             .collect()
-    }
-
-    /// The libraries whose `C_GetInterface` has no counter: it is exported, but
-    /// no list that p11scope knows has it. A call by a copy of a process leaves
-    /// no trace then.
-    fn uncounted_getters<'a>(
-        &'a self,
-        counted: &'a [&SlotReport],
-    ) -> impl Iterator<Item = ModuleId> + 'a {
-        let hooked = (self.selection.bindings().values())
-            .map(|binding| (binding.provider, Some(binding.file_offset)));
-        // The metrics modes have no such hooks.
-        let exported = self
-            .publish
-            .capture_facts()
-            .visible_history()
-            .standard_exports
-            .iter()
-            .filter(|(_, facts)| facts.iter().any(|it| *it != StandardExportFact::Absent))
-            .map(|(library, _)| (*library, None));
-        let has_counter = |library: ModuleId, place: Option<u64>| {
-            counted.iter().any(|row| {
-                row.module.is_none_or(|it| it == library)
-                    && match place {
-                        Some(place) => row.file_offset == place,
-                        None => row.names.iter().any(|name| name == "C_GetInterface"),
-                    }
-            })
-        };
-        (hooked.chain(exported))
-            .filter(move |(library, place)| !has_counter(*library, *place))
-            .map(|(library, _)| library)
     }
 
     /// The getters that can have seen the calls of this row: those with a hook at
@@ -194,16 +239,38 @@ impl Engine {
         !getters.is_empty()
             && getters.into_iter().all(|getter| match getter.1 {
                 HookAbi::Interface => handed_out(row) > self.seen_at_bindings(row),
-                // A call that only asks for the size counts too and is not told
-                // apart. In a process that p11scope looked at it is one.
-                HookAbi::InterfaceList if !self.unseen.copies_were_held() => false,
                 HookAbi::FunctionList | HookAbi::InterfaceList => {
-                    let rows = counted.iter().filter(|row| handed_out(row) > 0);
-                    let rows = rows.filter(|row| self.getters_of(row).contains(&getter));
-                    let seen = self.selection.answers.get(&getter.0).copied();
-                    rows.map(|row| handed_out(row)).sum::<u64>() > seen.unwrap_or(0)
+                    let (calls, seen) = self.lists_of(row.module, getter, counted);
+                    // A call that only asks for the size counts too and is not
+                    // told apart. A program makes one before each list, so more
+                    // than one is a list that was not seen. Where a copy of a
+                    // process ran, it can be any.
+                    let asks_size = getter.1 == HookAbi::InterfaceList
+                        && !self.unseen.copies_were_held()
+                        && calls <= seen.saturating_mul(2);
+                    calls > seen && !asks_size
                 }
             })
+    }
+
+    /// The counted calls of a getter and the lists that its hooks saw, in the
+    /// library and in those that are not told apart from it.
+    fn lists_of(
+        &self,
+        library: Option<ModuleId>,
+        getter: (u32, HookAbi),
+        counted: &[&SlotReport],
+    ) -> (u64, u64) {
+        let together = library.map(|it| self.selection.told_together(getter.0, it));
+        let is_in = |it: &ModuleId| together.as_ref().is_none_or(|all| all.contains(it));
+        let calls = (counted.iter())
+            .filter(|row| row.module.as_ref().is_none_or(is_in))
+            .filter(|row| self.getters_of(row).contains(&getter))
+            .map(|row| handed_out(row));
+        let seen = (self.selection.answers.iter())
+            .filter(|((symbol, all), _)| *symbol == getter.0 && all.iter().any(is_in))
+            .map(|(_, seen)| *seen);
+        (calls.sum(), seen.sum())
     }
 
     fn seen_at_bindings(&self, row: &SlotReport) -> u64 {

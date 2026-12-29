@@ -155,7 +155,7 @@ impl AttachPlan {
         if let Some(pinned) = pinned {
             rebuilt.note_object_identities(pinned);
         }
-        for (key, object) in &self.provisional_get_function_list {
+        for (key, object) in &self.provisional_getters {
             if key.object != *object || rebuilt.slot_by_key.contains_key(key) {
                 continue;
             }
@@ -173,9 +173,13 @@ impl AttachPlan {
             let Some(slot) = self.slots.get(position) else {
                 continue;
             };
+            let Some(name) = getter_of(&slot.names) else {
+                continue;
+            };
             if rebuilt.slots.len() < admission_policy.endpoint_limit() {
                 rebuilt
-                    .add_provisional_get_function_list(ProvisionalGetFunctionList {
+                    .add_provisional_getter(ProvisionalGetter {
+                        name,
                         module: module_id,
                         object: *object,
                         object_path: slot.object_path.clone(),
@@ -188,16 +192,21 @@ impl AttachPlan {
     }
 
     /// Provider objects with a live count-only `C_GetFunctionList`
-    /// seed: seeds whose key has not acquired table authority. Reads
-    /// the seed map only; whether the object also has published table
-    /// slots is a separate question for the caller.
+    /// seed: seeds whose key has not acquired table authority. One of
+    /// another getter awaits no table. Reads the seeds only; whether the
+    /// object also has published table slots is a separate question for
+    /// the caller.
     pub(crate) fn provisional_objects(&self) -> impl Iterator<Item = PinnedObjectId> + '_ {
-        self.provisional_get_function_list.values().copied()
+        let of_lists = self.provisional_getters.iter().filter_map(|(key, object)| {
+            let slot = &self.slots[*self.slot_by_key.get(key)?];
+            (slot.names == ["C_GetFunctionList"]).then_some(*object)
+        });
+        of_lists.collect::<BTreeSet<_>>().into_iter()
     }
 
-    pub(crate) fn add_provisional_get_function_list(
+    pub(crate) fn add_provisional_getter(
         &mut self,
-        provisional: ProvisionalGetFunctionList,
+        provisional: ProvisionalGetter,
     ) -> Result<Option<Slot>, String> {
         self.mutations.bump();
         self.validate_slot_index()?;
@@ -207,13 +216,13 @@ impl AttachPlan {
             .find(|module| module.id == provisional.module)
         else {
             return Err(format!(
-                "provisional C_GetFunctionList names missing module {}",
+                "provisional getter names missing module {}",
                 provisional.module.0
             ));
         };
         if module.object != provisional.object {
             return Err(format!(
-                "provisional C_GetFunctionList module {} names object {:?}, got {:?}",
+                "provisional getter module {} names object {:?}, got {:?}",
                 provisional.module.0, module.object, provisional.object
             ));
         }
@@ -234,7 +243,7 @@ impl AttachPlan {
         // seed shape, and — for a new pin of the same file — the same
         // path, offset and a positive identity match on both sides.
         // Every inconsistency fails closed to a fresh slot below.
-        let names = ["C_GetFunctionList".to_string()];
+        let names = [provisional.name.to_string()];
         let reuse = if matches!(self.admission_policy, AdmissionPolicy::Detailed(_))
             && !self.slot_by_key.contains_key(&key)
         {
@@ -278,7 +287,7 @@ impl AttachPlan {
                 object: provisional.object,
                 object_path: provisional.object_path.clone(),
                 file_offset: provisional.file_offset,
-                names: vec!["C_GetFunctionList".into()],
+                names: vec![provisional.name.into()],
                 aliased: false,
                 semantics: SlotSemantics::COUNT_ONLY,
                 semantic_authorized: false,
@@ -298,21 +307,20 @@ impl AttachPlan {
             forget_memory_at(&mut self.revivable, &old_key, position);
             forget_memory_at(&mut self.retired_keys, &key, position);
             forget_memory_at(&mut self.revivable, &key, position);
-            self.provisional_get_function_list
-                .insert(key, provisional.object);
+            self.provisional_getters.insert(key, provisional.object);
             self.recount_ambiguous();
             return Ok(Some(updated));
         }
         self.admission_policy
             .checked_required(self.slots.len(), 1)
-            .map_err(|error| format!("provisional C_GetFunctionList: {error}"))?;
+            .map_err(|error| format!("provisional getter: {error}"))?;
         let slot = Slot {
             index: self.slots.len() as u32,
             descriptor_index: 0,
             object: provisional.object,
             object_path: provisional.object_path,
             file_offset: provisional.file_offset,
-            names: vec!["C_GetFunctionList".into()],
+            names: vec![provisional.name.into()],
             aliased: false,
             semantics: SlotSemantics::COUNT_ONLY,
             semantic_authorized: false,
@@ -329,8 +337,7 @@ impl AttachPlan {
         // anonymous hole); only the key memory moves.
         self.retired_keys.remove(&key);
         self.revivable.remove(&key);
-        self.provisional_get_function_list
-            .insert(key, provisional.object);
+        self.provisional_getters.insert(key, provisional.object);
         self.slots.push(slot.clone());
         self.aggregate_owners
             .push(AggregateOwner::Sole(provisional.module));

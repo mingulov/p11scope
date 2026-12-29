@@ -156,7 +156,7 @@ pub struct AttachPlan {
     // `retired_keys`: the cleared subset of it, per shape.
     revivable: BTreeMap<AttachKey, RetiredPositions>,
     // Exact bootstrap targets which have not yet acquired table authority.
-    provisional_get_function_list: BTreeMap<AttachKey, PinnedObjectId>,
+    provisional_getters: BTreeMap<AttachKey, PinnedObjectId>,
     // Rebuild-only reclaim ticket: each new exact target computed by merge
     // as eligible to reoccupy one retired slot index, one position per key
     // and one key per position. Extend applies exactly this assignment (and

@@ -55,7 +55,7 @@ impl AttachDebtState {
         self.closed_skip_debt.retain(|view, debt| {
             debt.static_targets
                 .retain(|target| !slots.pays(&target.hook));
-            debt.static_seeds.retain(|seed| !slots.pays(seed));
+            debt.static_seeds.retain(|seed| !slots.pays(&seed.hook));
             if exporter == Some(*view) {
                 debt.exports.hooks.retain(|hook| !exports.pays(hook));
                 debt.getters.hooks.retain(|hook| !exports.pays(hook));
@@ -201,19 +201,20 @@ impl Engine {
                 let Some(module) = self.publish.modules().iter().find(|module| {
                     module.scanned.view == *view
                         && match (
-                            &seed.key,
+                            &seed.hook.key,
                             self.publish.pinned().owned_timing_key(module.object),
                         ) {
                             (Some(want), Some(have)) => *want == have,
-                            _ => module.object == seed.object,
+                            _ => module.object == seed.hook.object,
                         }
                 }) else {
                     continue;
                 };
                 let work = CountOnlySeedWork {
+                    name: seed.name,
                     object: module.object,
                     object_path: module.scanned.path.clone(),
-                    file_offset: seed.file_offset,
+                    file_offset: seed.hook.file_offset,
                 };
                 match place_count_only_seed(candidate, &work) {
                     SeedPlacement::Placed | SeedPlacement::Terminal | SeedPlacement::Partial(_) => {

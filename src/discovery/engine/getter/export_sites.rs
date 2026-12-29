@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/engine/getter.rs
 
+use p11scope_file_functions::getter_kind;
+
 use super::*;
 
 impl Engine {
@@ -78,7 +80,7 @@ impl Engine {
         }
         let pid = (record.pid_tgid >> 32) as u32;
         self.note_getter_return(pid, record.hook_ts_ns);
-        self.note_getter_answer(record);
+        self.note_getter_answer(record, session);
         let Some(position) = self.view_table.position_for(pid, record.hook_ts_ns) else {
             self.request_refresh_consumed_for_record(
                 pid,
@@ -220,26 +222,19 @@ impl Engine {
         };
         let mut seed_keys = BTreeSet::new();
         for module in modules {
-            let actionable_exports: Vec<_> = module
-                .exports
-                .iter()
-                .filter(|name| {
-                    !session.capture_policy().is_aggregate()
-                        || self.inputs.hooks().abi(name) != Some(HookAbi::Interface)
-                })
-                .collect();
-            if actionable_exports.is_empty() {
+            if module.exports.is_empty() {
                 continue;
             }
-            let requires_seed = actionable_exports
+            let requires_seed = module
+                .exports
                 .iter()
-                .any(|name| name.as_str() == "C_GetFunctionList");
+                .any(|name| name == "C_GetFunctionList");
             let Some(object) = pinned.id_for_scanned(module, module.key, &module.path) else {
                 if requires_seed {
                     collected.required_seed_complete = false;
                     self.mark_partial(
                         "live export hook",
-                        "a C_GetFunctionList seed lacked an exact pinned module object",
+                        "the counter of a getter lacked an exact pinned module object",
                     );
                 }
                 continue;
@@ -264,31 +259,7 @@ impl Engine {
                 },
                 None => None,
             };
-            if requires_seed {
-                let seed = snapshot.as_ref().and_then(|snapshot| {
-                    snapshot
-                        .defined_symbol("C_GetFunctionList")
-                        .ok()
-                        .flatten()
-                        .filter(|fact| snapshot.is_executable_offset(fact.file_offset))
-                });
-                if let Some(seed) = seed {
-                    if seed_keys.insert((object, seed.file_offset)) {
-                        collected.count_only_seeds.push(CountOnlySeedWork {
-                            object,
-                            object_path: module.path.clone(),
-                            file_offset: seed.file_offset,
-                        });
-                    }
-                } else {
-                    collected.required_seed_complete = false;
-                    self.mark_partial(
-                        "live export hook",
-                        "an export hook was absent or outside an executable ELF segment",
-                    );
-                }
-            }
-            for name in actionable_exports {
+            for name in &module.exports {
                 let Some(abi) = self.inputs.hooks().abi(name) else {
                     continue;
                 };
@@ -303,6 +274,9 @@ impl Engine {
                         .filter(|fact| snapshot.is_executable_offset(fact.file_offset))
                 });
                 let Some(fact) = fact else {
+                    if name == "C_GetFunctionList" {
+                        collected.required_seed_complete = false;
+                    }
                     if let Some(timing_key) = &timing_key {
                         self.timings.lose(timing_key);
                     }
@@ -312,6 +286,20 @@ impl Engine {
                     );
                     continue;
                 };
+                // Before its hook, so that no answer is seen of a call that was
+                // not counted. A name that the user gave has no standard one.
+                if getter_kind(name).is_some() && seed_keys.insert((object, fact.file_offset)) {
+                    collected.count_only_seeds.push(CountOnlySeedWork {
+                        name: abi.standard_name(),
+                        object,
+                        object_path: module.path.clone(),
+                        file_offset: fact.file_offset,
+                    });
+                }
+                // The kernel side gives no interface to the metrics modes.
+                if abi == HookAbi::Interface && session.capture_policy().is_aggregate() {
+                    continue;
+                }
                 self.push_export_site_work(
                     context,
                     None,
@@ -328,6 +316,8 @@ impl Engine {
                 );
             }
         }
+        // `C_GetFunctionList` comes first, should there be no room for all.
+        collected.count_only_seeds.sort_by_key(|seed| seed.name);
         collected
     }
 
@@ -422,7 +412,11 @@ impl Engine {
         } else {
             let facts = self.publish.capture_facts();
             if let Ok(library) = facts.module_id_for_object(pinned, object) {
-                (self.selection).note_getter_hook(hook_id, abi, library, file_offset);
+                let place = plan::AttachKey {
+                    object,
+                    file_offset,
+                };
+                (self.selection).note_getter_hook(hook_id, abi, library, place);
             }
             None
         };

@@ -385,7 +385,7 @@ impl ConservativePlanCursor {
         let was_retired = old.retired_slots.contains(&index);
         let retained_provisional = !was_retired
             && old
-                .provisional_get_function_list
+                .provisional_getters
                 .get(&key)
                 .is_some_and(|object| self.stable_ids.contains_key(object));
         let live = self.live.contains(&key);
@@ -462,7 +462,7 @@ impl ConservativePlanCursor {
                 false
             }
             2 => {
-                let next = next_after(&old.provisional_get_function_list, &self.copy_provisional);
+                let next = next_after(&old.provisional_getters, &self.copy_provisional);
                 let Some((key, object)) = next else {
                     self.copy_stage = 3;
                     self.copy_provisional = None;
@@ -564,7 +564,7 @@ impl ConservativePlanCursor {
         out.refused_module_objects = std::mem::take(&mut self.output_refused);
         out.surfaces = std::mem::take(&mut self.output_surfaces);
         out.slot_by_key = std::mem::take(&mut self.output_slot_by_key);
-        out.provisional_get_function_list = std::mem::take(&mut self.output_provisional);
+        out.provisional_getters = std::mem::take(&mut self.output_provisional);
         out.slot_ordinals = std::mem::take(&mut self.output_ordinals);
         out.slot_unnamed_reasons = std::mem::take(&mut self.output_reasons);
         out.object_identities = std::mem::take(&mut self.output_identities);

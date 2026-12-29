@@ -40,7 +40,7 @@ impl AttachPlan {
     ) -> Result<Self, String> {
         if self.counter_consumed_end != 0
             || !self.retired_slots.is_empty()
-            || !self.provisional_get_function_list.is_empty()
+            || !self.provisional_getters.is_empty()
         {
             return Err("semantic subsets require a fresh initial plan".into());
         }
@@ -170,7 +170,7 @@ impl AttachPlan {
             slot_by_key,
             retired_keys: BTreeMap::new(),
             revivable: BTreeMap::new(),
-            provisional_get_function_list: BTreeMap::new(),
+            provisional_getters: BTreeMap::new(),
             reclaimed: BTreeMap::new(),
             retired_slots: BTreeSet::new(),
             aggregate_owners,

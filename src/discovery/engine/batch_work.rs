@@ -97,6 +97,8 @@ impl SelectionCoverageState {
 
 #[derive(Clone)]
 pub(super) struct CountOnlySeedWork {
+    /// The standard name of the getter.
+    pub(super) name: &'static str,
     pub(super) object: PinnedObjectId,
     pub(super) object_path: String,
     pub(super) file_offset: u64,

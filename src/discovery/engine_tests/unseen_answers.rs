@@ -9,10 +9,16 @@ use p11scope_ebpf_common::{
     DiscoveryRecord, LATENCY_BUCKETS,
 };
 
+use super::ScriptedSession;
 use super::{Engine, SelectionCoverageVerdict, observed_exec_record, selection_output_engines};
-use crate::discovery::engine::telemetry::StandardExportFact;
+use crate::discovery::identity::PinnedObjectId;
 use crate::metrics::{ArgumentReads, SlotReport};
-use crate::plan::ModuleId;
+use crate::plan::{AttachKey, ModuleId};
+
+/// The counters are there since then, and the calls come later. Both are after
+/// the start of the program that the engine looks at.
+const COUNTED: u64 = u64::MAX / 2;
+const CALLED: u64 = COUNTED + 1;
 
 /// What was counted of one function, all with CKR_OK.
 pub(crate) fn row(
@@ -50,10 +56,17 @@ pub(crate) fn row(
 pub(crate) fn covered_library() -> (Engine, ModuleId, u64) {
     let (mut engine, _) = selection_output_engines();
     let binding = *engine.selection.bindings().values().next().unwrap();
+    // The scenes have places of their own.
+    engine.selection.getter_hooks.clear();
     for name in ["C_GetFunctionList", "C_GetInterfaceList"] {
         let place = place_of(name, binding.file_offset);
         hook(&mut engine, name, binding.provider, place);
     }
+    let place = AttachKey {
+        object: binding.object,
+        file_offset: binding.file_offset,
+    };
+    engine.selection.counted_since.insert(place, COUNTED);
     (engine, binding.provider, binding.file_offset)
 }
 
@@ -66,21 +79,48 @@ pub(crate) fn place_of(name: &str, place: u64) -> u64 {
     }
 }
 
-fn hook(engine: &mut Engine, name: &str, library: ModuleId, place: u64) {
+/// The hook of a getter, and its counter with it. A library that is not the one
+/// of [`covered_library`] is mapped by the same program.
+fn hook(engine: &mut Engine, name: &str, library: ModuleId, file_offset: u64) {
     let hooks = engine.inputs.hooks();
     let (symbol, abi) = (hooks.id(name).unwrap(), hooks.abi(name).unwrap());
+    let binding = *engine.selection.bindings().values().next().unwrap();
+    let object = if library == binding.provider {
+        binding.object
+    } else {
+        let object = PinnedObjectId(library.0);
+        let mut modules = engine.publish.modules.iter();
+        let mut other = modules
+            .find(|it| it.object == binding.object)
+            .unwrap()
+            .clone();
+        other.object = object;
+        engine.publish.modules.push(other);
+        object
+    };
+    let place = AttachKey {
+        object,
+        file_offset,
+    };
     (engine.selection).note_getter_hook(symbol, abi, library, place);
+    engine.selection.counted_since.insert(place, COUNTED);
 }
 
 fn answer(engine: &mut Engine, name: &str, kind: u8, elements: u8) {
+    answer_at(engine, name, kind, elements, CALLED);
+}
+
+fn answer_at(engine: &mut Engine, name: &str, kind: u8, elements: u8, at: u64) {
     let symbol_id = engine.inputs.hooks().id(name).unwrap();
+    let pid = engine.view_table.views()[0].pid();
     for interface_index in 0..elements {
-        engine.note_getter_answer(&DiscoveryRecord {
+        let record = DiscoveryRecord {
             kind,
             symbol_id,
             interface_index,
-            ..observed_exec_record(1, 1)
-        });
+            ..observed_exec_record(pid, at)
+        };
+        engine.note_getter_answer(&record, &ScriptedSession::default());
     }
 }
 
@@ -186,7 +226,7 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
             AbsentCovered,
         ),
         (
-            "two libraries, one answer",
+            "another library has a call without an answer",
             "C_GetFunctionList",
             1,
             |engine, rows| {
@@ -198,6 +238,61 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
                 );
                 hook(engine, "C_GetFunctionList", ModuleId(9_999), 0);
                 rows.push(row("C_GetFunctionList", Some(ModuleId(9_999)), 0, 1));
+            },
+            AbsentCovered,
+        ),
+        (
+            "two libraries of one program, one answer",
+            "C_GetFunctionList",
+            1,
+            |engine, rows| {
+                hook(engine, "C_GetFunctionList", ModuleId(9_999), 0);
+                rows.push(row("C_GetFunctionList", Some(ModuleId(9_999)), 0, 1));
+                let kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+                answer(engine, "C_GetFunctionList", kind, 1);
+            },
+            AbsentUncovered,
+        ),
+        (
+            "another library has an answer more",
+            "C_GetFunctionList",
+            1,
+            |engine, rows| {
+                rows.push(row("C_GetFunctionList", Some(ModuleId(9_999)), 0, 1));
+                hook(engine, "C_GetFunctionList", ModuleId(9_999), 0);
+                engine.publish.modules.retain(|it| it.object.0 == 9_999);
+                let kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+                answer(engine, "C_GetFunctionList", kind, 1);
+                answer(engine, "C_GetFunctionList", kind, 1);
+            },
+            AbsentUncovered,
+        ),
+        (
+            "the parent asked before there was a counter, then a child",
+            "C_GetInterface",
+            1,
+            |engine, _| see_at(engine, true, COUNTED - 1),
+            ObservedUncovered,
+        ),
+        (
+            "the same with the list of all",
+            "C_GetInterfaceList",
+            1,
+            |engine, _| {
+                let kind = DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN;
+                answer_at(engine, "C_GetInterfaceList", kind, 2, COUNTED - 1);
+            },
+            AbsentUncovered,
+        ),
+        (
+            "a child that is a program by now asked for the size and the list",
+            "C_GetInterfaceList",
+            4,
+            |engine, _| {
+                see_elements(engine);
+                engine.unseen.new_programs_are_held(1);
+                engine.unseen.arrived(2, Some(10), None);
+                engine.unseen.started(2, 20, true);
             },
             AbsentUncovered,
         ),
@@ -247,54 +342,13 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
     }
 }
 
-/// Only a list that a program got has `C_GetInterface`, so nothing counts it. A
-/// copy of a process can have called it, and nobody would know.
-#[test]
-fn a_getter_without_a_counter_uncovers_its_library_when_there_was_a_copy() {
-    use SelectionCoverageVerdict::{AbsentCovered, AbsentUncovered};
-    let getter = "C_GetInterface";
-    for (has_copy, counter, expected) in [
-        (false, None, AbsentCovered),
-        (true, None, AbsentUncovered),
-        (true, Some(0), AbsentCovered),
-        // The function in a list is another one than the exported one.
-        (true, Some(16), AbsentUncovered),
-    ] {
-        let (mut engine, library, place) = covered_library();
-        engine.unseen.new_programs_are_held(1);
-        if has_copy {
-            engine.unseen.arrived(2, Some(10), None);
-        }
-        let rows: Vec<_> = (counter.iter())
-            .map(|away| row(getter, Some(library), place + away, 0))
-            .collect();
-        let unseen = engine.unseen_answers(&rows);
-        let verdict = engine.selection_coverage(library, &unseen);
-        assert_eq!(verdict, Some(expected), "{has_copy} {counter:?}");
-    }
-    // Without a hook on it the export alone tells of the getter.
-    for (fact, is_told) in [
-        (StandardExportFact::Present, true),
-        (StandardExportFact::Outside, true),
-        (StandardExportFact::Absent, false),
-    ] {
-        let mut engine = Engine::empty();
-        let library = ModuleId(7);
-        let exports = &mut engine.publish.capture_facts.history.standard_exports;
-        exports.insert(library, [fact].into());
-        hook(&mut engine, "C_GetFunctionList", library, 0);
-        assert!(engine.unseen_answers(&[]).is_empty());
-        engine.unseen.new_programs_are_held(1);
-        engine.unseen.arrived(2, Some(10), None);
-        assert_eq!(!engine.unseen_answers(&[]).is_empty(), is_told, "{fact:?}");
-        let counter = [row(getter, Some(library), 0, 0)];
-        assert!(engine.unseen_answers(&counter).is_empty(), "{fact:?}");
-    }
+fn see(engine: &mut Engine, answered: bool) {
+    see_at(engine, answered, CALLED);
 }
 
-fn see(engine: &mut Engine, answered: bool) {
+fn see_at(engine: &mut Engine, answered: bool, at: u64) {
     let id = *engine.selection.bindings().keys().next().unwrap();
-    engine.observe_selection(id, answered);
+    engine.observe_selection(id, at, answered);
 }
 
 /// One call that gave two interfaces.
@@ -331,10 +385,10 @@ fn a_getter_is_known_by_its_place() {
     let theirs = place + 16;
     let of_table = |place, calls| row("C_GetFunctionList", Some(library), place, calls);
     let kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
-    answer(&mut engine, "FC_GetFunctionList", kind, 1);
     let rows = [of_table(theirs, 1), of_table(place, 0)];
     assert!(!engine.unseen_answers(&rows).is_empty(), "no hook is there");
     hook(&mut engine, "FC_GetFunctionList", library, theirs);
+    answer(&mut engine, "FC_GetFunctionList", kind, 1);
     assert!(engine.unseen_answers(&rows).is_empty());
     assert!(!engine.unseen_answers(&[of_table(theirs, 2)]).is_empty());
     // The answer of one says nothing about the function of the other.

@@ -784,8 +784,13 @@ impl Engine {
                 let seeds = collected
                     .count_only_seeds
                     .iter()
-                    .map(|seed| {
-                        StoredSeed::of(self.publish.pinned(), seed.object, seed.file_offset)
+                    .map(|seed| StoredSeed {
+                        name: seed.name,
+                        hook: BlockedHookIdentity::of(
+                            self.publish.pinned(),
+                            seed.object,
+                            seed.file_offset,
+                        ),
                     })
                     .collect();
                 self.attach_debt.owe_blocked_static(

@@ -139,8 +139,13 @@ pub(crate) struct BlockedHookIdentity {
     pub(crate) file_offset: u64,
 }
 
-/// A blocked count-only seed is its hook site.
-pub(crate) type StoredSeed = BlockedHookIdentity;
+/// A blocked counter of a getter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredSeed {
+    /// The standard name of the getter.
+    pub(crate) name: &'static str,
+    pub(crate) hook: BlockedHookIdentity,
+}
 
 impl BlockedHookIdentity {
     pub(in crate::discovery::engine) fn of(

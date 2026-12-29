@@ -547,8 +547,8 @@ fn e8_owned_pending_seed_absorbed_at_key() {
     let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
     assert_eq!(
         engine.publish.plan.slots.len(),
-        1,
-        "the setup admits only the seed slot"
+        3,
+        "the setup admits only the seeds of the getters"
     );
     let seed = engine.publish.plan.slots[0].clone();
     // A table slot arrives at the seed's own key, then the seed retires
@@ -562,7 +562,7 @@ fn e8_owned_pending_seed_absorbed_at_key() {
         0,
         "the seed is absorbed at its key"
     );
-    assert_eq!(engine.publish.plan.slots.len(), 2, "both slots stay visible");
+    assert_eq!(engine.publish.plan.slots.len(), 4, "both slots stay visible");
     assert!(
         engine.publish.modules.iter().all(|module| module
             .scanned
@@ -611,8 +611,8 @@ fn e9_owned_pending_loader_scan_branch_unchanged() {
     assert!(engine.owned_publication_pending(pid));
     assert_eq!(
         engine.publish.plan.slots.len(),
-        1,
-        "the scan admits only the seed slot"
+        3,
+        "the scan admits only the seeds of the getters"
     );
     engine.publish.plan.deactivate(0);
     assert_eq!(

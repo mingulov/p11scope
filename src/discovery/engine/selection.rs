@@ -31,9 +31,10 @@ owned_state! {
         /// mapped. They cover it from its first call, as long as every stop of
         /// the process held.
         held_since_mapped: BTreeSet<u64>,
-        /// The lists that each getter of the hook registry handed out as its
-        /// hook saw it. `C_GetInterface` counts at its binding.
-        answers: BTreeMap<u32, u64>,
+        /// `C_GetInterface` has its answers at its binding.
+        answers: unseen_answers::Answers,
+        /// Since when the calls of a getter are counted, by its place.
+        counted_since: BTreeMap<plan::AttachKey, u64>,
         /// Where the hooks of these getters are.
         getter_hooks: BTreeMap<u32, unseen_answers::GetterHook>,
         /// Task 1.6 experiment: broad admission. Set once from
@@ -189,6 +190,7 @@ impl SelectionState {
             owned: None,
             held_since_mapped: BTreeSet::new(),
             answers: BTreeMap::new(),
+            counted_since: BTreeMap::new(),
             getter_hooks: BTreeMap::new(),
             broad_admit: false,
             counter_hint: false,

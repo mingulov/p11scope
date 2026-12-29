@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov
 
-/// With `LIBRARY` a provider, without it a program. The provider gives a list of
-/// its own to `C_GetInterface`, made at that moment: the file does not show it.
-/// The program works through `C_GetFunctionList`, and forked children ask
-/// `C_GetInterface` and work through that.
+/// With `LIBRARY` a provider, without it a program. The provider gives lists of
+/// their own to `C_GetInterface`, one without and one with a version, made at
+/// that moment: the file does not show them. The program works through
+/// `C_GetFunctionList`, and forked children ask `C_GetInterface` for a version
+/// and work through that. With `first` the program asked it before, without a
+/// version; with `exec` each child starts another program at its end.
 const FORKED_GETTER_C: &str = r#"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -22,14 +25,15 @@ struct interface { const char *name; const void *list; unsigned long flags; };
 static volatile int last;
 #define SHOWN(n) static unsigned long f##n(void) { last = n; return 0; }
 #define MADE(n) static unsigned long g##n(void) { last = 1000 + n; return 0; }
-ALL(SHOWN) ALL(MADE)
+#define THIRD(n) static unsigned long h##n(void) { last = 2000 + n; return 0; }
+ALL(SHOWN) ALL(MADE) ALL(THIRD)
 #define FIELD(n) (void *)f##n,
-#define FILL(n) made.functions[at++] = (void *)g##n;
+#define FILL(n) made[0].functions[at] = (void *)g##n; made[1].functions[at++] = (void *)h##n;
 unsigned long C_GetFunctionList(struct list **out);
 /* The getter is the fourth function of a list. */
 static struct list shown = { { 2, 40 }, { ALL(FIELD) } };
-static struct list made;
-static struct interface face = { "PKCS 11", &made, 0 };
+static struct list made[2];
+static struct interface faces[2] = { { "PKCS 11", &made[0], 0 }, { "PKCS 11", &made[1], 0 } };
 unsigned long C_GetFunctionList(struct list **out)
 {
     shown.functions[3] = (void *)C_GetFunctionList;
@@ -40,10 +44,12 @@ unsigned long C_GetInterface(const char *name, void *version, struct interface *
 {
     int at = 0;
     ALL(FILL)
-    made.functions[3] = (void *)C_GetFunctionList;
-    made.version[0] = 2;
-    made.version[1] = 40;
-    *out = &face;
+    for (int i = 0; i < 2; i++) {
+        made[i].functions[3] = (void *)C_GetFunctionList;
+        made[i].version[0] = 2;
+        made[i].version[1] = 40;
+    }
+    *out = &faces[version != NULL];
     return 0;
 }
 #else
@@ -61,16 +67,24 @@ int main(int argc, char **argv)
     unsigned long (*interfaces)(const char *, void *, struct interface **, unsigned long)
         = dlsym(library, "C_GetInterface");
     struct list *list;
+    struct interface *interface;
+    unsigned char version[2] = { 2, 40 };
+    if (strstr(argv[3], "first")) {
+        if (interfaces(NULL, NULL, &interface, 0))
+            return 2;
+        work(interface->list);
+    }
     if (lists(&list))
         return 2;
     work(list);
     for (int child = 0; child < atoi(argv[2]); child++) {
         pid_t pid = fork();
         if (pid == 0) {
-            struct interface *interface;
-            if (interfaces(NULL, NULL, &interface, 0))
+            if (interfaces(NULL, version, &interface, 0))
                 _exit(1);
             work(interface->list);
+            if (strstr(argv[3], "exec"))
+                execl("/bin/true", "true", NULL);
             _exit(0);
         }
         int status;
@@ -83,9 +97,9 @@ int main(int argc, char **argv)
 "#;
 
 /// A forked child asks for the interface itself. The list that it got has no
-/// hooks, and its work is missing. No other list has `C_GetInterface`, so its
-/// call is not counted either. The report must not call the library covered or
-/// its counts exact then.
+/// hooks, and its work is missing. The report must not call the library covered
+/// or its counts exact then, also when the program itself asked before, or the
+/// child is another program by the end.
 #[test]
 #[ignore = "privileged: run-tree forked getter cell (root BPF capture, provider made by the cell)"]
 fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
@@ -99,7 +113,7 @@ fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
         .expect("execute gcc for the provider");
     assert!(status.success(), "the provider compiles");
     open_cell_dir(dir.path());
-    for children in [0, 1, 2] {
+    for (children, how) in [(0, ""), (1, ""), (2, ""), (0, "first"), (1, "first"), (1, "exec")] {
         for mode in [None, Some("metrics")] {
             let (_outdir, out) = out_dir();
             let mode_args = mode.map(|mode| ["--mode", mode]);
@@ -109,13 +123,14 @@ fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
                 .args(["-o", out.to_str().expect("utf8 out"), "--"])
                 .args([&program, &module])
                 .arg(children.to_string())
+                .arg(how)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::inherit())
                 .spawn()
                 .map(|child| GuardedChild { child }.wait_expect("run"))
                 .expect("spawn run");
-            let case = format!("{children} children, mode {mode:?}");
+            let case = format!("{children} children {how}, mode {mode:?}");
             assert!(status.success(), "{case}: every program did its work");
             let profile = read_profile(&out);
             let calls = |name: &str| -> u64 {
@@ -127,11 +142,13 @@ fn privileged_run_tree_a_list_that_only_a_forked_child_got_is_told() {
                 let counted = rows.iter().filter(of_name).map(|row| row["calls"].as_u64());
                 counted.map(|calls| calls.expect("calls")).sum()
             };
-            let made = 20 * (1 + children);
+            let made = 20 * (1 + children + u64::from(how == "first"));
             let observation = &profile["evidence"]["gap_classes"]["observation"];
-            if calls("C_GetInfo") == made {
+            let asked = children > 0 || how == "first";
+            if calls("C_GetInfo") == made && !(asked && mode.is_some()) {
                 assert_eq!(observation["status"], "exact", "{case}: {observation}");
             } else {
+                assert!(children > 0 || mode.is_some(), "{case}: nothing is missing");
                 assert_ne!(verdict(&profile), "COMPLETE", "{case}");
                 assert_ne!(observation["status"], "exact", "{case}: {observation}");
                 let covered = r#""coverage":"absent_covered""#;

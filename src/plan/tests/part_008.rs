@@ -1,6 +1,6 @@
 
 #[test]
-fn provisional_get_function_list_refuses_capacity() {
+fn provisional_getters_refuses_capacity() {
     let object = PinnedObjectId(7);
     let slots = (0..MAX_SLOTS)
         .map(|index| exact_slot(index, object, u64::from(index) * 8, 0, vec![ModuleId(0)]))
@@ -8,7 +8,8 @@ fn provisional_get_function_list_refuses_capacity() {
     let mut plan = exact_plan(slots, vec![exact_module(0, object)]);
 
     let error = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -17,7 +18,7 @@ fn provisional_get_function_list_refuses_capacity() {
         .unwrap_err();
 
     assert!(error.contains(&MAX_SLOTS.to_string()), "{error}");
-    assert!(plan.provisional_get_function_list.is_empty());
+    assert!(plan.provisional_getters.is_empty());
     assert_eq!(plan.slots.len(), MAX_SLOTS as usize);
 }
 
@@ -30,12 +31,13 @@ fn provisional_index_validation_rejects_stale_retired_and_mismatched_entries() {
     };
 
     let mut stale = provisional_plan(object);
-    stale.provisional_get_function_list.insert(key, object);
+    stale.provisional_getters.insert(key, object);
     assert!(stale.validate_slot_index().is_err());
 
     let mut retired = provisional_plan(object);
     let seeded = retired
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -44,12 +46,13 @@ fn provisional_index_validation_rejects_stale_retired_and_mismatched_entries() {
         .unwrap()
         .unwrap();
     retired.deactivate(seeded.index);
-    retired.provisional_get_function_list.insert(key, object);
+    retired.provisional_getters.insert(key, object);
     assert!(retired.validate_slot_index().is_err());
 
     let mut mismatched = provisional_plan(object);
     mismatched
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -57,13 +60,14 @@ fn provisional_index_validation_rejects_stale_retired_and_mismatched_entries() {
         })
         .unwrap();
     mismatched
-        .provisional_get_function_list
+        .provisional_getters
         .insert(key, PinnedObjectId(8));
     assert!(mismatched.validate_slot_index().is_err());
 
     let mut unowned = provisional_plan(object);
     unowned
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -78,7 +82,8 @@ fn provisional_index_validation_rejects_stale_retired_and_mismatched_entries() {
         vec![exact_module(0, object), exact_module(1, PinnedObjectId(8))],
     );
     wrong_owner
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),

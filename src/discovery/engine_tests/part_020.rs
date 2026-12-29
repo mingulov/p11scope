@@ -236,7 +236,8 @@ fn a_dead_stale_view_with_a_new_attach_target_stays_loud() {
         .file_offset;
     let slot = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object,
             object_path: module.path.clone(),
@@ -329,7 +330,8 @@ fn a_dead_stale_view_beside_a_live_newcomer_target_stays_loud() {
         .file_offset;
     let slot = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object,
             object_path: module.path.clone(),

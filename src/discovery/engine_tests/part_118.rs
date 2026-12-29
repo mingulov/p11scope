@@ -141,8 +141,8 @@ fn complete_initial_arming_names_the_post_ready_window_as_a_gap() {
         .expect("healthy completion runs");
     assert_eq!(
         engine.publish.plan.slots.len(),
-        1,
-        "the mid-completion return surfaced one counting slot"
+        3,
+        "the mid-completion return surfaced the counters of the getters"
     );
     let gap = engine
         .publish.counters

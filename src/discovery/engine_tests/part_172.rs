@@ -207,6 +207,7 @@ fn a_hook_that_only_a_report_of_a_living_process_names_is_not_withheld() {
                 place_count_only_seed(
                     &mut candidate,
                     &CountOnlySeedWork {
+                        name: "C_GetFunctionList",
                         object: slot.object,
                         object_path: slot.object_path.clone(),
                         file_offset: slot.file_offset,

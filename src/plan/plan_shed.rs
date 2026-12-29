@@ -15,7 +15,7 @@ impl AttachPlan {
             return;
         }
         let key = AttachKey::of(&self.slots[position]);
-        self.provisional_get_function_list.remove(&key);
+        self.provisional_getters.remove(&key);
         if !self.is_active(slot) {
             return;
         }
@@ -99,7 +99,7 @@ impl AttachPlan {
         }
         self.slot_by_key.retain(|_, position| *position < accepted);
         let slot_by_key = &self.slot_by_key;
-        self.provisional_get_function_list
+        self.provisional_getters
             .retain(|key, _| slot_by_key.contains_key(key));
         // Given-back cells take their reason entries with them.
         self.retain_readable_unnamed_reasons();
@@ -666,7 +666,7 @@ impl AttachPlan {
             .map(|(position, slot)| (AttachKey::of(slot), position))
             .collect();
         let slot_by_key = &self.slot_by_key;
-        self.provisional_get_function_list
+        self.provisional_getters
             .retain(|key, _| slot_by_key.contains_key(key));
         // Cells taken out take their reason entries with them.
         self.retain_readable_unnamed_reasons();

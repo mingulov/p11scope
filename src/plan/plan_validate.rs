@@ -120,7 +120,7 @@ impl AttachPlan {
                 }
             }
         }
-        for (key, object) in &self.provisional_get_function_list {
+        for (key, object) in &self.provisional_getters {
             let Some(position) = self.slot_by_key.get(key).copied() else {
                 return Err("provisional exact key is missing from attach index".into());
             };
@@ -133,7 +133,7 @@ impl AttachPlan {
             }
             if slot.descriptor_index != 0
                 || slot.semantics != SlotSemantics::COUNT_ONLY
-                || slot.names != ["C_GetFunctionList"]
+                || getter_of(&slot.names).is_none()
                 || slot.semantic_authorized
                 || slot.aliased
                 || slot.fork_safe

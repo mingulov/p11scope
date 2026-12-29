@@ -16,6 +16,18 @@ pub enum GetterKind {
     Interface,
 }
 
+impl GetterKind {
+    /// The function of the standard that works like this. A table calls it so
+    /// whatever the library calls its export.
+    pub const fn standard_name(self) -> &'static str {
+        match self {
+            Self::FunctionList => "C_GetFunctionList",
+            Self::InterfaceList => "C_GetInterfaceList",
+            Self::Interface => "C_GetInterface",
+        }
+    }
+}
+
 /// The getters of the standard. They are the only ones that are functions of a
 /// table themselves.
 pub const STANDARD_GETTER_NAMES: [&str; 3] =
@@ -98,6 +110,9 @@ mod tests {
             .collect();
         assert_eq!(interfaces, INTERFACE_GETTER_NAMES);
         assert_eq!(GETTERS.map(|(name, _)| name)[..3], STANDARD_GETTER_NAMES);
+        for (name, kind) in GETTERS {
+            assert!(name.ends_with(&kind.standard_name()[2..]), "{name}");
+        }
     }
 
     #[test]

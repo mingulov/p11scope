@@ -686,7 +686,8 @@ fn inventory_budget_is_carried_through_bootstrap_rebuild_selection_and_extension
     let object = PinnedObjectId(7);
     let mut bootstrap = inventory_plan(vec![], vec![exact_module(0, object)], 1);
     bootstrap
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -695,7 +696,8 @@ fn inventory_budget_is_carried_through_bootstrap_rebuild_selection_and_extension
         .unwrap();
     assert!(
         bootstrap
-            .add_provisional_get_function_list(ProvisionalGetFunctionList {
+            .add_provisional_getter(ProvisionalGetter {
+                name: "C_GetFunctionList",
                 module: ModuleId(0),
                 object,
                 object_path: "/opt/p11.so".into(),

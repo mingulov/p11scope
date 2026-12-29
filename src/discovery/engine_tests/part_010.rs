@@ -309,6 +309,7 @@ fn awaiting_seed_decision_survives_a_gap_rewording() {
         candidate.plan.modules_skipped[0].reason
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object,
         object_path: closure.path.clone(),
         file_offset: 0x10000,
@@ -430,6 +431,7 @@ fn capacity_refused_provider_seed_without_owner_stays_incomplete() {
         candidate.plan.modules_skipped
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object,
         object_path: provider.path.clone(),
         file_offset: 0x10000,
@@ -491,6 +493,7 @@ fn unpublished_closure_seed() -> (Engine, LiveCandidate, CountOnlySeedWork) {
         candidate.plan.modules_skipped[0].reason
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object,
         object_path: closure.path.clone(),
         file_offset: 0x10000,
@@ -550,6 +553,7 @@ fn refused_closure_seed() -> (Engine, LiveCandidate, CountOnlySeedWork) {
         "a refused closure awaits nothing"
     );
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object,
         object_path: closure.path.clone(),
         file_offset: 0x10000,

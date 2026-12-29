@@ -466,6 +466,13 @@ impl Engine {
                 "a selection record carried an unknown request-version class",
             ));
         };
+        if let Some((session, ..)) = &transaction {
+            let place = plan::AttachKey {
+                object: binding.object,
+                file_offset: binding.file_offset,
+            };
+            self.selection.note_counter(place, &**session);
+        }
         let request = SelectionRequest {
             name: request_name,
             version: request_version,
@@ -509,7 +516,7 @@ impl Engine {
                 version: result_version,
                 flags: record.interface_flags,
             };
-            self.observe_selection(binding.id, true);
+            self.observe_selection(binding.id, record.hook_ts_ns, true);
             read_loss = matches!(result_name, SelectionNameClass::Unreadable)
                 || matches!(result_version, SelectionVersionClass::Unreadable);
             let assessed = (|| -> Result<Vec<LiveInventoryMatch>, ()> {
@@ -619,10 +626,10 @@ impl Engine {
             }
             result = Some(observed);
         } else if record.return_rv == 0 {
-            self.observe_selection(binding.id, true);
+            self.observe_selection(binding.id, record.hook_ts_ns, true);
             read_loss = true;
         } else {
-            self.observe_selection(binding.id, false);
+            self.observe_selection(binding.id, record.hook_ts_ns, false);
         }
 
         let authority_shape = request.name == SelectionNameClass::ExactStandard

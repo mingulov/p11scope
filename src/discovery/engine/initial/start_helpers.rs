@@ -140,12 +140,12 @@ pub(in crate::discovery::engine) fn place_count_only_seed(
             return SeedPlacement::Terminal;
         }
         return SeedPlacement::Partial(
-            "a C_GetFunctionList seed had no unique candidate module owner",
+            "the counter of a getter had no unique candidate module owner",
         );
     };
     if second {
         return SeedPlacement::Partial(
-            "a C_GetFunctionList seed had no unique candidate module owner",
+            "the counter of a getter had no unique candidate module owner",
         );
     }
     candidate.asked_getters.insert(plan::AttachKey {
@@ -154,7 +154,8 @@ pub(in crate::discovery::engine) fn place_count_only_seed(
     });
     match candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: seed.name,
             module,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -166,7 +167,7 @@ pub(in crate::discovery::engine) fn place_count_only_seed(
         }
         Ok(None) => SeedPlacement::Placed,
         Err(_) => SeedPlacement::Partial(
-            "a C_GetFunctionList seed could not be added to the candidate plan",
+            "the counter of a getter could not be added to the candidate plan",
         ),
     }
 }

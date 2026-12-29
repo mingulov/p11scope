@@ -2581,9 +2581,12 @@ uses what `run` already hooked, and what it loads or starts is stopped
 until it is hooked, so it counts no such gap. Its calls are still missing
 when it alone asked a library for its functions and the library made that
 list while it ran. The report says so (`function list not fully
-identified`) and is never exact then. It says the same of any forked child
-when nothing counts the calls of the library's `C_GetInterface`. A library
-that p11scope knows only from its file, because it could look at no program
+identified`) and is never exact then. p11scope compares the counted
+calls of each getter with the answers that it saw. It does not tell a
+call of `C_GetInterfaceList` that asks only for the size from one that
+gets a list, so it can miss a child that asked only once, without the
+size before it, and then started another program. A library that
+p11scope knows only from its file, because it could look at no program
 that has it, is not judged this way. Loader
 hits are different: a load whose record resolves benignly — accepted,
 scan complete, no new provider, no suspicious close — is counted in

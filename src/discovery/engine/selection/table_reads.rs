@@ -389,6 +389,12 @@ impl Engine {
             if work.already_attached {
                 continue;
             }
+            // Before the hook: whatever it sees was counted then.
+            let place = plan::AttachKey {
+                object: work.object,
+                file_offset: work.file_offset,
+            };
+            self.selection.note_counter(place, session);
             if !*additions_allowed {
                 complete = false;
                 skipped = true;

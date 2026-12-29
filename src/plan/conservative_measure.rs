@@ -310,10 +310,10 @@ impl ConservativePlanCursor {
             6 => {
                 let next = match &self.measure_provisional_after {
                     Some(after) => old
-                        .provisional_get_function_list
+                        .provisional_getters
                         .range((Excluded(after), Unbounded))
                         .next(),
-                    None => old.provisional_get_function_list.first_key_value(),
+                    None => old.provisional_getters.first_key_value(),
                 };
                 let Some((key, _)) = next else {
                     self.measure_stage = 7;

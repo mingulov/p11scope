@@ -528,12 +528,13 @@ fn selection_table_rejects_missing_or_wrong_provider_without_mutation() {
 }
 
 #[test]
-fn provisional_get_function_list_seed_is_count_only_without_table_evidence() {
+fn provisional_getters_seed_is_count_only_without_table_evidence() {
     let object = PinnedObjectId(7);
     let mut plan = provisional_plan(object);
 
     let inserted = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -553,7 +554,7 @@ fn provisional_get_function_list_seed_is_count_only_without_table_evidence() {
     assert!(plan.modules[0].tables.is_empty());
     assert!(plan.surfaces.is_empty());
     assert_eq!(plan.entries_seen, 0);
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
 }
 
 // Fix round 1 removed the seed-topology tests with
@@ -568,14 +569,15 @@ fn provisional_get_function_list_seed_is_count_only_without_table_evidence() {
 fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
     let object = PinnedObjectId(7);
     let mut plan = provisional_plan(object);
-    let seed = |file_offset| ProvisionalGetFunctionList {
+    let seed = |file_offset| ProvisionalGetter {
+        name: "C_GetFunctionList",
         module: ModuleId(0),
         object,
         object_path: "/opt/p11.so".into(),
         file_offset,
     };
     let first = plan
-        .add_provisional_get_function_list(seed(0x10))
+        .add_provisional_getter(seed(0x10))
         .unwrap()
         .unwrap();
     assert_eq!(first.index, 0);
@@ -584,7 +586,7 @@ fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
     assert_eq!(plan.slot_index_for_key(key), None);
     // No clearance: a fresh cell, fail closed.
     let fresh = plan
-        .add_provisional_get_function_list(seed(0x10))
+        .add_provisional_getter(seed(0x10))
         .unwrap()
         .unwrap();
     assert_eq!(fresh.index, 1);
@@ -598,7 +600,7 @@ fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
     // growth, key re-indexed, retirement cleared, still valid.
     plan.set_revivable(BTreeMap::from([(key, RetiredPositions::at(false, 1))]));
     let revived = plan
-        .add_provisional_get_function_list(seed(0x10))
+        .add_provisional_getter(seed(0x10))
         .unwrap()
         .unwrap();
     assert_eq!(revived.index, 1);
@@ -608,14 +610,14 @@ fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
     assert!(plan.validate_slot_index().is_ok());
     // Active again: a repeat placement is a no-op.
     assert!(
-        plan.add_provisional_get_function_list(seed(0x10))
+        plan.add_provisional_getter(seed(0x10))
             .unwrap()
             .is_none()
     );
     // A retired slot that no longer matches fails closed even with
     // a position-matching clearance.
     let other = plan
-        .add_provisional_get_function_list(seed(0x20))
+        .add_provisional_getter(seed(0x20))
         .unwrap()
         .unwrap();
     let other_key = AttachKey::of(&other);
@@ -626,7 +628,7 @@ fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
         RetiredPositions::at(false, other.index as usize),
     )]));
     let fresh = plan
-        .add_provisional_get_function_list(seed(0x20))
+        .add_provisional_getter(seed(0x20))
         .unwrap()
         .unwrap();
     assert_eq!(fresh.index, 3);
@@ -640,7 +642,8 @@ fn provisional_seed_revives_a_cleared_retired_cell_in_place() {
 fn provisional_seed_revives_a_same_file_new_pin() {
     let old = PinnedObjectId(7);
     let new = PinnedObjectId(9);
-    let seed = |object| ProvisionalGetFunctionList {
+    let seed = |object| ProvisionalGetter {
+        name: "C_GetFunctionList",
         module: ModuleId(0),
         object,
         object_path: "/opt/p11.so".into(),
@@ -650,7 +653,7 @@ fn provisional_seed_revives_a_same_file_new_pin() {
     plan.object_identities
         .insert(old, test_identity(7, "sha-seed"));
     let first = plan
-        .add_provisional_get_function_list(seed(old))
+        .add_provisional_getter(seed(old))
         .unwrap()
         .unwrap();
     assert_eq!(first.index, 0);
@@ -663,7 +666,7 @@ fn provisional_seed_revives_a_same_file_new_pin() {
     };
     // Missing identity on the returning side: fail closed.
     let fresh = plan
-        .add_provisional_get_function_list(seed(new))
+        .add_provisional_getter(seed(new))
         .unwrap()
         .unwrap();
     assert_eq!(fresh.index, 1, "no identity, no reclaim");
@@ -673,12 +676,12 @@ fn provisional_seed_revives_a_same_file_new_pin() {
     plan.object_identities
         .insert(new, test_identity(7, "sha-seed"));
     let revived = plan
-        .add_provisional_get_function_list(seed(new))
+        .add_provisional_getter(seed(new))
         .unwrap()
         .unwrap();
     assert_eq!(revived.index, 0, "the same file reoccupies the seed cell");
     assert_eq!(plan.slots.len(), 2);
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
     assert!(plan.validate_slot_index().is_ok());
 }
 
@@ -695,7 +698,8 @@ fn provisional_seed_revives_a_same_file_new_pin() {
 fn provisional_seed_forward_flips_onto_a_retired_semantic_cell() {
     let old = PinnedObjectId(7);
     let new = PinnedObjectId(9);
-    let seed = |object| ProvisionalGetFunctionList {
+    let seed = |object| ProvisionalGetter {
+        name: "C_GetFunctionList",
         module: ModuleId(0),
         object,
         object_path: "/opt/p11.so".into(),
@@ -705,7 +709,7 @@ fn provisional_seed_forward_flips_onto_a_retired_semantic_cell() {
     let mut plan = provisional_plan(old);
     plan.object_identities.insert(old, identity.clone());
     let first = plan
-        .add_provisional_get_function_list(seed(old))
+        .add_provisional_getter(seed(old))
         .unwrap()
         .unwrap();
     assert_eq!(first.index, 0);
@@ -731,7 +735,7 @@ fn provisional_seed_forward_flips_onto_a_retired_semantic_cell() {
     };
     plan.object_identities.insert(new, identity);
     let revived = plan
-        .add_provisional_get_function_list(seed(new))
+        .add_provisional_getter(seed(new))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -746,7 +750,7 @@ fn provisional_seed_forward_flips_onto_a_retired_semantic_cell() {
     assert!(!plan.retired_slots().contains(&0));
     assert_eq!(plan.module_of_slot(0), Some(ModuleId(0)));
     assert_eq!(plan.module_ambiguous, 0);
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
     assert!(plan.validate_slot_index().is_ok());
 }
 
@@ -759,7 +763,8 @@ fn tableless_rebuild_carries_provisional_without_attach_delta() {
     };
     let mut plan = provisional_plan(object);
     let seeded = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -775,13 +780,13 @@ fn tableless_rebuild_carries_provisional_without_attach_delta() {
     let rebuilt = plan.rebuild_from_sources(&[tableless], &[], &PinnedObjects::empty());
     assert_eq!(rebuilt.entries_seen, 0);
     assert_eq!(rebuilt.slots, [seeded]);
-    assert_eq!(rebuilt.provisional_get_function_list.len(), 1);
+    assert_eq!(rebuilt.provisional_getters.len(), 1);
 
     let delta = plan.extend_exact(rebuilt).unwrap();
     assert!(delta.new.is_empty());
     assert!(delta.replace.is_empty());
     assert!(delta.retire.is_empty());
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
 }
 
 #[test]
@@ -793,7 +798,8 @@ fn real_table_reuses_provisional_slot_and_removes_marker() {
     };
     let mut plan = provisional_plan(object);
     let seeded = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -806,7 +812,7 @@ fn real_table_reuses_provisional_slot_and_removes_marker() {
 
     let rebuilt = plan.rebuild_from_sources(&[table], &[], &PinnedObjects::empty());
     assert_eq!(rebuilt.entries_seen, 1);
-    assert!(rebuilt.provisional_get_function_list.is_empty());
+    assert!(rebuilt.provisional_getters.is_empty());
     assert_eq!(rebuilt.slots.len(), 1);
     assert_eq!(rebuilt.slots[0].index, seeded.index);
 
@@ -814,7 +820,7 @@ fn real_table_reuses_provisional_slot_and_removes_marker() {
     assert!(delta.new.is_empty());
     assert!(delta.replace.is_empty());
     assert!(delta.retire.is_empty());
-    assert!(plan.provisional_get_function_list.is_empty());
+    assert!(plan.provisional_getters.is_empty());
     assert_eq!(plan.entries_seen, 1);
     assert_eq!(plan.slots[0].names, ["C_GetFunctionList"]);
 }
@@ -824,7 +830,8 @@ fn provider_retirement_prunes_provisional_marker_with_slot() {
     let object = PinnedObjectId(7);
     let mut plan = provisional_plan(object);
     let seeded = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -836,7 +843,7 @@ fn provider_retirement_prunes_provisional_marker_with_slot() {
     let retired = plan.retire_unpinned_targets(&PinnedObjects::empty(), 0);
     assert_eq!(retired.as_slice(), std::slice::from_ref(&seeded));
     assert!(!plan.is_active(seeded.index));
-    assert!(plan.provisional_get_function_list.is_empty());
+    assert!(plan.provisional_getters.is_empty());
 }
 
 #[test]
@@ -848,7 +855,8 @@ fn latched_ambiguity_keeps_a_provisional_target_through_tableless_rebuild() {
     };
     let mut plan = provisional_plan(object);
     let seeded = plan
-        .add_provisional_get_function_list(ProvisionalGetFunctionList {
+        .add_provisional_getter(ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: ModuleId(0),
             object,
             object_path: "/opt/p11.so".into(),
@@ -863,7 +871,7 @@ fn latched_ambiguity_keeps_a_provisional_target_through_tableless_rebuild() {
     assert!(plan.validate_slot_index().is_ok());
     assert_eq!(plan.module_of_slot(seeded.index), None);
     assert!(plan.slot_is_module_ambiguous(seeded.index));
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
 
     let mut tableless = scanned_with(key, "/opt/p11.so", []);
     tableless.scanned.tables.clear();
@@ -874,7 +882,7 @@ fn latched_ambiguity_keeps_a_provisional_target_through_tableless_rebuild() {
     assert!(delta.new.is_empty());
     assert!(delta.replace.is_empty());
     assert!(delta.retire.is_empty());
-    assert_eq!(plan.provisional_get_function_list.len(), 1);
+    assert_eq!(plan.provisional_getters.len(), 1);
     assert!(plan.slot_is_module_ambiguous(seeded.index));
 
     let mut table = scanned_with(key, "/opt/p11.so", [0x10]);
@@ -884,7 +892,7 @@ fn latched_ambiguity_keeps_a_provisional_target_through_tableless_rebuild() {
     assert!(delta.new.is_empty());
     assert!(delta.replace.is_empty());
     assert!(delta.retire.is_empty());
-    assert!(plan.provisional_get_function_list.is_empty());
+    assert!(plan.provisional_getters.is_empty());
     assert_eq!(plan.slots[seeded.index as usize].descriptor_index, 0);
     assert!(plan.slot_is_module_ambiguous(seeded.index));
 }

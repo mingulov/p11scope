@@ -465,7 +465,7 @@ impl AttachPlan {
         self.vendor_interfaces = rebuilt.vendor_interfaces;
         self.interface_list = rebuilt.interface_list;
         self.slot_by_key = slot_by_key;
-        self.provisional_get_function_list = rebuilt.provisional_get_function_list;
+        self.provisional_getters = rebuilt.provisional_getters;
         self.retired_slots = retired_slots;
         self.retired_keys = retired_keys;
         self.revivable = revivable;

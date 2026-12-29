@@ -772,7 +772,7 @@ fn mixed_exit_only_and_real_rejects_leave_comparable_growth() {
 }
 
 #[test]
-fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
+fn loader_batch_route_adds_a_seed_for_each_getter_without_table_surface() {
     let (_dir, mut engine, _context, record, mut session) = armed_seed_route(2);
     engine.publish.capture_facts.next_module_id = 7;
     let first = apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
@@ -808,7 +808,7 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
             .iter()
             .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
-        1
+        3
     );
     assert_eq!(
         engine.publish.plan.slots[0].names,
@@ -825,7 +825,7 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
             .filter(|count| **count > 0)
             .count(),
         1,
-        "an exact repeated loader record does not reattach the seed"
+        "an exact repeated loader record does not reattach the seeds"
     );
     assert_eq!(
         session.dynamic_attach_calls.len(),
@@ -839,6 +839,6 @@ fn loader_batch_route_adds_one_count_only_seed_without_table_surface() {
             .iter()
             .filter(|slot| engine.publish.plan.is_active(slot.index))
             .count(),
-        1
+        3
     );
 }

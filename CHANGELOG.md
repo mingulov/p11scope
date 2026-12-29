@@ -109,11 +109,14 @@ versioned separately and are opaque, exact dispatch keys.
 - A report no longer calls its counts exact, or a library covered, when a program
   got a list of functions that p11scope did not see, for example a forked child
   that asks for one itself. This holds for `run`, `profile`, `trace` and their
-  metrics mode. The calls through such a list are still not counted. When no list
-  that p11scope knows has the library's `C_GetInterface`, its calls are not
-  counted, and a forked child alone makes the report `PARTIAL`. In metrics mode
-  p11scope sees no answer of `C_GetInterface`, so a capture in which a program
-  calls it is `PARTIAL`.
+  metrics mode. The calls through such a list are still not counted. In metrics
+  mode p11scope sees no answer of `C_GetInterface`, so a capture in which a
+  program calls it is `PARTIAL`.
+- The calls of `C_GetInterface` and `C_GetInterfaceList`, and of the getters of
+  NSS that begin with `NSC_` and `FC_`, are counted from the moment a library is
+  hooked, as those of `C_GetFunctionList` are. Before, a call was not counted
+  when p11scope learned the function only from its answer, so these rows can
+  show more calls than in 0.8.3.
 
 ## [0.8.3] - 2026-12-29
 

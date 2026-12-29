@@ -36,7 +36,8 @@ fn static_seed_attach_exhaustion_withholds_slot_for_retry() {
         .id;
     let slot = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -142,7 +143,8 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
     // Two cells on one object: the lower waits, the higher completes.
     let low = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -152,7 +154,8 @@ fn exhaustion_withhold_preserves_surviving_attached_slot_indices() {
         .unwrap();
     let high = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -300,7 +303,8 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
     // Two cells on one object: the lower waits, the higher completes.
     let low = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -310,7 +314,8 @@ fn exhaustion_withhold_reuses_a_semantic_cell_in_place_on_retry() {
         .unwrap();
     let high = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path.clone(),
@@ -446,6 +451,7 @@ fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
         .unwrap()
         .id;
     let seed = CountOnlySeedWork {
+        name: "C_GetFunctionList",
         object,
         object_path: module.path.clone(),
         file_offset: ElfSnapshot::read(&candidate.pinned.file_for(object).unwrap())
@@ -457,7 +463,8 @@ fn static_seed_preflight_refusal_keeps_accepted_plan_and_links_unchanged() {
     };
     let slot = candidate
         .plan
-        .add_provisional_get_function_list(plan::ProvisionalGetFunctionList {
+        .add_provisional_getter(plan::ProvisionalGetter {
+            name: "C_GetFunctionList",
             module: owner,
             object: seed.object,
             object_path: seed.object_path,

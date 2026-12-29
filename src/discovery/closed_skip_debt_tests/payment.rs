@@ -64,8 +64,8 @@ fn frame_skipped_export_after_exact_static_reattach_files_no_row() {
         assert!(
             engine.publish.plan.slots.iter().any(|slot| {
                 engine.publish.plan.is_active(slot.index)
-                    && slot.object == seed.object
-                    && slot.file_offset == seed.file_offset
+                    && slot.object == seed.hook.object
+                    && slot.file_offset == seed.hook.file_offset
             }),
             "every owed seed exact-active: {seed:?}"
         );

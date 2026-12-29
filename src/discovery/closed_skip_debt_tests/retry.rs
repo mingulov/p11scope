@@ -49,9 +49,12 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         BTreeSet::new(),
         vec![StoredSeed {
-            key: Some(key.clone()),
-            object,
-            file_offset,
+            name: "C_GetFunctionList",
+            hook: BlockedHookIdentity {
+                key: Some(key.clone()),
+                object,
+                file_offset,
+            },
         }],
     );
     engine.settle_attach_debt(&ScriptedSession::default(), None);
@@ -69,9 +72,12 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         BTreeSet::new(),
         vec![StoredSeed {
-            key: Some(key.clone()),
-            object,
-            file_offset: file_offset + 1,
+            name: "C_GetFunctionList",
+            hook: BlockedHookIdentity {
+                key: Some(key.clone()),
+                object,
+                file_offset: file_offset + 1,
+            },
         }],
     );
     engine.settle_attach_debt(&ScriptedSession::default(), None);
@@ -90,9 +96,12 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         BTreeSet::new(),
         vec![StoredSeed {
-            key: Some(key.clone()),
-            object: PinnedObjectId(u32::MAX),
-            file_offset,
+            name: "C_GetFunctionList",
+            hook: BlockedHookIdentity {
+                key: Some(key.clone()),
+                object: PinnedObjectId(u32::MAX),
+                file_offset,
+            },
         }],
     );
     engine.settle_attach_debt(&ScriptedSession::default(), None);
@@ -110,9 +119,12 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         BTreeSet::new(),
         vec![StoredSeed {
-            key: None,
-            object,
-            file_offset,
+            name: "C_GetFunctionList",
+            hook: BlockedHookIdentity {
+                key: None,
+                object,
+                file_offset,
+            },
         }],
     );
     engine.settle_attach_debt(&ScriptedSession::default(), None);
@@ -130,9 +142,12 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         BTreeSet::new(),
         vec![StoredSeed {
-            key: None,
-            object,
-            file_offset: file_offset + 1,
+            name: "C_GetFunctionList",
+            hook: BlockedHookIdentity {
+                key: None,
+                object,
+                file_offset: file_offset + 1,
+            },
         }],
     );
     engine.settle_attach_debt(&ScriptedSession::default(), None);
@@ -287,10 +302,13 @@ fn second_closed_batch_reowes_without_duplicating_seeds() {
         !owed.tail_request_owed && owed.exports.is_owed(),
         "re-owed, request spent: {owed:?}"
     );
-    assert_eq!(owed.static_seeds.len(), 1, "seeds dedup: {owed:?}");
+    assert_eq!(owed.static_seeds.len(), 3, "seeds dedup: {owed:?}");
     assert_eq!(
         skipped_export_requests(),
         vec![
+            // One for the counter of each getter.
+            (view, SkipOrigin::TickStaticClosed),
+            (view, SkipOrigin::TickStaticClosed),
             (view, SkipOrigin::TickStaticClosed),
             (view, SkipOrigin::BatchTailClosed)
         ],
@@ -565,13 +583,11 @@ fn closed_owed_getter_pass_owes_getter_skip() {
 fn replay_places_seeds_only_for_live_owned_modules() {
     let (mut fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
-    let seed_fo = engine
-        .attach_debt
-        .closed_skip_debt
-        .get(&view)
-        .expect("the closed scan owes its skip")
-        .static_seeds[0]
-        .file_offset;
+    let owed = engine.attach_debt.closed_skip_debt.get(&view);
+    let owed = owed.expect("the closed scan owes its skip");
+    let seeds: Vec<_> = (owed.static_seeds.iter())
+        .map(|seed| seed.hook.file_offset)
+        .collect();
     let modules: Vec<_> = engine
         .publish
         .modules
@@ -596,8 +612,8 @@ fn replay_places_seeds_only_for_live_owned_modules() {
             .iter()
             .map(|slot| slot.file_offset)
             .collect::<Vec<_>>(),
-        vec![seed_fo],
-        "exactly the stored seed is replayed"
+        seeds,
+        "exactly the stored seeds are replayed"
     );
     // Stale: no replay, silently.
     fixture.child.kill().expect("kill the fixture child");
@@ -661,8 +677,8 @@ fn failed_seed_reattach_keeps_static_debt() {
         .get(&view)
         .cloned()
         .expect("the closed scan owes its skip");
-    assert_eq!(owed.static_seeds.len(), 1);
-    let seed_fo = owed.static_seeds[0].file_offset;
+    assert_eq!(owed.static_seeds.len(), 3);
+    let seed_fo = owed.static_seeds[0].hook.file_offset;
     session.fail_target_slots([0]);
     let attach_calls_before = session.attached_requests.len();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();

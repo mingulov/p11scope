@@ -217,10 +217,10 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
                 && target.hook.key.as_ref() == Some(&module_key)),
         "provider-owned hooks carry the hook identity too: {owed:?}"
     );
-    assert_eq!(owed.static_seeds.len(), 1, "the seed is stored: {owed:?}");
-    assert_eq!(owed.static_seeds[0].key, Some(module_key));
-    assert_eq!(owed.static_seeds[0].object, module_object);
-    let seed_fo = owed.static_seeds[0].file_offset;
+    assert_eq!(owed.static_seeds.len(), 3, "the seeds are stored: {owed:?}");
+    assert_eq!(owed.static_seeds[0].hook.key, Some(module_key));
+    assert_eq!(owed.static_seeds[0].hook.object, module_object);
+    let seed_fo = owed.static_seeds[0].hook.file_offset;
     let attach_calls_before = session.attached_requests.len();
     apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
     assert!(

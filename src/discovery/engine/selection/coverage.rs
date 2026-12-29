@@ -282,10 +282,17 @@ impl Engine {
 
     /// The hook saw a call return. `answered`: with CKR_OK, so it gave an
     /// interface.
-    pub(in crate::discovery::engine) fn observe_selection(&mut self, id: u64, answered: bool) {
+    pub(in crate::discovery::engine) fn observe_selection(
+        &mut self,
+        id: u64,
+        at: u64,
+        answered: bool,
+    ) {
         if let Some(binding) = self.selection.selection_bindings.get_mut(&id) {
             binding.observed = true;
-            binding.answers = binding.answers.saturating_add(u64::from(answered));
+        }
+        if answered {
+            self.selection.note_interface(id, at);
         }
     }
 

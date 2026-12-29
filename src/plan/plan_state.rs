@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/plan.rs
 
+use p11scope_file_functions::STANDARD_GETTER_NAMES;
+
 use super::*;
 
 /// Mutation generation of one [`AttachPlan`] value. Bumped first by every
@@ -90,12 +92,24 @@ impl AttachKey {
     }
 }
 
+/// A getter of a library whose tables do not show it (yet): its calls are
+/// counted from the moment the library is hooked. The slot is the one that a
+/// table with this function would get.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ProvisionalGetFunctionList {
+pub(crate) struct ProvisionalGetter {
+    /// The standard name: a table calls it so whatever the export is called.
+    pub(crate) name: &'static str,
     pub(crate) module: ModuleId,
     pub(crate) object: PinnedObjectId,
     pub(crate) object_path: String,
     pub(crate) file_offset: u64,
+}
+
+/// The getter that a slot of this one name counts.
+pub(super) fn getter_of(names: &[String]) -> Option<&'static str> {
+    let [name] = names else { return None };
+    let mut getters = STANDARD_GETTER_NAMES.iter().copied();
+    getters.find(|getter| getter == name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

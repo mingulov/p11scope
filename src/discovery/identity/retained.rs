@@ -119,6 +119,17 @@ pub(crate) struct ProvedEntry {
     pub(crate) meta: EntryMeta,
 }
 
+impl Entry {
+    /// The file that somebody has open for writing, if its hooks would be in it.
+    pub(super) fn is_being_written(&self) -> Option<Arc<std::fs::File>> {
+        let (file, on_overlay) = self.kernel.below().to_guard(self.file.arc());
+        let mut files = [Some(file), on_overlay].into_iter().flatten();
+        files
+            .find(|file| p11scope_providers::guard::is_being_written(file))
+            .cloned()
+    }
+}
+
 impl ProvedEntry {
     /// Notes where the file lies below its overlay, by the table of mounts that it
     /// was opened with.

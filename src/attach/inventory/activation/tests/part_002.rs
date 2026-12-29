@@ -670,7 +670,7 @@ fn a_hook_set_while_its_file_changed_is_taken_back() {
         let mut files = crate::attach::probes_multi::HookFiles::default();
         let path = files.add(hook.clone());
         let mut writer = open(&fixture);
-        let link = files.hook_by_link(&path, |_| {
+        let link = files.hook(&path, |_| {
             if changed {
                 writer.write_all(&[0])?;
             }
@@ -682,7 +682,7 @@ fn a_hook_set_while_its_file_changed_is_taken_back() {
                 assert!(changed);
                 assert_eq!(error.to_string(), "the file changed while attaching");
                 // Each function is tried alone after this: no hook is set again.
-                let again = files.hook_by_link(&path, |_| -> std::io::Result<()> { panic!("hooked again") });
+                let again = files.hook(&path, |_| -> std::io::Result<()> { panic!("hooked again") });
                 assert!(again.is_err());
             }
         }

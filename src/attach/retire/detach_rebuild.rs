@@ -225,7 +225,7 @@ impl Session {
                     .expect("every rebuilt side pre-resolved its program fd");
                 let (offsets, cookies): (Vec<u64>, Vec<u64>) = slice.iter().copied().unzip();
                 pid_continuity::NativeAttempt::run(pid_continuity::comparable_monotonic_ns, || {
-                    hook_files.hook_by_link(path, |path| {
+                    hook_files.hook(path, |path| {
                         attach_group(prog_fd, pid, path, &offsets, &cookies, is_return)
                     })
                 })

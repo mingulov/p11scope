@@ -277,7 +277,11 @@ impl PinnedObjects {
             forged,
             one_name: !self.can_give_up(&entry.raw),
         };
-        let is_being_written = || p11scope_providers::guard::is_being_written(entry.file.arc());
+        let mut written = None;
+        let is_being_written = || {
+            written = entry.is_being_written();
+            written.is_some()
+        };
         let choice = choose(&held, facts, is_being_written);
         match choice {
             FileChoice::Known(id) => {
@@ -301,7 +305,8 @@ impl PinnedObjects {
             }
             FileChoice::LookAgain(LookFor::Writer) => {
                 self.waiting_copies.insert(key);
-                self.open_for_writing.insert(key, entry.file.arc().clone());
+                self.open_for_writing
+                    .extend(written.map(|file| (key, file)));
                 skipped.push(Skipped {
                     subject: entry.path.clone(),
                     reason: LookFor::Writer.meanwhile().text().into(),

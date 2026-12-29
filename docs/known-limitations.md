@@ -146,8 +146,8 @@ programs that load the file in that time can break, when
   for this and for a missing `CAP_LEASE`, once on standard error;
 - the capture runs with `run --pause never`, which holds up nobody. Here it can
   be some seconds until the probes are out; p11scope says so when it starts;
-- somebody writes directly into the upper folder of a container's overlay, not
-  through the container;
+- the library is in a container, somebody writes into it not through the container
+  but in the folders of its layers, and p11scope could not find it there;
 - p11scope itself is stopped (`SIGSTOP`) for more than 45 seconds, the time
   after which the kernel lets the writer go on
   (`/proc/sys/fs/lease-break-time`), or it needs more than 10 seconds to take
@@ -156,11 +156,11 @@ programs that load the file in that time can break, when
   within about half a second, but the program that writes does not always wait
   for that.
 
-A program in one container that writes into a library of the image takes the
-probes out of that library for all containers of the image, normally for about a
-second. The same is so for programs in his own container that loaded the library
-before he changed it; there it can be some seconds. No answer gets wrong, but
-calls are missing, and the report says so.
+A program in a container that writes into a library of the image gets a copy of
+it. The probes stay in the file of the image, which the other containers and the
+programs that loaded it before go on using. When p11scope cannot find that file
+below the overlay, it takes the probes out for all of them, normally for about a
+second. No answer gets wrong, but calls are missing, and the report says so.
 
 A program that is broken stays so after the capture: start it again. To be safe
 in these cases, replace the file instead of writing into it.

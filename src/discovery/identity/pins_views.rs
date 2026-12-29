@@ -61,7 +61,7 @@ impl PinnedObjects {
     ) -> Result<(), String> {
         let hooked: BTreeSet<_> = hooked.into_iter().collect();
         let is_unsafe = |entry| {
-            let path = HookFile::of(entry).path_for_link();
+            let path = HookFile::of(entry).path_to_hook();
             // What cannot be looked at is for the attach to report.
             scopekit_uprobe_multi::is_unsafe_to_link(&path).unwrap_or(false)
         };

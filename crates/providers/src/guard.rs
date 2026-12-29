@@ -65,9 +65,15 @@ impl Hook {
     }
 
     /// Asks the link itself. `None` when the hook is out, or when it is held by
-    /// something else than an `L`.
+    /// something else than an `L`. A hook that has to leave for the writers of two
+    /// files is one within the other.
     pub fn ask<L: 'static, R>(&self, question: impl FnOnce(&L) -> R) -> Option<R> {
-        lock(&self.slot).as_ref()?.downcast_ref().map(question)
+        let link = lock(&self.slot);
+        let link = link.as_ref()?;
+        match link.downcast_ref::<Self>() {
+            Some(inner) => inner.ask(question),
+            None => link.downcast_ref().map(question),
+        }
     }
 }
 

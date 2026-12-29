@@ -1,14 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! The file below an overlay, for uprobe-multi hooks.
+//! The file below an overlay, which hooks are set in.
 //!
-//! A kernel before 6.12 looks the hooked file up again by its path when the hook
-//! is removed. On an overlay that is another file after a change in the
-//! container, and then the kernel can crash (`scopekit_uprobe_multi::closing`).
-//! The kernel has the same hook when it is set through the path of the file in
-//! its layer, and that path always leads to the same file. So the layers are
-//! read from the table of mounts, and the kernel itself says which of the files
-//! there is the one that is held open.
+//! The path on the overlay leads to another file after a change in the container.
+//! The path of the file in its layer always leads to the same one, and the kernel
+//! has the same hook either way. Two things need that path:
+//! - A kernel before 6.12 looks the hooked file up again when the hook is removed,
+//!   and can crash when it finds another one (`scopekit_uprobe_multi::closing`).
+//! - Whether somebody writes into the hooked file is a question about the file in
+//!   the layer. A container that writes into its library gets a copy, and the file
+//!   that all others go on using stays as it is, with its hooks.
+//!
+//! So the layers are read from the table of mounts, and the kernel itself says
+//! which of the files there is the one that is held open.
 
 use super::*;
 use scopekit_procfs::mountinfo::{
@@ -25,8 +29,23 @@ const MAX_DEPTH: usize = 4;
 #[derive(Debug, Default)]
 pub(super) struct BelowOverlay {
     /// Where the file can be, the topmost layer first.
-    places: OnceLock<Vec<PathBuf>>,
-    file: OnceLock<Option<Arc<File>>>,
+    places: OnceLock<Vec<Place>>,
+    layer: OnceLock<Option<Layer>>,
+}
+
+/// A path that the file can have in one of the layers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    path: PathBuf,
+    /// The layer that takes the changes of the container.
+    is_upper: bool,
+}
+
+/// The file in its layer.
+#[derive(Debug, Clone)]
+struct Layer {
+    file: Arc<File>,
+    is_upper: bool,
 }
 
 impl BelowOverlay {
@@ -35,11 +54,23 @@ impl BelowOverlay {
         let _ = self.places.set(places(file, mounts));
     }
 
-    /// The path to set a uprobe-multi hook through, for the file that `path`
-    /// leads to: `path` itself where that is safe, or where nothing better is
-    /// known. Then the hook is refused with the reason.
-    pub(super) fn path_for_link(&self, file: &File, path: PathBuf) -> PathBuf {
-        self.for_link(file).map_or(path, fd_path)
+    /// The file to hook for `file`: itself, or as it is in its layer. Itself also
+    /// where the layer is not known; a link that is not safe there is refused.
+    pub(super) fn to_hook<'a>(&'a self, file: &'a Arc<File>) -> &'a Arc<File> {
+        self.layer(file).map_or(file, |layer| &layer.file)
+    }
+
+    /// The files that nobody may write into while `file` is hooked. In the layer
+    /// for the changes that is also the one on the overlay: one that is cut short
+    /// by its name there is not opened in the layer.
+    pub(super) fn to_guard<'a>(
+        &'a self,
+        file: &'a Arc<File>,
+    ) -> (&'a Arc<File>, Option<&'a Arc<File>>) {
+        match self.layer(file) {
+            Some(layer) => (&layer.file, layer.is_upper.then_some(file)),
+            None => (file, None),
+        }
     }
 
     /// `file` as it is in its layer, if a link on `file` itself is not safe.
@@ -48,13 +79,19 @@ impl BelowOverlay {
         if !scopekit_uprobe_multi::is_unsafe_to_link(&fd_path(file)).unwrap_or(false) {
             return None;
         }
-        let below = self.file.get_or_init(|| {
+        self.layer(file).map(|layer| &*layer.file)
+    }
+
+    fn layer(&self, file: &File) -> Option<&Layer> {
+        if !is_on(file, OVERLAYFS_SUPER_MAGIC).unwrap_or(false) {
+            return None;
+        }
+        let layer = self.layer.get_or_init(|| {
             let known = self.places.get().map_or(&[][..], Vec::as_slice);
             find(file, known, MAX_DEPTH)
                 .or_else(|| find(file, &places(file, &own_mounts()), MAX_DEPTH))
-                .map(Arc::new)
         });
-        below.as_deref()
+        layer.as_ref()
     }
 }
 
@@ -68,17 +105,19 @@ fn own_mounts() -> String {
 
 /// Where the layers of the overlay would have `file`. The link of an opened file
 /// shows its path in the mounts of the process that it was opened for.
-fn places(file: &File, mounts: &str) -> Vec<PathBuf> {
+fn places(file: &File, mounts: &str) -> Vec<Place> {
     let Ok(merged) = std::fs::read_link(fd_path(file)) else {
         return Vec::new();
     };
     // A program goes on with its library after an update has removed the name.
     let merged = merged.to_string_lossy();
     let merged = Path::new(merged.strip_suffix(" (deleted)").unwrap_or(&merged));
-    upper_rooted_candidate_from_mountinfo(mounts, merged)
-        .map(|(_, upper)| upper)
-        .into_iter()
-        .chain(lower_candidates_from_mountinfo(mounts, merged))
+    let upper = upper_rooted_candidate_from_mountinfo(mounts, merged);
+    let upper = upper.into_iter().map(|(_, path)| (path, true));
+    let lower = lower_candidates_from_mountinfo(mounts, merged).into_iter();
+    upper
+        .chain(lower.map(|path| (path, false)))
+        .map(|(path, is_upper)| Place { path, is_upper })
         .collect()
 }
 
@@ -114,30 +153,40 @@ fn root_without_mounts() -> Option<&'static File> {
 /// mounted the overlay named the layers as seen from there, which mostly is the
 /// host: so also as its first process sees them, and as they are without the
 /// mounts on top.
-fn find(wanted: &File, places: &[PathBuf], depth: usize) -> Option<File> {
+fn find(wanted: &File, places: &[Place], depth: usize) -> Option<Layer> {
     let size = wanted.metadata().ok()?.len();
-    let seen_by_host = places
-        .iter()
-        .filter_map(|place| Some(Path::new("/proc/1/root").join(place.strip_prefix("/").ok()?)));
-    let covered = places.iter().filter_map(|place| {
-        Some(fd_path(root_without_mounts()?).join(place.strip_prefix("/").ok()?))
-    });
-    let places = places.iter().cloned().chain(seen_by_host).chain(covered);
+    let seen_from = |root: PathBuf| {
+        places.iter().filter_map(move |place| {
+            let path = root.join(place.path.strip_prefix("/").ok()?);
+            Some(Place { path, ..*place })
+        })
+    };
+    let by_host = seen_from("/proc/1/root".into());
+    let covered = root_without_mounts().map(|root| seen_from(fd_path(root)));
+    let covered = covered.into_iter().flatten();
+    let places = places.iter().cloned().chain(by_host).chain(covered);
     // A mount with very many layers names them from a folder that is not told.
     places
-        .filter(|place| place.is_absolute())
+        .filter(|place| place.path.is_absolute())
         .find_map(|place| {
-            let layer = open_object(&place).ok()?;
+            let layer = open_object(&place.path).ok()?;
             if layer.metadata().ok()?.len() != size {
                 return None;
             }
             if is_on(&layer, OVERLAYFS_SUPER_MAGIC).ok()? {
                 let deeper = depth.checked_sub(1)?;
-                return find(wanted, &self::places(&layer, &own_mounts()), deeper);
+                let found = find(wanted, &self::places(&layer, &own_mounts()), deeper)?;
+                return Some(Layer {
+                    is_upper: place.is_upper,
+                    ..found
+                });
             }
             // The hook goes into the file of the layer, which is safe.
             let answer = scopekit_uprobe_multi::first_same_file(&[wanted, &layer], 1).ok()?;
-            (answer == [0, 0]).then_some(layer)
+            (answer == [0, 0]).then(|| Layer {
+                file: Arc::new(layer),
+                is_upper: place.is_upper,
+            })
         })
 }
 
@@ -201,7 +250,11 @@ mod tests {
             &merged,
             "lowerdir=/top:/base,upperdir=/changed,workdir=/work",
         );
-        let want = ["/changed/lib.so", "/top/lib.so", "/base/lib.so"].map(PathBuf::from);
+        let want = [("/changed", true), ("/top", false), ("/base", false)];
+        let want = want.map(|(layer, is_upper)| Place {
+            path: Path::new(layer).join("lib.so"),
+            is_upper,
+        });
         assert_eq!(places(&file, &table), want);
         std::fs::remove_file(&library).unwrap();
         assert_eq!(places(&file, &table), want);

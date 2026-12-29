@@ -140,9 +140,8 @@ pub(in crate::attach) fn dynamic_attach(
     if multi {
         let prog_fd = multi_prog_fd(ebpf, program)?;
         let pid = multi_link_pid(scope);
-        let hook = file.hook_by_link(|path| {
-            attach_group(prog_fd, pid, path, &[file_offset], &[cookie], is_return)
-        })?;
+        let hook = file
+            .hook(|path| attach_group(prog_fd, pid, path, &[file_offset], &[cookie], is_return))?;
         return Ok(IndividualHook::Multi(hook));
     }
     let probe: &mut UProbe = ebpf

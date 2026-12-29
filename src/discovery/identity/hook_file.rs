@@ -42,15 +42,16 @@ impl HookFile {
         }
     }
 
+    /// The name of the opened file here, for reports and to tell files apart.
     pub(crate) fn path(&self) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
+        path_of(&self.file)
     }
 
-    /// The path for a uprobe-multi link: the same one, but that of the file in its
-    /// layer when the kernel could not remove a hook on the overlay safely. The
-    /// kernel has the same hook either way. Single hooks do not need it.
-    pub(crate) fn path_for_link(&self) -> PathBuf {
-        self.kernel.below().path_for_link(&self.file, self.path())
+    /// Where the hook is set: in the file as it is in its layer where that is
+    /// known, else through [`Self::path`]. The kernel has the same hook either way,
+    /// but only the first one always leads to the same file.
+    pub(crate) fn path_to_hook(&self) -> PathBuf {
+        path_of(self.kernel.below().to_hook(self.file()))
     }
 
     pub(crate) fn file(&self) -> &Arc<std::fs::File> {
@@ -65,25 +66,22 @@ impl HookFile {
         &self,
         attach: impl FnOnce(&Path) -> Result<L, E>,
     ) -> Result<Hook, E> {
-        self.set(|| attach(&self.path()))
-    }
-
-    /// The same for a uprobe-multi link, which gets [`Self::path_for_link`].
-    pub(crate) fn hook_by_link<L: Send + 'static, E: From<std::io::Error>>(
-        &self,
-        attach: impl FnOnce(&Path) -> Result<L, E>,
-    ) -> Result<Hook, E> {
-        self.set(|| attach(&self.path_for_link()))
-    }
-
-    fn set<L: Send + 'static, E: From<std::io::Error>>(
-        &self,
-        attach: impl FnOnce() -> Result<L, E>,
-    ) -> Result<Hook, E> {
         self.check()?;
+        let path = self.path_to_hook();
+        let (file, on_overlay) = self.kernel.below().to_guard(self.file());
+        let first = hooked_file(file, self.asks());
+        let hook = match on_overlay {
+            None => first.hook(|| attach(&path))?,
+            Some(file) => hooked_file(file, self.asks()).hook(|| first.hook(|| attach(&path)))?,
+        };
+        self.check()?;
+        Ok(hook)
+    }
+
+    fn asks(&self) -> Asks {
         let (names, proof, held) = (self.names.clone(), self.proof.clone(), self.file().clone());
         let digest = self.digest.clone();
-        let asks = Asks {
+        Asks {
             has_other_bytes: Box::new(move |file, is_enough| {
                 has_other_bytes(file, &digest, is_enough)
             }),
@@ -91,11 +89,7 @@ impl HookFile {
                 // New times mean that somebody may have written before.
                 names.hooks_have_left(&proof, in_time && proof.stands(&held))
             }),
-        };
-        let file = hooked_file(self.file(), asks);
-        let hook = file.hook(attach)?;
-        self.check()?;
-        Ok(hook)
+        }
     }
 
     /// After a hook was set: whether it is on the file that was meant. On an
@@ -113,6 +107,10 @@ impl HookFile {
             }
         }
     }
+}
+
+fn path_of(file: &std::fs::File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
 /// Reads the file from its beginning. Bytes that nobody can tell are others, also

@@ -113,11 +113,7 @@ impl InventoryAttachSet {
             id: object,
             relation: set.relation(object, pins, id, prepared),
             found_by,
-            hooks: match &set.objects[object.0 as usize] {
-                it if it.has_ended() => Hooks::Ended,
-                it if it.is_lost() => Hooks::Stopped,
-                _ => Hooks::Count,
-            },
+            hooks: set.objects[object.0 as usize].hooks(),
         };
         let mut all = Vec::new();
         for object in self.by_raw.get(&key).cloned().unwrap_or_default() {
@@ -168,8 +164,8 @@ impl InventoryAttachSet {
     }
 
     /// The library file of `object` was written over, or was found changed before
-    /// it became the same again. Its hooks stay with what
-    /// they counted, and the report says so once.
+    /// it became the same again. What its hooks
+    /// counted stays, and the report says so once.
     fn end_old_bytes(&mut self, object: AttachObjectId, gaps: &mut Vec<AttachGap>) {
         let object = &self.objects[object.0 as usize];
         if object.has_ended() {

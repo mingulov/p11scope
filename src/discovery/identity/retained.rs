@@ -471,6 +471,29 @@ impl RetainedInventoryTarget {
         self.end.ended.load(Ordering::Relaxed)
     }
 
+    /// What the hooks of the file are good for.
+    pub(crate) fn hooks(&self) -> Hooks {
+        if self.has_ended() {
+            Hooks::Ended
+        } else if self.is_lost() {
+            Hooks::Stopped
+        } else {
+            Hooks::Count
+        }
+    }
+
+    /// Whether the hooks have to leave the file. Its bytes are read again for at
+    /// most `time`, where nobody knows them.
+    pub(crate) fn hooks_leave(&self, time: std::time::Duration) -> bool {
+        hooks_leave(self.entry.answer_for_hooks(time), self.hooks())
+    }
+
+    /// Whether the file is as it was when its bytes were read, by any of its
+    /// names. Reads nothing.
+    pub(crate) fn stands(&self) -> bool {
+        self.entry.standing().stands()
+    }
+
     /// Whether the file is proven now: false also while it is read again.
     pub(crate) fn check_unchanged(&self) -> Result<bool, String> {
         Ok(self.file_answer()? == FileAnswer::Proven)
@@ -533,14 +556,6 @@ impl RetainedInventoryTarget {
 
     pub(crate) fn note_below_a_copy(&mut self) {
         self.entry.pre_copy_up = true;
-    }
-
-    /// Whether both hold one kernel file, whatever its bytes or its pin say. An
-    /// in-place rewrite keeps the kernel file; a raw maps key reused for another
-    /// file (an anonymous overlay device recycled after a container exits) does
-    /// not.
-    pub(crate) fn sameness(&self, other: &Self) -> Sameness {
-        self.entry.sameness(&other.entry)
     }
 
     /// The same for the file of `id`. An object that is not pinned says nothing.

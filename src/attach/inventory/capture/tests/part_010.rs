@@ -68,7 +68,6 @@ fn read_batch(
     read_in(book, rows, answer, window)
 }
 
-/// Every object is the same file of the kernel.
 fn read_in(
     book: &mut CaptureBook,
     rows: &mut FakeRows,
@@ -76,11 +75,8 @@ fn read_in(
     window: ReadWindow,
 ) -> WitnessBatch {
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
-    let files = HeldFiles {
-        answers: &|objects, _| objects.iter().map(|one| (*one, answer)).collect(),
-        same_file: &|_, _| true,
-    };
-    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, files);
+    let ask = |objects: &BTreeSet<u32>, _| objects.iter().map(|one| (*one, answer)).collect();
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &ask);
     batch
 }
 
@@ -246,110 +242,6 @@ fn a_sweep_that_put_a_count_back_is_not_complete() {
     assert!(!sweep(&mut book, &mut rows, proven), "it has come");
 }
 
-/// While hooks of the new bytes are still to be set, the old hooks alone count
-/// some functions: they are heard until one round after the last new hook.
-#[test]
-fn old_hooks_are_heard_until_every_new_one_is_set() {
-    let mut fixture = SetFixture::new(8);
-    let mut harness = Harness::new(8, None);
-    let old = fixture.pass("old.so", 2);
-    let new = fixture.pass("new.so", 2);
-    let same = |_, _| true;
-    let receipt = harness.extend(old.clone(), &fixture.set);
-    harness.book.note_replaced(&receipt, same);
-    let old = old.endpoints[0].object;
-    harness.book.changed_objects.insert(old);
-
-    let one = ExtendWindow::new(1, Instant::now() + Duration::from_secs(30)).unwrap();
-    let receipt = harness.extend_with_custody(new, &fixture.set, one, &mut || Ok(()));
-    assert_eq!(
-        (receipt.attached.len(), receipt.deferred.endpoints.len()),
-        (1, 1)
-    );
-    harness.book.note_replaced(&receipt, same);
-    assert!(harness.book.replaced.is_empty(), "a new hook is missing");
-
-    let receipt = harness.extend(receipt.deferred, &fixture.set);
-    assert_eq!(receipt.attached.len(), 1);
-    harness.book.note_replaced(&receipt, |_, _| false);
-    assert!(harness.book.replaced.is_empty(), "hooks of another file");
-    harness.book.note_replaced(&receipt, same);
-    assert_eq!(harness.book.replaced, BTreeMap::from([(old, 1)]));
-}
-
-/// A scan can see the new bytes and hook them before a reading notices that
-/// the file changed. The calls until that reading go to the gap; later ones
-/// are only in the row of the new file.
-#[test]
-fn old_hooks_fall_silent_when_the_change_is_noticed_after_the_new_hooks() {
-    // One reading over all rows, and readings of one row each.
-    for max_rows in [16, 1] {
-        let mut book = test_book(8, 8, None);
-        let mut fixture = SetFixture::new(8);
-        for name in ["old.so", "new.so"] {
-            for endpoint in &fixture.pass(name, 2).endpoints {
-                book.published.insert(endpoint.id.0, endpoint.object);
-                book.attached.insert(endpoint.id.0);
-            }
-        }
-        let mut rows = FakeRows::default();
-        for program in [1, 2] {
-            rows.insert(key(program, 0), Some(value(40, 0)));
-        }
-        let mut told = |count: u32, answer: FileAnswer| -> Vec<u64> {
-            for program in [1, 2] {
-                set_count(&mut rows, program, count.into());
-            }
-            let mut told = Vec::new();
-            for _ in 0..12 {
-                let batch = read_batch(&mut book, &mut rows, answer, max_rows, false);
-                told.extend(batch.files.after_change.iter().map(|one| one.count));
-            }
-            told
-        };
-        assert!(told(1, FileAnswer::Proven).is_empty());
-        assert_eq!(told(9, FileAnswer::Changed), [9, 9], "{max_rows} rows");
-        assert!(told(12, FileAnswer::Changed).is_empty(), "{max_rows} rows");
-    }
-}
-
-/// When the reading that notices the change went over all calls, it was the
-/// last one to hear the old hooks.
-#[test]
-fn a_whole_reading_after_the_new_hooks_is_the_last_of_the_old_ones() {
-    let (mut book, mut rows) = book_with_one_row();
-    let mut fixture = SetFixture::new(8);
-    fixture.pass("a.so", 2);
-    for endpoint in &fixture.pass("new.so", 2).endpoints {
-        book.published.insert(endpoint.id.0, endpoint.object);
-        book.attached.insert(endpoint.id.0);
-    }
-    read_while(&mut book, &mut rows, FileAnswer::Proven);
-    set_count(&mut rows, 1, 9);
-    let noticed = read_while(&mut book, &mut rows, FileAnswer::Changed);
-    assert_eq!(noticed.2, [(1, 9)]);
-    set_count(&mut rows, 1, 12);
-    let next = read_while(&mut book, &mut rows, FileAnswer::Changed);
-    assert_eq!(next.2, []);
-}
-
-/// The old hooks of a replaced file fall silent after one more whole round.
-#[test]
-fn a_replaced_file_is_heard_for_one_more_round() {
-    let (mut book, mut rows) = book_with_one_row();
-    read_while(&mut book, &mut rows, FileAnswer::Proven);
-    let object = *book.published.values().next().unwrap();
-    book.changed_objects.insert(object);
-    let rounds = book.cursor.refresh_sweeps_completed();
-    book.replaced.insert(object, rounds + 1);
-    set_count(&mut rows, 1, 9);
-    let heard = read_while(&mut book, &mut rows, FileAnswer::Changed);
-    assert_eq!(heard.2, [(1, 9)]);
-    set_count(&mut rows, 1, 12);
-    let silent = read_while(&mut book, &mut rows, FileAnswer::Changed);
-    assert_eq!(silent.2, []);
-}
-
 /// A reading asks for all its files at once and gives them one short wait,
 /// which never goes past the end of the capture's last wait.
 #[test]
@@ -373,10 +265,7 @@ fn the_files_of_a_reading_share_one_short_wait() {
             window,
             8,
             &mut monotonic_ns,
-            HeldFiles {
-                answers: &ask,
-                same_file: &|_, _| false,
-            },
+            &ask,
         );
         let [until] = asked.borrow_mut().drain(..).collect::<Vec<_>>()[..] else {
             panic!("asked more than once")
@@ -393,20 +282,14 @@ fn the_files_of_a_reading_share_one_short_wait() {
 /// The capture's own copies of the files that it hooked.
 type HeldTargets = BTreeMap<u32, RetainedInventoryTarget>;
 
-fn is_same_file(held: &HeldTargets, one: AttachObjectId, other: AttachObjectId) -> bool {
-    let sameness = held[&one.index()].sameness(&held[&other.index()]);
-    sameness == scopekit_identity::file::Sameness::Same
-}
-
 /// Hooks the files of `delta` as the capture does.
 fn hook(harness: &mut Harness, held: &mut HeldTargets, fixture: &SetFixture, delta: TargetDelta) {
     for object in &delta.objects {
         let target = fixture.set.target(*object).unwrap();
         held.insert(object.index(), target.share());
     }
-    let receipt = harness.extend(delta, &fixture.set);
-    let same_file = |one, other| is_same_file(held, one, other);
-    harness.book.note_replaced(&receipt, same_file);
+    harness.take_hooks_off();
+    harness.extend(delta, &fixture.set);
 }
 
 /// One reading over all rows that asks the held files themselves: the calls
@@ -418,14 +301,11 @@ fn read_asking(
 ) -> (Vec<(u32, u64)>, Vec<u64>) {
     let window = ReadWindow::new(16, Instant::now() + Duration::from_secs(5)).unwrap();
     let mut batch = read_witnesses_from(None, book, CapturePhase::Active, window);
-    let files = HeldFiles {
-        answers: &|objects, until| {
-            let answer = |one: &u32| (*one, held[one].file_answer_until(until).unwrap());
-            objects.iter().map(answer).collect()
-        },
-        same_file: &|one, other| is_same_file(held, one, other),
+    let ask = |objects: &BTreeSet<u32>, until| {
+        let answer = |one: &u32| (*one, held[one].file_answer_until(until).unwrap());
+        objects.iter().map(answer).collect()
     };
-    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, files);
+    read_rows_asking(rows, book, &mut batch, window, 8, &mut monotonic_ns, &ask);
     let first = batch.rows.iter().map(|row| (row.object, row.entry_count));
     let later = batch.counts.iter().map(|row| (row.object, row.count));
     let counted = first.chain(later).map(|(object, count)| (object.index(), count));
@@ -461,13 +341,83 @@ fn calls_count_again_after_a_noticed_change_was_undone() {
     assert_eq!(delta.endpoints.len(), 2, "the file is hooked anew");
     let endpoint = delta.endpoints[0].id.0;
     hook(&mut harness, &mut held, &fixture, delta);
-    // From here on the old hooks see each call, too. They are heard once more,
-    // for the calls before the new hooks.
+    assert_eq!(harness.files_with_hooks(), [1], "the old hooks are gone");
+    // One more call was counted by the old hooks before they left.
     rows.insert(key(1, 1), Some(value(40, endpoint)));
     set_count(&mut rows, 1, 6);
     let read = read_asking(&mut harness.book, &mut rows, &held);
     assert_eq!(read, (vec![(1, 1)], vec![6]));
-    set_count(&mut rows, 1, 7);
     let read = read_asking(&mut harness.book, &mut rows, &held);
     assert_eq!(read, (vec![], vec![]));
+}
+
+impl Harness {
+    fn take_hooks_off(&mut self) {
+        let Self { io, targets, links, book, .. } = self;
+        book.take_hooks_off(links, targets, |link| io.detach(link));
+    }
+
+    /// The files that still have links, each once.
+    fn files_with_hooks(&self) -> Vec<u32> {
+        use super::super::activation::InventoryLinkIdentity as Link;
+        let file = |link: &InventoryLinked<(FakeLink, u32)>| match link.target {
+            Link::Entry(id) | Link::Return(id) => self.book.published[&id].index(),
+            Link::EntryGroup(serial) | Link::ReturnGroup(serial) => {
+                self.book.groups[serial as usize].object.index()
+            }
+            Link::Lifecycle(name) => panic!("{name}"),
+        };
+        let files: BTreeSet<_> = self.links.iter().map(file).collect();
+        files.into_iter().collect()
+    }
+}
+
+/// Programs that load a library after it was written over run into the hooks of
+/// its old bytes. They leave when a reading has seen the change, those of other
+/// files stay, and a function that is still to be hooked gets no hook any more.
+#[test]
+fn hooks_leave_a_library_that_was_written_over() {
+    for new in [Harness::new, Harness::multi] {
+        let mut fixture = SetFixture::new(16);
+        let mut harness = new(16, None);
+        let mut deltas = [fixture.pass("one.so", 3), fixture.pass("two.so", 2)];
+        let later = deltas[0].endpoints.pop().unwrap();
+        for delta in deltas {
+            harness.extend(delta, &fixture.set);
+        }
+        assert_eq!(harness.files_with_hooks(), [0, 1]);
+        harness.take_hooks_off();
+        assert_eq!(harness.files_with_hooks(), [0, 1], "nothing changed");
+
+        std::thread::sleep(Duration::from_millis(40));
+        std::fs::write(&fixture.paths[0], "other bytes, and more of them").unwrap();
+        let (checked, _) = harness.targets.recheck(None, |_| false, crate::clock::now());
+        assert_eq!(checked, [(PinnedObjectId(0), Ok(FileAnswer::Changed))]);
+        harness.book.changed_objects.insert(later.object);
+        harness.take_hooks_off();
+        assert_eq!(harness.files_with_hooks(), [1]);
+        assert!(!harness.book.stuck_hooks);
+
+        let delta = TargetDelta { endpoints: vec![later], ..TargetDelta::default() };
+        let receipt = harness.extend(delta, &fixture.set);
+        assert_eq!((receipt.attached.len(), receipt.failed.len()), (0, 1));
+        assert_eq!(harness.files_with_hooks(), [1]);
+    }
+}
+
+/// Nobody is told twice, and the link stays with its owner.
+#[test]
+fn hooks_that_cannot_be_taken_out_are_named_once() {
+    let mut fixture = SetFixture::new(8);
+    let mut harness = Harness::new(8, None);
+    let delta = fixture.pass("lib.so", 2);
+    let object = delta.endpoints[0].object;
+    harness.extend(delta, &fixture.set);
+    fixture.set.target(object).unwrap().end();
+    let Harness { targets, links, book, .. } = &mut harness;
+    book.take_hooks_off(links, targets, |_| bail!("not closed"));
+    assert!(std::mem::take(&mut book.stuck_hooks));
+    book.take_hooks_off(links, targets, |_| bail!("not closed"));
+    assert!(!book.stuck_hooks);
+    assert_eq!(links.len(), 2);
 }

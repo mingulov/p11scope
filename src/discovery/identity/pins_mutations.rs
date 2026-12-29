@@ -181,13 +181,9 @@ impl PinnedObjects {
             if !hooked(*id) {
                 continue;
             }
-            match entry.ask_bytes(Duration::ZERO) {
-                Ok(FileAnswer::Proven) => {}
-                // A refused key leaves the file below an overlay its hooks.
-                Ok(answer) if !entry.pre_copy_up => {
-                    doubted.insert(entry.raw.key, answer);
-                }
-                Ok(_) | Err(_) => drop(doubted.insert(entry.raw.key, FileAnswer::Unreadable)),
+            let answer = entry.answer_for_hooks(Duration::ZERO);
+            if answer != FileAnswer::Proven {
+                doubted.insert(entry.raw.key, answer);
             }
         }
         doubted

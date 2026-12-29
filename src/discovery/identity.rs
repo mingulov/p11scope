@@ -30,6 +30,7 @@ use p11scope_manifest::manifest::Resolution;
 use p11scope_providers::Held as FileHeld;
 use p11scope_providers::{
     FileChoice, FileRefusal, FoundBy, Hooks, LookFor, PassFacts, Relation, SeenFile, choose,
+    hooks_leave,
 };
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
@@ -55,9 +56,10 @@ use super::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, Held, RowFiler, TableHandle,
 };
 use super::refresh_queue::RetirementProof;
-pub(crate) use file_proof::{FileAnswer, LAST_READING_TIME, SOON, answers_by, answers_unless};
 use file_proof::{FileProof, STEP_TIME};
+pub(crate) use file_proof::{LAST_READING_TIME, SOON, answers_by, answers_unless};
 use kernel_key::{FileId, KernelFile, KernelKey, are_apart, ask};
+pub(crate) use p11scope_providers::FileAnswer;
 
 mod file_proof;
 mod file_proofs_identity;

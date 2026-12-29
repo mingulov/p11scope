@@ -28,12 +28,6 @@ impl WitnessSource for InventoryState {
         let state = &*self;
         let capacity = state.endpoint_capacity();
         let mut io: &Ebpf = state.ebpf();
-        let files = HeldFiles {
-            answers: &|objects, until| file_answers(state, objects, until),
-            same_file: &|one, other| {
-                state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
-            },
-        };
         read_rows_asking(
             &mut io,
             book,
@@ -41,8 +35,11 @@ impl WitnessSource for InventoryState {
             window,
             capacity,
             &mut monotonic_ns,
-            files,
+            &|objects, until| file_answers(state, objects, until),
         );
+        let (links, targets) = self.links_and_targets();
+        book.take_hooks_off(links, targets, KernelInventoryLink::close);
+        batch.files.stuck_hooks = std::mem::take(&mut book.stuck_hooks);
     }
 }
 
@@ -161,15 +158,18 @@ pub(super) fn witness_rejection(
         .map(|_| "a CALLER_USE row is from a process outside the PID scope".into())
 }
 
-/// Rechecks at most `PIN_RECHECK_PER_READ` held pins until `deadline`, round-robin, and
-/// tells the batch of those newly found changed or unreadable.
+/// Looks at every hooked file, also at those that nobody calls. The ones that are
+/// not as they were are asked, in turn until `deadline`, and the batch is told of
+/// those newly found changed or unreadable.
 pub(super) fn recheck_pins(
     state: &mut InventoryState,
     book: &mut CaptureBook,
     batch: &mut WitnessBatch,
     deadline: Instant,
 ) {
-    let (checked, next) = state.recheck_pins(book.recheck_after, PIN_RECHECK_PER_READ, deadline);
+    let told: BTreeSet<u32> = book.changed_objects.iter().map(|it| it.index()).collect();
+    let is_told = |object: PinnedObjectId| told.contains(&object.0);
+    let (checked, next) = state.recheck_pins(book.recheck_after, is_told, deadline);
     book.recheck_after = next;
     for (object, answer) in checked {
         let unread = match answer {
@@ -213,17 +213,13 @@ pub(super) fn read_rows_from_with_clock<I: CallerUseIo>(
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
 ) {
-    let files = HeldFiles {
-        answers: &|objects, _| {
-            let proven = |object: &u32| (*object, FileAnswer::Proven);
-            objects.iter().map(proven).collect()
-        },
-        same_file: &|_, _| false,
-    };
-    read_rows_asking(io, book, batch, window, capacity, clock, files);
+    read_rows_asking(io, book, batch, window, capacity, clock, &|objects, _| {
+        let proven = |object: &u32| (*object, FileAnswer::Proven);
+        objects.iter().map(proven).collect()
+    });
 }
 
-/// `files` says which files are proven, after their rows were read.
+/// `ask` says which files are proven, after their rows were read.
 pub(super) fn read_rows_asking<I: CallerUseIo>(
     io: &mut I,
     book: &mut CaptureBook,
@@ -231,13 +227,12 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
     window: ReadWindow,
     capacity: u32,
     clock: &mut impl FnMut() -> u64,
-    files: HeldFiles<'_>,
+    ask: AskFiles<'_>,
 ) {
     let published = &book.published;
     let failed = &book.failed;
     let scope_pid = book.scope_pid();
     batch.rows_anchor_ns = clock();
-    let from_the_start = book.cursor.at_start();
     let mut read = book.cursor.read_with(
         io,
         window.max_rows,
@@ -260,19 +255,7 @@ pub(super) fn read_rows_asking<I: CallerUseIo>(
         FilePatience::PassFollows if book.stopping => FilePatience::Last,
         patience => patience,
     };
-    let whole_round = from_the_start
-        && read.sweep_completed
-        && !read.sweep_gaps
-        && refreshed.sweep_completed
-        && !refreshed.sweep_gaps;
-    book.keep_proven(
-        batch,
-        &mut read,
-        &mut refreshed,
-        patience,
-        whole_round,
-        files,
-    );
+    book.keep_proven(batch, &mut read, &mut refreshed, patience, ask);
     absorb_rows(book, batch, read);
     absorb_counts(book, batch, refreshed);
 }

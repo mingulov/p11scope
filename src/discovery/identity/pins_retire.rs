@@ -146,10 +146,9 @@ impl PinnedObjects {
     /// Whether nobody saw other bytes in the object: hooks that are in it stay.
     /// For new hooks [`Self::object_unchanged`] is the question.
     pub(crate) fn keeps_its_hooks(&self, id: PinnedObjectId) -> bool {
-        self.by_id.get(&id).is_some_and(|entry| {
-            let answer = entry.ask_bytes(STEP_TIME);
-            matches!(answer, Ok(FileAnswer::Proven | FileAnswer::Reading))
-        })
+        self.by_id
+            .get(&id)
+            .is_some_and(|entry| !hooks_leave(entry.answer_for_hooks(STEP_TIME), Hooks::Count))
     }
 
     /// `Some(filesystem)` when the pinned object lives on a filesystem whose
@@ -566,11 +565,27 @@ impl PinnedObjects {
         self
     }
 
-    /// Whether the files that stay when the views in `without` leave are
-    /// still the pinned ones. A file leaves with them when only they claim
-    /// it and no global raw names it. One walk over the claims, no copy of
-    /// the store, and no change is recorded: this only asks.
+    /// Whether the files that stay when the views in `without` leave are still
+    /// the pinned ones. No change is recorded: this only asks.
     pub(crate) fn unchanged_without(&self, without: &BTreeSet<ProcessViewId>) -> bool {
+        self.all_staying(without, |entry| entry.ask() == Ok(FileAnswer::Proven))
+    }
+
+    /// Whether the hooks may stay in all these files.
+    pub(crate) fn keep_their_hooks_without(&self, without: &BTreeSet<ProcessViewId>) -> bool {
+        self.all_staying(without, |entry| {
+            !hooks_leave(entry.answer_for_hooks(STEP_TIME), Hooks::Count)
+        })
+    }
+
+    /// Whether `holds` for every file that stays when the views in `without`
+    /// leave. A file leaves with them when only they claim it and no global raw
+    /// names it. One walk over the claims, no copy of the store.
+    fn all_staying(
+        &self,
+        without: &BTreeSet<ProcessViewId>,
+        holds: impl Fn(&Entry) -> bool,
+    ) -> bool {
         let mut leaving = BTreeSet::new();
         let mut staying = BTreeSet::new();
         for (owner, claims) in &self.ownership {
@@ -606,7 +621,7 @@ impl PinnedObjects {
                 if super::pin_check_fault_test::take(*_id).is_some() {
                     return false;
                 }
-                entry.ask() == Ok(FileAnswer::Proven)
+                holds(entry)
             })
     }
 

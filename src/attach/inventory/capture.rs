@@ -40,13 +40,8 @@
 //!   link exists, the pin is checked before and after the group, custody
 //!   after it. A group is an immutable offset set: a later extend adds new
 //!   groups and never touches an existing one, no endpoint is ever a member
-//!   of two live groups, and nothing detaches a group (or any member of
-//!   one) before stop, which closes every group whole. Should a member
-//!   ever need retirement or replacement before stop, the explicit group
-//!   rebuild rule applies (system-scale plan Task 2.3: retire the whole
-//!   group, publish the gap, then rebuild or demote it whole); there is no
-//!   such path today, because endpoints only grow, a failed endpoint is
-//!   never retried, and a changed pin demotes coverage, not links. The
+//!   of two live groups, and a group is closed whole: when its file was
+//!   written over (`take_hooks_off`), else at stop. The
 //!   kernel isolates refused sites (bisect), so they fail one by one; a
 //!   post-attach failure fails every member, its links kept in custody.
 //!   Scope filtering (C5.11 security review): System scope links use
@@ -69,8 +64,8 @@
 //! (`fds`) unless the backend's link bound + 3 + a reserve fit.
 //! Retained objects are shared clones of the attach set's open files (no
 //! new FDs). A witness read costs two syscalls per visited row, keeps a
-//! seen set bounded by the pair limit P, and rechecks at most
-//! [`PIN_RECHECK_PER_READ`] held object pins; the count refresh then
+//! seen set bounded by the pair limit P, and looks at the metadata of
+//! every held file; the count refresh then
 //! re-reads witnessed rows within the same window (one batch step where
 //! the kernel has it, else a per-key walk); a cookie query is one
 //! syscall plus two pidfd polls.
@@ -79,8 +74,8 @@ pub(crate) use super::activation::InfoTeardown;
 use super::activation::{
     ActiveInventory, InventoryEndpoint, InventoryGroupRequest, InventoryHealthSnapshot,
     InventoryLinkIdentity, InventoryLinkIo, InventoryLinked, InventoryState, InventoryTargets,
-    RetiredInventory, RetiringInventory, attach_published_entry_with, attach_published_return_with,
-    require_live_pid_custody, validate_entry,
+    KernelInventoryLink, RetiredInventory, RetiringInventory, attach_published_entry_with,
+    attach_published_return_with, detach_objects_with, require_live_pid_custody, validate_entry,
 };
 use super::callers::{CallerRowFault, CallerUseCursor, CallerUseIo};
 use super::{AttachBackend, PreparedInventory, Scope};

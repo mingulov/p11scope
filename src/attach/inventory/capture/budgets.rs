@@ -8,9 +8,6 @@ use super::*;
 /// quantum that spends its deadline never makes health unreadable.
 pub(super) const HEALTH_READ_BUDGET: Duration = Duration::from_millis(50);
 
-/// Held object pins rechecked per witness read (round-robin).
-pub(crate) const PIN_RECHECK_PER_READ: usize = 64;
-
 /// Descriptors kept free beyond the link bound + 3 (pidfds, the caller's
 /// own files).
 pub(crate) const ATTACH_PREFLIGHT_FD_RESERVE: u64 = 64;

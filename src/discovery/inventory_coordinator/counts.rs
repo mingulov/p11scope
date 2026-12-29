@@ -253,6 +253,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(super) fn absorb_pair_counts(&mut self, batch: &WitnessBatch) {
         self.pairs
             .note_calls_after_change(batch.domain, &batch.files);
+        if batch.files.stuck_hooks {
+            self.registry.note_stuck_hooks();
+        }
         let ended_ns = self.ended_before(batch);
         for row in &batch.rows {
             let key = PairKey::of(row);

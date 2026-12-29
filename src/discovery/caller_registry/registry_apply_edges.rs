@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::attach::capture::Unread;
+use crate::discovery::inventory_attach_set::CHANGED_SUBJECT;
 
 owned_state! {
     /// Where witness counts are placed, and the decisions waiting for publication.
@@ -457,6 +458,21 @@ impl CallerRegistry {
             ),
             budget: None,
             units: Some(calls),
+        });
+    }
+
+    /// Hooks stay in a library file that has other bytes now.
+    pub(crate) fn note_stuck_hooks(&mut self) {
+        self.record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: CHANGED_SUBJECT.into(),
+            reason: "some probes could not be taken out of a library file that was written over; \
+                     programs that load it before the capture ends can crash"
+                .into(),
+            budget: None,
+            units: None,
         });
     }
 

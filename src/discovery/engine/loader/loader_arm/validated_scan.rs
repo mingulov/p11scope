@@ -483,7 +483,7 @@ impl Engine {
         let revalidated = (!found_complete
             && mode == LoaderScanMode::Memory
             && self.view_table.views()[position].still_the_same()
-            && self.view_pins_unchanged(view_id))
+            && self.view_keeps_its_hooks(view_id))
             || (same_files
                 && self.view_pins_unchanged(view_id)
                 && if mode == LoaderScanMode::MetadataOnly {

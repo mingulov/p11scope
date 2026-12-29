@@ -13,6 +13,9 @@ use super::super::callers::{CallerCountsRead, CallerRowsRead};
 use super::*;
 use std::result::Result;
 
+/// How long one file is read when nobody knows whether its bytes are others.
+const READING_STEP: Duration = Duration::from_millis(10);
+
 /// Calls of one process that came after its library file was last proven to be
 /// unchanged: more than `proven`, up to `count`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,20 +48,16 @@ pub(crate) struct UnprovenFiles {
     /// Of the batch's changed objects, those that nobody saw changed.
     pub unread: Vec<(AttachObjectId, Unread)>,
     pub after_change: Vec<CallsAfterChange>,
+    /// Hooks could not be taken out of a file with other bytes. Told once.
+    pub stuck_hooks: bool,
 }
 
 /// Each file with its answer.
 type Answers = BTreeMap<u32, FileAnswer>;
 
-/// What a reading asks about the held files.
-#[derive(Clone, Copy)]
-pub(super) struct HeldFiles<'a> {
-    /// The answers for some files, each asked at least once; those that are
-    /// being read again share the time until the instant.
-    pub answers: &'a dyn Fn(&BTreeSet<u32>, Instant) -> Answers,
-    /// Whether two are one file of the kernel, whatever its bytes.
-    pub same_file: &'a dyn Fn(AttachObjectId, AttachObjectId) -> bool,
-}
+/// The answers for some held files, each asked at least once; those that are
+/// being read again share the time until the instant.
+pub(super) type AskFiles<'a> = &'a dyn Fn(&BTreeSet<u32>, Instant) -> Answers;
 
 /// How long a reading waits for its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,15 +88,13 @@ impl CaptureBook {
     /// Takes what is not of a proven file out of a reading. The files wait
     /// together, long enough for one of usual size: a library that is touched
     /// more often than there are readings is proven all the same.
-    /// `whole_round` when this reading alone went over all counts and rows.
     pub(super) fn keep_proven(
         &mut self,
         batch: &mut WitnessBatch,
         rows: &mut CallerRowsRead,
         counts: &mut CallerCountsRead,
         patience: FilePatience,
-        whole_round: bool,
-        files: HeldFiles<'_>,
+        ask: AskFiles<'_>,
     ) {
         let asked = crate::clock::now();
         // Once changed is changed, whatever is asked or answered later.
@@ -114,7 +111,7 @@ impl CaptureBook {
             FilePatience::PassFollows | FilePatience::Last => asked + SOON,
         };
         let until = self.last_reading_until.map_or(until, |end| end.min(until));
-        let answers = (files.answers)(&objects, until);
+        let answers = ask(&objects, until);
         let waiting = answers.values().any(|one| *one == FileAnswer::Reading);
         let out_of_time = waiting
             && match patience {
@@ -164,10 +161,6 @@ impl CaptureBook {
                 _ => None,
             };
             self.note_unproven(batch, object, unread);
-            let replaced = self.replaced.get(&object);
-            if replaced.is_some_and(|last| self.cursor.refresh_sweeps_completed() > *last) {
-                continue;
-            }
             batch.files.after_change.push(CallsAfterChange {
                 image: key.image,
                 object,
@@ -177,13 +170,6 @@ impl CaptureBook {
                 count: value.saturated_entry_count(),
                 unread: self.unread_objects.get(&object).copied(),
             });
-        }
-        if !batch.changed_objects.is_empty() {
-            // Where this reading told all calls until now, it was the round
-            // for which the old hooks are still to be heard.
-            let rounds = self.cursor.refresh_sweeps_completed();
-            let last = if whole_round { rounds } else { rounds + 1 };
-            self.silence_replaced(last, files.same_file);
         }
     }
 
@@ -213,59 +199,31 @@ impl CaptureBook {
         crate::clock::now() >= until
     }
 
-    /// Keeps which hooks are still to be set. New ones can be the hooks of a
-    /// file that was found changed before.
-    pub(super) fn note_replaced(
+    /// Takes the hooks out of the files that have to be free of them: at once
+    /// when a reading found the change, and before a pass hooks the new bytes, or
+    /// a call would be counted twice for a moment. What the old hooks counted can
+    /// still be read. Each file is told here once.
+    pub(super) fn take_hooks_off<L>(
         &mut self,
-        receipt: &ExtendReceipt,
-        same_file: impl Fn(AttachObjectId, AttachObjectId) -> bool,
+        links: &mut Vec<InventoryLinked<L>>,
+        targets: &InventoryTargets,
+        close: impl FnMut(&mut L) -> anyhow::Result<()>,
     ) {
-        for endpoint in &receipt.deferred.endpoints {
-            self.deferred.insert(endpoint.id, endpoint.object);
-        }
-        let attached = receipt.attached.iter().map(|one| &one.id);
-        let failed = receipt.failed.iter().map(|one| &one.id);
-        let mut settled = false;
-        for id in attached.chain(failed).chain(&receipt.known) {
-            self.deferred.remove(id);
-            settled = true;
-        }
-        if settled {
-            let last = self.cursor.refresh_sweeps_completed() + 1;
-            self.silence_replaced(last, &same_file);
-        }
-    }
-
-    /// Hooks in the new bytes of a changed file count its calls. The hooks for
-    /// its old bytes count the same calls and are heard until the round `last`,
-    /// for the calls made before the new hooks. The new hooks can come before
-    /// the change is noticed or after it, so this is decided at both times. A
-    /// function whose new hook is still to be set is counted by the old one
-    /// alone: nothing is decided while a hook of the new bytes is deferred.
-    fn silence_replaced(
-        &mut self,
-        last: u64,
-        same_file: &dyn Fn(AttachObjectId, AttachObjectId) -> bool,
-    ) {
-        let heard = |object: &&AttachObjectId| !self.replaced.contains_key(object);
-        let heard: Vec<_> = self.changed_objects.iter().filter(heard).copied().collect();
-        if heard.is_empty() {
+        let changed: BTreeSet<u32> = self.changed_objects.iter().map(|one| one.index()).collect();
+        let leaves = |(object, file): &(PinnedObjectId, &RetainedInventoryTarget)| {
+            (file.has_ended() || changed.contains(&object.0))
+                && !self.without_hooks.contains(object)
+                && file.hooks_leave(READING_STEP)
+        };
+        let leaving: BTreeSet<_> = targets.files().filter(leaves).map(|it| it.0).collect();
+        if leaving.is_empty() {
             return;
         }
-        let mut hooked: BTreeSet<_> = self
-            .published
-            .iter()
-            .filter(|(endpoint, _)| self.attached.contains(endpoint))
-            .map(|(_, object)| *object)
-            .collect();
-        for object in self.deferred.values() {
-            hooked.remove(object);
-        }
-        for old in heard {
-            // Numbers are given in order, so the newer bytes have a higher one.
-            if hooked.iter().any(|new| *new > old && same_file(old, *new)) {
-                self.replaced.insert(old, last);
-            }
-        }
+        let file_of = |serial: u32| {
+            let group = self.groups.get(serial as usize)?;
+            Some(PinnedObjectId(group.object.index()))
+        };
+        self.stuck_hooks |= !detach_objects_with(links, targets, &leaving, file_of, close);
+        self.without_hooks.extend(leaving);
     }
 }

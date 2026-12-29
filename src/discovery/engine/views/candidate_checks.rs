@@ -46,14 +46,22 @@ impl Engine {
     /// Manifest objects stay in the subset — a changed manifest fails
     /// closed into replacement.
     pub(in crate::discovery::engine) fn view_pins_unchanged(&self, view: ProcessViewId) -> bool {
-        let others = self
-            .view_table
-            .views()
-            .iter()
-            .map(ProcessView::id)
-            .filter(|id| *id != view)
-            .collect();
-        self.publish.pinned().unchanged_without(&others)
+        self.publish
+            .pinned()
+            .unchanged_without(&self.views_but(view))
+    }
+
+    /// Whether every file this view owns may keep its hooks: a scan that did not
+    /// see everything takes them out of no file that was only touched.
+    pub(in crate::discovery::engine) fn view_keeps_its_hooks(&self, view: ProcessViewId) -> bool {
+        self.publish
+            .pinned()
+            .keep_their_hooks_without(&self.views_but(view))
+    }
+
+    fn views_but(&self, view: ProcessViewId) -> BTreeSet<ProcessViewId> {
+        let views = self.view_table.views().iter().map(ProcessView::id);
+        views.filter(|id| *id != view).collect()
     }
 
     /// Whether this view is the owned run child's current view: the one

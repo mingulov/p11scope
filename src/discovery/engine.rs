@@ -92,6 +92,7 @@ use p11scope_manifest::manifest::{
     Acquisition, Manifest, Resolution, SCHEMA, SelectionAcquisition, SelectionAuthority,
     SelectionNameClass, SelectionRequest, SelectionVersionClass, SurfaceSource,
 };
+use p11scope_providers::{Hooks, hooks_leave};
 use p11scope_unseen::{Ended, UnseenPrograms};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};

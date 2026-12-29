@@ -79,7 +79,7 @@ fn an_owner_that_saw_other_bytes_does_not_take_the_first_ones_back() {
     assert!(!saw_it.same_object_as(&again, id));
 }
 
-fn hooks_stay(is_in_a_container: bool, mode: LoaderScanMode) {
+fn hooks_stay(is_in_a_container: bool, mode: LoaderScanMode, is_cut: bool) {
     let touched = E07Provider::dlopen();
     if is_in_a_container {
         let_folder_be_an_overlay(touched.path.parent().unwrap());
@@ -102,6 +102,9 @@ fn hooks_stay(is_in_a_container: bool, mode: LoaderScanMode) {
     touch(&touched.path);
     let other = E07Provider::dlopen();
     engine.inputs.module_hints.push(other.path.clone());
+    if is_cut {
+        assert!(!engine.budget.charge(u64::MAX), "the scan ends early");
+    }
     scan(&mut engine, &mut session, mode);
 
     let left: Vec<_> = session.detached_slot_indices.iter().flatten().collect();
@@ -114,7 +117,7 @@ fn hooks_stay(is_in_a_container: bool, mode: LoaderScanMode) {
 fn a_touched_library_keeps_its_hooks_when_another_one_is_loaded() {
     const TEST: &str = "discovery::engine::tests::touched_while_loading::a_touched_library_keeps_its_hooks_when_another_one_is_loaded";
     if crate::test_support::isolation::enter(TEST, "touched-while-loading") {
-        hooks_stay(false, LoaderScanMode::MetadataOnly);
+        hooks_stay(false, LoaderScanMode::MetadataOnly, false);
     }
 }
 
@@ -122,7 +125,7 @@ fn a_touched_library_keeps_its_hooks_when_another_one_is_loaded() {
 fn a_touched_library_keeps_its_hooks_when_the_memory_is_read() {
     const TEST: &str = "discovery::engine::tests::touched_while_loading::a_touched_library_keeps_its_hooks_when_the_memory_is_read";
     if crate::test_support::isolation::enter(TEST, "touched-while-reading") {
-        hooks_stay(false, LoaderScanMode::Memory);
+        hooks_stay(false, LoaderScanMode::Memory, false);
     }
 }
 
@@ -130,6 +133,64 @@ fn a_touched_library_keeps_its_hooks_when_the_memory_is_read() {
 fn a_library_touched_in_a_container_keeps_its_hooks_when_another_one_is_loaded() {
     const TEST: &str = "discovery::engine::tests::touched_while_loading::a_library_touched_in_a_container_keeps_its_hooks_when_another_one_is_loaded";
     if crate::test_support::isolation::enter(TEST, "touched-in-a-container") {
-        hooks_stay(true, LoaderScanMode::MetadataOnly);
+        hooks_stay(true, LoaderScanMode::MetadataOnly, false);
+    }
+}
+
+#[test]
+fn a_touched_library_keeps_its_hooks_when_the_memory_is_read_in_part() {
+    const TEST: &str = "discovery::engine::tests::touched_while_loading::a_touched_library_keeps_its_hooks_when_the_memory_is_read_in_part";
+    if crate::test_support::isolation::enter(TEST, "touched-while-reading-in-part") {
+        hooks_stay(false, LoaderScanMode::Memory, true);
+    }
+}
+
+#[test]
+fn a_library_touched_in_a_container_keeps_its_hooks_when_the_memory_is_read_in_part() {
+    const TEST: &str = "discovery::engine::tests::touched_while_loading::a_library_touched_in_a_container_keeps_its_hooks_when_the_memory_is_read_in_part";
+    if crate::test_support::isolation::enter(TEST, "touched-in-a-container-in-part") {
+        hooks_stay(true, LoaderScanMode::Memory, true);
+    }
+}
+
+/// The question that every command asks before it takes hooks out of a file: are
+/// its bytes others? New times are no reason, also in a container, where a file
+/// with new times is not the proven one any more.
+#[test]
+fn hooks_leave_a_file_for_other_bytes_and_not_for_new_times() {
+    const TEST: &str = "discovery::engine::tests::touched_while_loading::hooks_leave_a_file_for_other_bytes_and_not_for_new_times";
+    if !crate::test_support::isolation::enter(TEST, "hooks-leave-for-other-bytes") {
+        return;
+    }
+    let time = std::time::Duration::from_secs(20);
+    for is_in_a_container in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        if is_in_a_container {
+            let_folder_be_an_overlay(dir.path());
+        }
+        let library = dir.path().join("provider.so");
+        std::fs::copy("/bin/sh", &library).unwrap();
+        let pins = pin_as_manifest_object(&library.display().to_string());
+        let id = pins.pinned().next().unwrap().id;
+        let held = pins.retain_inventory_target(id).unwrap();
+        let given_up = pins.retain_inventory_target(id).unwrap();
+        assert!(held.stands() && !held.hooks_leave(time));
+
+        touch(&library);
+        assert!(!held.stands());
+        let changed = held.file_answer_until(crate::clock::now() + time) == Ok(FileAnswer::Changed);
+        assert_eq!(changed, is_in_a_container);
+        assert!(!held.hooks_leave(time) && pins.keeps_its_hooks(id));
+
+        given_up.end();
+        assert!(given_up.hooks_leave(time), "it has new hooks");
+
+        let mut other = std::fs::read(&library).unwrap();
+        *other.last_mut().unwrap() ^= 1;
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(&library, other).unwrap();
+        let until = crate::clock::now() + time;
+        while !held.hooks_leave(time) && crate::clock::now() < until {}
+        assert!(held.hooks_leave(time) && !pins.keeps_its_hooks(id));
     }
 }

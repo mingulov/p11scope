@@ -395,6 +395,48 @@ pub(in crate::attach::inventory) enum KernelInventoryLink {
     },
 }
 
+impl KernelInventoryLink {
+    pub(in crate::attach::inventory) fn close(&mut self) -> Result<()> {
+        match self {
+            Self::Fds(links) => close_inventory_fds(links),
+            Self::UnexpectedUProbe(_) => {
+                bail!("unexpected non-FD Inventory link remains quarantined")
+            }
+            Self::RegistryUncertain { program, error } => {
+                bail!("Inventory {program} link remains owned by its program registry: {error}")
+            }
+        }
+    }
+}
+
+/// Closes every link whose file is one of `objects`. False when one could not be
+/// closed: it stays in `links`.
+pub(in crate::attach::inventory) fn detach_objects_with<L>(
+    links: &mut Vec<InventoryLinked<L>>,
+    targets: &InventoryTargets,
+    objects: &BTreeSet<PinnedObjectId>,
+    group_file: impl Fn(u32) -> Option<PinnedObjectId>,
+    mut close: impl FnMut(&mut L) -> Result<()>,
+) -> bool {
+    let mut all = true;
+    links.retain_mut(|link| {
+        let file = match link.target {
+            InventoryLinkIdentity::Lifecycle(_) => None,
+            InventoryLinkIdentity::Entry(id) | InventoryLinkIdentity::Return(id) => {
+                targets.object_of(id)
+            }
+            // A return group has the serial of its entry group.
+            InventoryLinkIdentity::EntryGroup(serial)
+            | InventoryLinkIdentity::ReturnGroup(serial) => group_file(serial),
+        };
+        let stays = !file.is_some_and(|file| objects.contains(&file));
+        let is_stuck = !stays && close(&mut link.handle).is_err();
+        all &= !is_stuck;
+        stays || is_stuck
+    });
+    all
+}
+
 pub(in crate::attach::inventory) struct AyaInventoryLinkIo<'a> {
     pub(super) ebpf: &'a mut Ebpf,
     pub(super) caller: bool,
@@ -569,15 +611,7 @@ impl InventoryLinkIo for AyaInventoryLinkIo<'_> {
     }
 
     fn detach(&mut self, link: &mut Self::Link) -> Result<()> {
-        match link {
-            KernelInventoryLink::Fds(links) => close_inventory_fds(links),
-            KernelInventoryLink::UnexpectedUProbe(_) => {
-                bail!("unexpected non-FD Inventory link remains quarantined")
-            }
-            KernelInventoryLink::RegistryUncertain { program, error } => {
-                bail!("Inventory {program} link remains owned by its program registry: {error}")
-            }
-        }
+        link.close()
     }
 
     fn attachment_error(&self, link: &Self::Link) -> Option<String> {

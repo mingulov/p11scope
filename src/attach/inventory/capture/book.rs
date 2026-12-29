@@ -98,13 +98,12 @@ pub(super) struct CaptureBook {
     /// Held objects whose pin changed or could not be rechecked (sticky),
     /// and the round-robin recheck cursor.
     pub(super) changed_objects: BTreeSet<AttachObjectId>,
-    /// Changed files whose new bytes have their own hooks, with the last
-    /// refresh round in which the old hooks are heard.
-    pub(super) replaced: BTreeMap<AttachObjectId, u64>,
+    /// Files whose hooks were taken out.
+    pub(super) without_hooks: BTreeSet<PinnedObjectId>,
+    /// Some hooks could not be taken out, and nobody was told yet.
+    pub(super) stuck_hooks: bool,
     /// Those of `changed_objects` that nobody saw changed.
     pub(super) unread_objects: BTreeMap<AttachObjectId, Unread>,
-    /// Endpoints whose hooks are still to be set.
-    pub(super) deferred: BTreeMap<EndpointId, AttachObjectId>,
     /// When the end of the capture stops waiting for files that are being
     /// read again. It begins with the first file that makes it wait.
     pub(super) last_reading_until: Option<Instant>,
@@ -282,9 +281,9 @@ impl CaptureBook {
             // Preparation proved every counter fresh (zero).
             baseline: Some(WatchCounters::default()),
             changed_objects: BTreeSet::new(),
-            replaced: BTreeMap::new(),
+            without_hooks: BTreeSet::new(),
+            stuck_hooks: false,
             unread_objects: BTreeMap::new(),
-            deferred: BTreeMap::new(),
             last_reading_until: None,
             recheck_after: None,
             stopping: false,

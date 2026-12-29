@@ -14,6 +14,7 @@ use std::os::unix::fs::FileExt as _;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use p11scope_providers::FileAnswer;
 use scopekit_heldfile::hash::RunningDigest;
 use scopekit_identity::file::Sameness;
 use scopekit_identity::file::change::{Pin, pin_of};
@@ -30,19 +31,6 @@ pub(crate) const SOON: Duration = Duration::from_millis(100);
 /// filesystem that keeps whole seconds a reading starts only after 2 s
 /// ([`Pin::same_ctime_for`]); the rest is for reading.
 pub(crate) const LAST_READING_TIME: Duration = Duration::from_millis(2_500);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileAnswer {
-    /// The bytes are the ones that were read.
-    Proven,
-    /// Only the ctime differs. The bytes are being read again.
-    Reading,
-    /// Other bytes, for good.
-    Changed,
-    /// Reading it again failed. Nobody knows its bytes, and it is not asked
-    /// again.
-    Unreadable,
-}
 
 /// Shared by all copies of one opened object: they get one answer, and the
 /// file is read again once.
@@ -223,6 +211,17 @@ impl super::Entry {
             let again = name.readable_again();
             name.proof.ask_bytes(&name.file, &self.sha256, again, time)
         }))
+    }
+
+    /// What is known about the bytes that the hooks of this file are in. What the
+    /// path shows says nothing about a file below a changed copy: programs that
+    /// loaded it before still have it, with its hooks.
+    pub(super) fn answer_for_hooks(&self, time: Duration) -> FileAnswer {
+        match self.ask_bytes(time) {
+            Ok(FileAnswer::Proven) => FileAnswer::Proven,
+            Ok(answer) if !self.pre_copy_up => answer,
+            Ok(_) | Err(_) => FileAnswer::Unreadable,
+        }
     }
 
     pub(super) fn ask_until(&self, deadline: Instant) -> Result<FileAnswer, String> {

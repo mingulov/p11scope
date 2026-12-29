@@ -319,6 +319,8 @@ impl InventoryCapture {
                 unreachable!("activation leaves the capture active or failed")
             }
         };
+        let (links, targets) = active.state_mut().links_and_targets();
+        book.take_hooks_off(links, targets, KernelInventoryLink::close);
         let lost = active.with_entry_io(|io, targets, links, pin| {
             let mut custody = || match pin {
                 Some(pin) => require_live_pid_custody(pin).map_err(|error| format!("{error:#}")),
@@ -358,12 +360,6 @@ impl InventoryCapture {
             );
             book.custody_lost.is_some()
         });
-        if let CaptureState::Active(active) = &self.state {
-            let state = active.state();
-            self.book.note_replaced(&receipt, |one, other| {
-                state.same_file(PinnedObjectId(one.index()), PinnedObjectId(other.index()))
-            });
-        }
         if lost {
             self.fail_with(
                 self.book

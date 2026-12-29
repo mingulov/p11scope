@@ -644,11 +644,6 @@ impl CallerUseCursor {
         self.restart_refresh_traversal();
     }
 
-    /// Whether the next reading begins both sweeps with the first row.
-    pub(super) fn at_start(&self) -> bool {
-        self.after.is_none() && self.refresh_after.is_none() && self.refresh_batch.is_none()
-    }
-
     /// Visits at most `max_rows` keys (two syscalls each) before
     /// `deadline`. `binding(endpoint)` is the object this capture
     /// published for an endpoint; `extra` is the owner's further check.

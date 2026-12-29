@@ -82,7 +82,7 @@ impl Name {
 
     /// Whether the path still leads to the file it led to. A copy in the upper
     /// layer always has a new change time.
-    fn stands(&self) -> bool {
+    pub(super) fn stands(&self) -> bool {
         self.proof.stands(&self.file)
     }
 

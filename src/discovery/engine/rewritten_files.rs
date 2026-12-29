@@ -395,7 +395,7 @@ impl Engine {
     fn files_with_other_bytes(&self) -> BTreeSet<ObjectKey> {
         let mut files = self.files_in_doubt();
         files.retain(|key, answer| {
-            *answer == FileAnswer::Changed && !self.retire.rejected_keys().contains(key)
+            hooks_leave(*answer, Hooks::Count) && !self.retire.rejected_keys().contains(key)
         });
         files.into_keys().collect()
     }

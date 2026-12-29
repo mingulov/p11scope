@@ -285,44 +285,22 @@ impl InventoryState {
         health
     }
 
-    /// Rechecks at most `max` held object pins after `after`, in object
-    /// order. Each asks its file's proof, so a file that is being read
-    /// again gets one step further; `Err` means unreadable. Returns
-    /// the cursor for the next call (`None` once the end was reached).
-    #[allow(clippy::type_complexity)]
+    /// See [`InventoryTargets::recheck`].
     pub(in crate::attach::inventory) fn recheck_pins(
         &mut self,
         after: Option<PinnedObjectId>,
-        max: usize,
+        told: impl Fn(PinnedObjectId) -> bool,
         deadline: Instant,
-    ) -> (
-        Vec<(PinnedObjectId, std::result::Result<FileAnswer, String>)>,
-        Option<PinnedObjectId>,
-    ) {
-        use std::ops::Bound;
-        let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
-        let mut checked = Vec::new();
-        let mut later = false;
-        for (object, pin) in self.targets.pins.range((lower, Bound::Unbounded)) {
-            let left = deadline.saturating_duration_since(crate::clock::now());
-            // One each time, however late: every pin gets its turn.
-            later = checked.len() == max || (left.is_zero() && !checked.is_empty());
-            if later {
-                break;
-            }
-            let verdict = pin.file_answer_for(left);
-            match verdict {
-                Ok(FileAnswer::Proven | FileAnswer::Reading) => {}
-                Ok(FileAnswer::Changed) => self.targets.changed.set(true),
+    ) -> (Vec<CheckedFile>, Option<PinnedObjectId>) {
+        let (checked, next) = self.targets.recheck(after, told, deadline);
+        for (_, answer) in &checked {
+            match answer {
+                Ok(FileAnswer::Proven | FileAnswer::Reading | FileAnswer::Changed) => {}
                 Ok(FileAnswer::Unreadable) | Err(_) => {
                     self.pin_check_failures = self.pin_check_failures.saturating_add(1);
                 }
             }
-            checked.push((*object, verdict));
         }
-        let next = later
-            .then(|| checked.last().map(|(object, _)| *object))
-            .flatten();
         (checked, next)
     }
 
@@ -346,17 +324,14 @@ impl InventoryState {
         })
     }
 
-    /// Whether two held objects are one kernel file, whatever its bytes.
-    pub(in crate::attach::inventory) fn same_file(
-        &self,
-        one: PinnedObjectId,
-        other: PinnedObjectId,
-    ) -> bool {
-        self.targets
-            .pins
-            .get(&one)
-            .zip(self.targets.pins.get(&other))
-            .is_some_and(|(one, other)| one.sameness(other) == Sameness::Same)
+    /// The links that are held, and the files they are in.
+    pub(in crate::attach::inventory) fn links_and_targets(
+        &mut self,
+    ) -> (
+        &mut Vec<InventoryLinked<KernelInventoryLink>>,
+        &InventoryTargets,
+    ) {
+        (&mut self.links, &self.targets)
     }
 
     /// The INFO lane's start failure, when requested but degraded.

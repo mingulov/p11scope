@@ -21,7 +21,6 @@ use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLink,
 use aya::programs::{RawTracePoint, UProbe};
 use p11scope_ebpf_common::{DiscoveryRecord, ThreadOwnerControl};
 use scopekit_elf::ElfAbi;
-use scopekit_identity::file::Sameness;
 use scopekit_uprobe_multi::BisectHalt;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +71,9 @@ pub(super) struct InventoryEndpoint {
     /// = usage-only), carried from the attach set.
     pub(super) info_kind: Option<u8>,
 }
+
+/// One file and what is known about it.
+pub(super) type CheckedFile = (PinnedObjectId, std::result::Result<FileAnswer, String>);
 
 impl InventoryTargets {
     #[cfg(test)]
@@ -131,6 +133,49 @@ impl InventoryTargets {
             pins: BTreeMap::new(),
             changed: Cell::new(false),
         }
+    }
+
+    /// The file of a recorded endpoint.
+    fn object_of(&self, endpoint: u32) -> Option<PinnedObjectId> {
+        let at = self.entries.binary_search_by_key(&endpoint, |it| it.id);
+        at.ok().map(|at| self.entries[at].object)
+    }
+
+    /// The hooked files.
+    pub(super) fn files(&self) -> impl Iterator<Item = (PinnedObjectId, &RetainedInventoryTarget)> {
+        self.pins.iter().map(|(object, pin)| (*object, pin))
+    }
+
+    /// Asks the held files after `after`, in object order, that are not as they
+    /// were and not `told` yet. A file that is being read again gets one step
+    /// further; `Err` means unreadable. Returns the cursor for the next call
+    /// (`None` once the end was reached).
+    pub(super) fn recheck(
+        &self,
+        after: Option<PinnedObjectId>,
+        told: impl Fn(PinnedObjectId) -> bool,
+        deadline: Instant,
+    ) -> (Vec<CheckedFile>, Option<PinnedObjectId>) {
+        use std::ops::Bound;
+        let lower = after.map_or(Bound::Unbounded, Bound::Excluded);
+        let mut checked: Vec<CheckedFile> = Vec::new();
+        for (object, pin) in self.pins.range((lower, Bound::Unbounded)) {
+            if told(*object) || pin.stands() {
+                continue;
+            }
+            let left = deadline.saturating_duration_since(crate::clock::now());
+            // One each time, however late: every pin gets its turn.
+            if left.is_zero() && !checked.is_empty() {
+                let last = checked.last().map(|(object, _)| *object);
+                return (checked, last);
+            }
+            let answer = pin.file_answer_for(left);
+            if answer == Ok(FileAnswer::Changed) {
+                self.changed.set(true);
+            }
+            checked.push((*object, answer));
+        }
+        (checked, None)
     }
 
     pub(super) fn holds_object(&self, object: PinnedObjectId) -> bool {

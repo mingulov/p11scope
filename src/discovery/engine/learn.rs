@@ -28,6 +28,9 @@ owned_state! {
         /// renumber): the render join for `first_loaded_by`. Presence also
         /// enforces the per-capture learned-file cap.
         learned_notes: BTreeMap<ObjectKey, render::FirstLoadedBy>,
+        /// Which file a note is about, where the kernel told it: a library and
+        /// its changed copy have one key.
+        noted_files: BTreeMap<ObjectKey, KernelFile>,
         /// Distinct loader pids per unstaged learned identity: the staged
         /// note's opens-before-staging count. Taken at staging; capped.
         learned_load_tally: BTreeMap<(u64, u64), BTreeSet<u32>>,
@@ -228,6 +231,25 @@ impl LearnState {
         self.learned_frame_owed = true;
     }
 
+    /// Remembers who loaded the file first. A later note about the same key
+    /// takes its place, unless the first one is to stay.
+    pub(in crate::discovery::engine) fn note_loader(
+        &mut self,
+        key: ObjectKey,
+        kernel: Option<KernelFile>,
+        note: &render::FirstLoadedBy,
+        keeps_first: bool,
+    ) {
+        if keeps_first && self.learned_notes.contains_key(&key) {
+            return;
+        }
+        self.learned_notes.insert(key, note.clone());
+        match kernel {
+            Some(kernel) => self.noted_files.insert(key, kernel),
+            None => self.noted_files.remove(&key),
+        };
+    }
+
     /// Loader notes of the staged files, for the report join.
     pub(in crate::discovery::engine) fn notes(
         &self,
@@ -280,6 +302,7 @@ impl LearnState {
             file_learner: None,
             learned_rx: None,
             learned_notes: BTreeMap::new(),
+            noted_files: BTreeMap::new(),
             learned_load_tally: BTreeMap::new(),
             unread_tables: BTreeMap::new(),
             file_searches: Vec::new(),

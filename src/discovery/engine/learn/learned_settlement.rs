@@ -563,10 +563,7 @@ impl Engine {
                     // (same key; same spelling for fanotify, any spelling
                     // for run-learned): keep their input, and only add the
                     // loader note the drain observed.
-                    self.learn
-                        .learned_notes
-                        .entry(input.key)
-                        .or_insert_with(|| note.clone());
+                    self.learn.note_loader(input.key, id.kernel, &note, true);
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
                             "p11scope: learned provider {} already staged; loader note added",
@@ -596,7 +593,7 @@ impl Engine {
                     continue;
                 }
                 self.inputs.stage_learned(input.clone());
-                self.learn.learned_notes.insert(input.key, note.clone());
+                self.learn.note_loader(input.key, id.kernel, &note, false);
                 fresh += 1;
                 // A run-learned proof from a still-retained prover over a
                 // scan-covered key stages silently: ordinary discovery

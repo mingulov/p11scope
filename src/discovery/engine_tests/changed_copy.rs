@@ -588,7 +588,14 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
         lab.assert_both_are_hooked();
         let engine = &mut lab.engine;
         let key = engine.inputs.prearm_input.as_ref().unwrap().inputs[0].key;
+        let last = engine.learn.noted_files.get(&key).map(|it| it.key());
+        assert_eq!(last, Some(COPY), "the copy was loaded last");
         let kernel = noted.map(|file| KernelFile::new(file, EXT4));
+        let note = engine.learn.learned_notes[&key].clone();
+        engine.learn.note_loader(key, kernel, &note, false);
+        for row in &mut engine.publish.discovery.modules {
+            row.first_loaded_by = None;
+        }
         engine.learn.note_used_early(key, kernel);
         let early = engine.learn.used_early().clone();
         engine.publish.name_used_early(&early);
@@ -601,5 +608,10 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
         );
         let early: Vec<_> = rows.iter().map(|row| row.used_before_hooks).collect();
         assert_eq!(early, named, "{noted:?}");
+        let loaded: Vec<_> = rows
+            .iter()
+            .map(|row| row.first_loaded_by.is_some())
+            .collect();
+        assert_eq!(loaded, named.map(|it| it && noted.is_some()), "{noted:?}");
     }
 }

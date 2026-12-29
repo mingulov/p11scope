@@ -152,16 +152,6 @@ impl Engine {
             .map(|max| max.saturating_add(1))
             .unwrap_or(0);
         for (key, note) in &self.learn.learned_notes {
-            // A row already carrying this file's note ends the matter
-            // (its note came from this same map); this also covers a
-            // stale rendering the id-based fold below would miss.
-            if self.publish.discovery().modules.iter().any(|module| {
-                module.dev == (key.device.major, key.device.minor)
-                    && module.ino == key.inode
-                    && module.first_loaded_by.is_some()
-            }) {
-                continue;
-            }
             // An adopted key joins its planned owner: a duplicate note
             // staged after the final projection still folds onto the
             // adopted row (forward-only, via the fold below) instead of
@@ -182,15 +172,32 @@ impl Engine {
                     .pinned()
                     .resolve_split_note_target(*key, &planned_ids)
             };
-            // A library and its changed copy have one key. The copy came later,
-            // and so did the note about it.
+            // A library and its changed copy have one key, and the note is about
+            // one of them. Where the kernel did not tell which, no row gets it.
+            let mut of_two = false;
             let target = target.or_else(|| {
                 let pins = self.publish.pinned();
-                let mut files = pins.files_under(*key, None).into_iter();
-                files.find(|it| planned_ids.contains(it) && pins.is_changed_copy(*it))
+                let mut files = pins.files_under(*key, None);
+                files.retain(|it| planned_ids.contains(it));
+                of_two = files.iter().any(|it| pins.is_changed_copy(*it));
+                let kernel = self.learn.noted_files.get(key).filter(|_| of_two)?;
+                files.retain(|it| pins.kernel_file(*it).map(|it| it.key()) == Some(kernel.key()));
+                files.pop_first()
             });
             if let Some(target) = target
                 && self.publish.name_first_loader(target, note)
+            {
+                continue;
+            }
+            // A row already carrying this file's note ends the matter
+            // (its note came from this same map); this also covers a
+            // stale rendering the id-based fold below would miss.
+            if of_two
+                || self.publish.discovery().modules.iter().any(|module| {
+                    module.dev == (key.device.major, key.device.minor)
+                        && module.ino == key.inode
+                        && module.first_loaded_by.is_some()
+                })
             {
                 continue;
             }

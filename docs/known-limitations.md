@@ -2734,14 +2734,13 @@ until it is hooked, so it counts no such gap. Its calls are still missing
 when it alone asked a library for its functions and the library made that
 list while it ran. The report then says so (`function list not fully
 identified`): p11scope compares the counted calls of each getter with the
-answers that it saw. In one rare case it can still say exact although such
-calls are missing. It does not tell a call of `C_GetInterfaceList` that asks
-only for the size from one that gets a list, so it can miss a child that got
-its own list this way and then started another program, when the child, or
-the program that forked it, had asked for a list without asking for the size
-first. The other way round, the report can say that calls may be missing
-although none is: when a program asks only for the size, asks for the size more
-than once, or asks for the size and the list and also forks a child. A library that
+lists that it saw, the calls of `C_GetInterfaceList` that asked only for the
+size, and the calls that the library refused. The report can say that calls
+may be missing although none is: when a forked child asks only for the size,
+or when `C_GetInterfaceList` succeeds with an empty list, which p11scope does
+not report. In one narrow case it can still say exact although calls are
+missing: a call that began just before p11scope started to count it and
+returned after can stand for one later list that was not seen. A library that
 p11scope knows only from its file, because it could look at no program
 that has it, is not judged this way. Loader
 hits are different: a load whose record resolves benignly — accepted,

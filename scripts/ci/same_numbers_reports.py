@@ -56,8 +56,8 @@ TRACE_HEADERS = (
 TRACE_MAPPED_BEFORE = re.compile(
     r"Mapped before the watch started, earlier calls are not counted: (.+)\.")
 # trace's own words for a library that a program could use before its hooks
-# were set. The other commands carry the same in their JSON, as a
-# late_discovery window of the library.
+# were set. The product decides this from times, so the library may carry a
+# pre_attach or a late_discovery window.
 TRACE_EARLY_CALLS = re.compile(
     r"A program could use this library before all its functions were hooked, "
     r"calls until then are not counted: (.+)\.")
@@ -262,15 +262,20 @@ def trace_numbers(path, meta, _state, folder):
     if evidence is None or counts is None or summary is None:
         raise Damaged("the trace has no evidence lines")
     # The sentences name a gap of a library; they excuse no number below.
-    for paths, reason in ((early, "late_discovery"),
-                          (mapped_before, "pre_attach")):
+    for paths, reasons_allowed in ((early, ("late_discovery", "pre_attach")),
+                                   (mapped_before, ("pre_attach",))):
         with_gap = {row["path"] for row in evidence.get("discovery", [])
-                    if any(window["reason"] == reason
+                    if any(window["reason"] in reasons_allowed
                            for window in row.get("unobserved_windows") or [])}
         for library in paths:
             if library not in with_gap:
                 raise Damaged(
                     f"early calls named without a window: {library[:120]}")
+    # In this scene the program asks for asked.so's functions before its
+    # hooks can be there: the trace has to say so by name.
+    if meta["scene"] == "asked" and not any(
+            path.endswith("/asked.so") for path in early):
+        raise Damaged("the trace does not name asked.so for early calls")
     numbers = call_numbers(calls, errors)
     numbers["in flight"] = summary[2]
     numbers["complete"] = word(lines)

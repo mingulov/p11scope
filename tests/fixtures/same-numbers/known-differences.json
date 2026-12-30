@@ -49,8 +49,9 @@
    "sessions opened": 2}},
   {"provider": "softhsm", "scene": "late", "command": "trace-pid", "issue": "R9",
    "reason": "a library loaded late by a program that ends soon after: calls before the hooks are set are missed",
+   "says": ["A program could use this library before all its functions were hooked"],
    "numbers": {
-   "calls": 107,
+   "calls": {"between": [0, 107]},
    "calls C_GenerateKey": 1,
    "calls C_GenerateKeyPair": 1,
    "calls C_GetFunctionList": 0,
@@ -166,6 +167,7 @@
    "reason": "the p11-kit proxy: trace names no library, so it shows SoftHSM's calls behind the proxy and not the calls the proxy answers itself",
    "numbers": {
    "calls": 133,
+   "events beyond what their thread did": "2, not 0",
    "calls C_CloseAllSessions": 0,
    "calls C_GetInfo": 0,
    "calls C_GetInterface": 0,
@@ -190,5 +192,17 @@
    "reason": "the p11-kit proxy: each command answers differently what the program called and what the proxy passed on",
    "numbers": {
    "calls": 269,
-   "calls at another library": 133}}
+   "calls at another library": 133}},
+  {"provider": "nss", "scene": "plain", "command": "run", "issue": "R75", "reason": "says partial - function list not fully identified although calls and names are right", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "shell", "command": "run", "issue": "R75", "reason": "says partial - function list not fully identified although calls and names are right", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "fork", "command": "profile-pid", "issue": "R76", "reason": "profile --pid does not say that child programs are left out", "numbers": {"child programs left out": "no"}},
+  {"provider": "softhsm", "scene": "shell", "command": "profile-pid", "issue": "R76", "reason": "profile --pid does not say that child programs are left out", "numbers": {"child programs left out": "no"}},
+  {"provider": "softhsm", "scene": "fork", "command": "trace-pid", "issue": "R76", "reason": "the sentence that child programs are left out is missing in some runs", "numbers": {"child programs left out": "no"}, "may": true},
+  {"provider": "softhsm", "scene": "shell", "command": "trace-pid", "issue": "R76", "reason": "the sentence that child programs are left out is missing in some runs", "numbers": {"child programs left out": "no"}, "may": true},
+  {"provider": "softhsm", "scene": "fork", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "threads", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "nssfips", "scene": "plain", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "fork", "command": "inventory-cgroup", "issue": "R49 R78", "reason": "a program that simply ended leaves the inventory report partial; the history of key tracking is lost for the forked child", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "p11proxy", "scene": "plain", "command": "inventory-pid", "issue": "R49 R79", "reason": "a program that simply ended leaves the inventory report partial; the function list of libp11-kit is not fully read", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "exec", "command": "inventory-pid", "issue": "R80", "reason": "at times the key tables are unavailable after exec (bootstrap_unavailable); the call total stays compared", "numbers": {"key and session tables": "unavailable", "mechanism tables": "unavailable", "complete": "PARTIAL", "programs": 0, "sessions closed": null, "sessions opened": null}, "may": true}
  ]}

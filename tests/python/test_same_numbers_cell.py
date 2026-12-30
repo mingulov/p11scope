@@ -475,10 +475,28 @@ class RuleCase(CompareCase):
     def test_trace_early_calls_line(self):
         self.cell(self.early_calls(), self.TRACE)
         self.passed(self.TRACE)
+        self.cell(self.early_calls(reason="pre_attach"), self.TRACE)
+        self.passed(self.TRACE)
         for report in (self.early_calls("/other.so"),
-                       self.early_calls(reason="pre_attach")):
+                       self.early_calls(reason="other")):
             self.cell(report, self.TRACE)
             self.assertIn("without a window", self.failed(cell=self.TRACE))
+
+    ASKED = ("softhsm", "asked", "trace-pid")
+
+    def test_the_asked_scene_wants_asked_so_named(self):
+        asked = "/x/asked.so"
+        report = self.early_calls(asked).replace(
+            json.dumps(MODULE), json.dumps(asked)).replace(
+            '"completeness": "COMPLETE"', '"completeness": "PARTIAL"').replace(
+            "coverage: complete", "coverage: partial")
+        self.cell(report, self.ASKED)
+        row, _ = self.judge(cell=self.ASKED)
+        self.assertNotIn("Damaged", row["detail"])
+        for other in (self.early_calls(), trace_report()):
+            self.cell(other, self.ASKED)
+            self.assertIn("does not name asked.so",
+                          self.failed(cell=self.ASKED))
 
     NOTE = ("note: child programs of the observed process are not included; "
             "`run` or `--cgroup` includes them.")
@@ -686,7 +704,7 @@ class EndedProgramCase(CompareCase):
             self.cell(second, cells[1], exec_truth)
             missed = {}
             rows, _ = compare.compare(
-                self.out, {}, cells, missed)
+                self.out, compare.Known(), cells, missed)
             return [row for row in rows
                     if row["cell"] == "same-numbers-missing-rows"]
 
@@ -735,6 +753,44 @@ class WordSceneCase(CompareCase):
 
 
 class ListCase(CompareCase):
+    def judged(self, rows, found, version=None):
+        path = self.out / "known.json"
+        path.write_text(json.dumps({"schema": compare.SCHEMA, "rows": [
+            dict(zip(("provider", "scene", "command"), CELL), issue="R9",
+                 reason="made up", **row) for row in rows]}))
+        known = compare.load_known(path)
+        return compare.judge(found, known.get(CELL, {}), version,
+                             known.may.get(CELL, ()))
+
+    def test_a_second_set_counts_as_a_whole(self):
+        rows = [{"numbers": {"sessions closed": 1}},
+                {"may": True, "numbers": {"complete": "PARTIAL",
+                                          "sessions closed": None}}]
+        for found in ({"sessions closed": 1}, {"complete": "PARTIAL"}):
+            self.assertEqual(self.judged(rows, found), [])
+        for found in ({}, {"sessions closed": 1, "complete": "PARTIAL"},
+                      {"complete": "COMPLETE"},
+                      {"complete": "PARTIAL", "calls": 1}):
+            self.assertTrue(self.judged(rows, found), found)
+
+    def test_a_range_of_calls(self):
+        rows = [{"numbers": {"calls": {"between": [0, 7]}, "errors": 2,
+                             "calls C_Login": 1}}]
+        for found in ({"calls": 0}, {"calls": 3, "errors": 9},
+                      {"calls": 7, "errors": 2, "calls C_Login": 1}):
+            self.assertEqual(self.judged(rows, found), [], found)
+        for found in ({}, {"calls": 8}, {"calls": 7},
+                      {"calls": 0, "programs": 0}):
+            self.assertTrue(self.judged(rows, found), found)
+
+    def test_a_sentence_that_must_be_printed(self):
+        folder = self.out / "cells" / ".".join(CELL)
+        self.cell("Hooked late: " + MODULE + ".\n", CELL)
+        (folder / "report.txt").write_text(f"Hooked late: {MODULE}.\n")
+        self.assertEqual(compare.unsaid(folder, ["Hooked late"]), [])
+        (folder / "report.txt").write_text("Hooked late: /other.so.\n")
+        self.assertEqual(len(compare.unsaid(folder, ["Hooked late"])), 1)
+
     def test_damaged_list(self):
         for numbers in ({}, {"calls": 1.5}, {"calls": {}},
                         {"calls": {"3.1": 1.5}}):

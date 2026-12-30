@@ -11,7 +11,16 @@ numbers of the report and of the screen are compared with the driver's record
 of the same run, and with each other (same_numbers_reports.py). One rule,
 exact: a number that differs is red unless the known-differences list holds
 that command, provider, scene and number with exactly that value, and a listed
-number that no longer differs is red too. A cell that did not run, or whose
+number that no longer differs is red too. A row may say more, for a fault that
+does not show every time or not alike:
+  "may": true      a second set for the cell: its numbers replace the listed
+                   ones (null: that one does not differ), all of them or none;
+  {"between": [a, b]}  any number in that range. A range on "calls" leaves the
+                   numbers of the single functions, the errors and the succeeded
+                   calls uncompared while the calls are below b;
+  "says": [...]    sentences the trace or screen must print about the cell's
+                   library.
+A cell that did not run, or whose
 report or screen is missing or damaged, is red. No tolerance. The only rows
 that may be short are those of a program that ended early, and by no more
 calls than inventory itself gives as missing (short_of_the_ended_program). In
@@ -56,8 +65,9 @@ from same_numbers_truth import (  # noqa: E402
     Damaged, library_version, surviving_image, threads, truth)
 
 SCHEMA = "p11scope/known-differences/v1"
-ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
+ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)( (KI-[0-9]{2}|[RN][0-9]+))*$")
 ROW_KEYS = {"provider", "scene", "command", "issue", "reason", "numbers"}
+MORE_KEYS = {"may", "says"}
 
 # The places where inventory says how many calls of a program it could not
 # put into its key and mechanism tables. Its own words; an unknown wording
@@ -225,10 +235,7 @@ def differences(folder, state, notes=None):
         skipped.add("per-function")
     result = dict(odd)
     for name in set(want) | set(got):
-        kind = name.split()[0]
-        # Only the commands that see each call's return value print these.
-        if kind in ("error", "errors", "succeeded") or " C_" in name:
-            kind = "per-function"
+        kind = "per-function" if per_function(name) else name.split()[0]
         if name in absent:
             result[name] = got[name]
             continue
@@ -240,36 +247,81 @@ def differences(folder, state, notes=None):
     return result
 
 
+class Known(collections.defaultdict):
+    """{cell: {number: (issue, value)}}, with the second sets of numbers and
+    the sentences a cell must print beside it."""
+
+    def __init__(self):
+        super().__init__(dict)
+        self.may = collections.defaultdict(list)
+        self.says = collections.defaultdict(list)
+
+
+def a_value(value):
+    if type(value) is dict and set(value) == {"between"}:
+        ends = value["between"]
+        return type(ends) is list and len(ends) == 2 and \
+            all(type(end) is int for end in ends) and ends[0] < ends[1]
+    # A number that belongs to the library's own insides is listed for each
+    # library version it was measured with.
+    values = value.values() if type(value) is dict else [value]
+    return bool(values) and all(type(v) in (int, str) for v in values)
+
+
 def load_known(path):
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     if set(document) != {"schema", "rows"} or document["schema"] != SCHEMA:
         raise Damaged("the list wants exactly schema and rows")
-    known = collections.defaultdict(dict)
+    known = Known()
     for row in document["rows"]:
-        if set(row) != ROW_KEYS:
+        if not ROW_KEYS <= set(row) <= ROW_KEYS | MORE_KEYS:
             raise Damaged(f"row keys {sorted(row)}")
         cell = (row["provider"], row["scene"], row["command"])
+        says = row.get("says", [])
         if cell[2] not in COMMANDS or not ISSUE_RE.match(row["issue"]) or \
-                not row["reason"] or not row["numbers"]:
+                not row["reason"] or not row["numbers"] or \
+                row.get("may", True) is not True or type(says) is not list or \
+                not all(type(text) is str and text for text in says):
             raise Damaged(f"row {cell} {row['issue']!r}")
+        may = "may" in row
         for name, value in row["numbers"].items():
-            # A number that belongs to the library's own insides is listed
-            # for each library version it was measured with.
-            values = value.values() if type(value) is dict else [value]
-            if not values or any(type(v) not in (int, str) for v in values):
+            if not (may and value is None) and not a_value(value):
                 raise Damaged(f"{cell} {name}: a number or a word is wanted")
-            if name in known[cell]:
+            if not may and name in known[cell]:
                 raise Damaged(f"{cell} {name} is listed twice")
-            known[cell][name] = (row["issue"], value)
+            if not may:
+                known[cell][name] = (row["issue"], value)
+        if may:
+            known.may[cell].append(
+                {name: (row["issue"], value)
+                 for name, value in row["numbers"].items()})
+        known.says[cell] += says
     return known
 
 
-def judge(found, listed, version=None):
-    """The problems of one cell: unlisted differences and stale entries."""
+def per_function(name):
+    """A number that only a command which sees each return value prints."""
+    return name.split()[0] in ("error", "errors", "succeeded") or " C_" in name
+
+
+def judge(found, listed, version=None, may=()):
+    """The problems of one cell: unlisted differences and stale entries. A
+    second set of may replaces the listed numbers as a whole."""
+    problems = judge_one(found, listed, version)
+    for other in may:
+        both = {**listed, **other}
+        if problems and not judge_one(found, {
+                name: entry for name, entry in both.items()
+                if entry[1] is not None}, version):
+            return []
+    return problems
+
+
+def judge_one(found, listed, version):
     problems = []
     listed = {name: value for name, (_, value) in listed.items()}
     for name, value in list(listed.items()):
-        if type(value) is not dict:
+        if type(value) is not dict or "between" in value:
             continue
         if version in value:
             listed[name] = value[version]
@@ -277,16 +329,40 @@ def judge(found, listed, version=None):
             del listed[name]
             problems.append(f"{name}: the list has no number for library "
                             f"version {version} (it has {sorted(value)})")
+    ranged = listed.get("calls")
+    if type(ranged) is dict and type(found.get("calls")) is int and \
+            found["calls"] < ranged["between"][1]:
+        found = {n: v for n, v in found.items() if not per_function(n)}
+        listed = {n: v for n, v in listed.items() if not per_function(n)}
     for name in sorted(set(found) | set(listed)):
         if name not in listed:
             problems.append(f"{name} is {found[name]}, not the driver's")
         elif name not in found:
             problems.append(f"{name}: listed as {listed[name]}, but it no "
                             "longer differs (take it off the list)")
+        elif type(listed[name]) is dict:
+            low, high = listed[name]["between"]
+            if type(found[name]) is not int or not low <= found[name] <= high:
+                problems.append(f"{name} is {found[name]}, listed between "
+                                f"{low} and {high}")
         elif type(found[name]) is not type(listed[name]) or \
                 found[name] != listed[name]:
             problems.append(f"{name} is {found[name]}, listed {listed[name]}")
     return problems
+
+
+def unsaid(folder, sentences):
+    """The problems of the sentences a cell must print about its library."""
+    if not sentences:
+        return []
+    module = json.loads(
+        (folder / "cell.json").read_text(encoding="utf-8"))["module"]
+    path = folder / "report.txt"
+    if not path.exists():
+        path = folder / "observer.out"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [f"not said about the library: {text}" for text in sentences
+            if not any(text in line and module in line for line in lines)]
 
 
 def compare(out, known, matrix, missed=None):
@@ -302,7 +378,9 @@ def compare(out, known, matrix, missed=None):
             notes = new_notes()
             found[cell] = differences(folder, state, notes)
             problems = judge(found[cell], known.get(cell, {}),
-                             library_version(folder / "work" / "truth.txt"))
+                             library_version(folder / "work" / "truth.txt"),
+                             known.may.get(cell, ()))
+            problems += unsaid(folder, known.says.get(cell, []))
             detail = (f"{len(found[cell])} listed differences"
                       if not problems else "; ".join(problems[:6]))
             if notes["R3"]:

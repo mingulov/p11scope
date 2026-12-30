@@ -850,7 +850,7 @@ pub(super) fn pin_scanned_object_inner(
                     None,
                 )
             },
-            function_names(),
+            export_spellings(),
         )
         .map_err(|error| PinOutcome::for_inspect_error(&error))?;
         budget.pass_owner().drop_hash_resume(&cache_key);

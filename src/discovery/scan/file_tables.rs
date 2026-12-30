@@ -308,7 +308,7 @@ impl FileTableSearch {
         let held = file.metadata().map_err(|_| None)?;
         let held = std::os::unix::fs::MetadataExt::blocks(&held) * 512;
         let mut wanted = hooks.names();
-        wanted.extend(p11scope_file_functions::function_names());
+        wanted.extend(p11scope_file_functions::export_spellings());
         wanted.sort_unstable();
         wanted.dedup();
         let facts = provider_facts_for(file, key, &wanted, &mut step_budget()).map_err(|_| None)?;

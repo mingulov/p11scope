@@ -43,7 +43,8 @@ fn tabled_library(dir: &std::path::Path) -> PathBuf {
          struct table { struct version version; void *entry[68]; };\n\
          static struct table T = { {2, 40},\n\
              { (void*)C_Initialize, (void*)I_Finalize, (void*)I_GetInfo } };\n\
-         long C_GetFunctionList(void *p) { *(void**)p = (void*)&T; return 0; }\n",
+         long C_GetFunctionList(void *p) { *(void**)p = (void*)&T; return 0; }\n\
+         long NSC_GetFunctionList(void *p) { return C_GetFunctionList(p); }\n",
     )
     .expect("write the fixture source");
     let so = dir.join("tabled.so");
@@ -86,6 +87,23 @@ fn a_listed_library_has_its_table_hooked_before_the_first_call() {
     for offset in &read {
         assert!(hooked.contains(offset), "hooked: {hooked:?}");
     }
+}
+
+/// An exported NSS spelling is hooked under its own name, like the
+/// standard one.
+#[test]
+fn a_listed_library_has_its_nss_spelling_hooked() {
+    let dir = tempfile::tempdir().unwrap();
+    let tabled = tabled_library(dir.path());
+    let engine = module_only_capture(std::slice::from_ref(&tabled));
+    let names: BTreeSet<&str> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .flat_map(|slot| slot.names.iter().map(String::as_str))
+        .collect();
+    assert!(names.contains("NSC_GetFunctionList"), "hooked: {names:?}");
 }
 
 /// The engine a `profile --system --module-only` of these files starts with.

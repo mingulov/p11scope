@@ -61,6 +61,8 @@ struct Run {
     /// seen it.
     unrecorded: bool,
     looks_unrecorded: u32,
+    /// Passes of p11scope ended while it was seen and not recorded.
+    passes_unrecorded: u32,
 }
 
 struct Row {
@@ -184,6 +186,7 @@ impl World {
             for lib in 0..LIBS as usize {
                 run.passes_since[lib] += u32::from(run.seen[lib]);
             }
+            run.passes_unrecorded += u32::from(run.unrecorded && run.looks_unrecorded > 0);
         }
         if machine.course.is_empty() {
             machine.quiet += 1;
@@ -269,9 +272,10 @@ impl World {
                 ended: !running.contains(&at),
                 replaced: machine.replaced(at),
                 looked_after: run.looked_after,
-                recorded_late: run.looks_unrecorded >= 2,
+                recorded_late: run.passes_unrecorded > 0,
                 number_reused: machine.runs[..at]
                     .iter()
+                    .chain(&machine.runs[at + 1..])
                     .any(|one| one.pid == run.pid && one.start_time != run.start_time),
                 facts: std::array::from_fn(|lib| Facts::of(image, lib)),
             }
@@ -555,8 +559,8 @@ impl Machine {
     /// report shows which calls it holds. Only the first goes through the
     /// kernel side; the others are added to its row.
     fn calls(&mut self, run: usize, lib: usize, _: u64) {
-        let times = 1u64 << self.calls_made.min(62);
         self.calls_made += 1;
+        let times = 1u64 << self.calls_made.min(62);
         let hook = self.hooked[lib];
         self.runs[run].passes_since[lib] = 0;
         self.runs[run].looked_after[lib] = false;

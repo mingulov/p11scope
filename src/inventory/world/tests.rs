@@ -91,18 +91,18 @@ const KNOWN: [(Kind, &[&str]); 11] = [
     // The same for a process number that was used twice within one look.
     (
         Kind::Unidentified,
-        &["the process number was used before", "exec_after_admission"],
+        &["the process number was used twice", "exec_after_admission"],
     ),
-    // The next program of a process was seen by two looks before its start was
-    // recorded: a start that hangs for longer than the time between two looks.
-    // The calls before it stand at that program.
+    // The next program of a process was seen for a whole pass before its start
+    // was recorded: a start that hangs for longer than the time between two
+    // looks. The calls before it stand at that program.
     (
         Kind::SomeoneElses,
-        &["two looks saw it before its start was recorded"],
+        &["p11scope saw it for a whole pass before its start was recorded"],
     ),
     (
         Kind::WrongVerdict,
-        &["two looks saw it before its start was recorded"],
+        &["p11scope saw it for a whole pass before its start was recorded"],
     ),
     // Calls of two programs of a process were read before the record that says
     // when the second one started.

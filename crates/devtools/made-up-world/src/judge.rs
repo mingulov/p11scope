@@ -86,7 +86,7 @@ struct Pair<'a> {
     looked_after: bool,
     /// The process went on as another program after a run of it that called.
     replaced: bool,
-    /// The number of its process was that of another one before.
+    /// The number of its process was that of another one too.
     number_reused: bool,
 }
 
@@ -108,7 +108,8 @@ struct Judge<'a> {
     /// Each thing that called has its own power of two, so a number told says
     /// which calls it holds.
     numbered: bool,
-    /// The programs that two looks saw before their start was recorded.
+    /// The programs that p11scope saw for a whole pass before their start was
+    /// recorded.
     late: BTreeSet<Name>,
     faults: Vec<Fault>,
 }
@@ -195,7 +196,7 @@ impl<'a> Judge<'a> {
     /// one.
     fn cause(&self, name: Name) -> &'static str {
         if self.late.contains(&name) {
-            "; two looks saw it before its start was recorded"
+            "; p11scope saw it for a whole pass before its start was recorded"
         } else {
             ""
         }
@@ -318,8 +319,10 @@ impl<'a> Judge<'a> {
                 if pair.is_none_or(|pair| pair.read == 0) {
                     faults.push(format!(
                         "program {} (number {}) is named for calls of library {lib}, and made \
-                         none",
-                        name.program, name.process
+                         none{}",
+                        name.program,
+                        name.process,
+                        self.cause(*name)
                     ));
                 }
             }
@@ -330,14 +333,22 @@ impl<'a> Judge<'a> {
             let named = module.named.iter();
             let pairs = named.filter_map(|name| self.pairs.get(&(*name, lib)));
             let others = if self.numbered {
-                ended & !pairs.fold(0, |bits, pair| bits | pair.made()) != 0
+                // Bit 0 is a floor, "at least 1", of one of those named.
+                let made = pairs.fold(0, |bits, pair| bits | pair.made());
+                ended & !made & !u64::from(made != 0) != 0
             } else {
                 ended > pairs.map(|pair| pair.read).sum()
             };
             if others {
                 faults.push(format!(
                     "library {lib}: the sum of the ended programs has {ended} calls, and some \
-                     are of programs that it does not name"
+                     are of programs that it does not name{}",
+                    module
+                        .named
+                        .iter()
+                        .map(|name| self.cause(*name))
+                        .max_by_key(|one| one.len())
+                        .unwrap_or("")
                 ));
             }
         }
@@ -354,7 +365,10 @@ impl<'a> Judge<'a> {
         let mut faults = Vec::new();
         for ((name, lib), pair) in &self.pairs {
             for row in &pair.rows {
-                if row.calls & !pair.made() != 0 {
+                // "At least 1" stands for a use whose count is not proven. No
+                // call weighs 1 by itself.
+                let floor = row.calls == 1 && pair.read > 0;
+                if row.calls & !pair.made() != 0 && !floor {
                     faults.push(format!(
                         "program {} (number {}), library {lib}: its row says {}, which holds \
                          calls that it did not make{}",
@@ -512,9 +526,9 @@ impl<'a> Judge<'a> {
                 "no other program came after"
             };
             let number = if pair.number_reused {
-                "the process number was used before"
+                "the process number was used twice"
             } else {
-                "the process number was new"
+                "the process number was used once"
             };
             let text = format!(
                 "{whose}: made {read} calls, {says}; {looked}, {after}, {number}; {instead}"

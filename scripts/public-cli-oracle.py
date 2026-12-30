@@ -2159,12 +2159,13 @@ def one_file_identity_judge(celldir):
 
     Three shapes share one scene: two overlays over one lower file with a
     copy-up of new bytes between two programs (the R69 scene), one library
-    in each of two btrfs subvolumes, one library under a bind mount. run,
-    profile and metrics watch each shape alone in its cgroup; trace and
-    inventory watch all shapes at once in one cgroup and attribute by
-    pid/caller. Every ledgered call of the six loop functions must be in
-    the rows, on every kernel. Returns what was counted and which rows
-    of the one-file table each shape proves.
+    in each of two btrfs subvolumes, one library under a bind mount. run
+    watches each shape's programs alone; profile and metrics watch each
+    shape alone in its cgroup; trace and inventory watch all shapes at
+    once in one cgroup and attribute by pid/caller. Every ledgered call
+    of the six loop functions must be in the rows, on every kernel.
+    Returns what was counted and which rows of the one-file table each
+    shape proves.
     """
     top = Path(celldir)
     facts = parse(read(top / "facts.json"))

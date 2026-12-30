@@ -144,16 +144,13 @@ _PINBOUND_ABSENT = ("C_Login", "C_SignInit", "C_Sign")
 #: unmatched tuples — the observed shape twice). Selection decides
 #: which table, never whether calls count: the events lane counts
 #: C_Sign independently, so the cause cannot hide a sign, and the
-#: exact counts below still fail a capture that lost one. The short
-#: stop at a load is at times not confirmed (``pause_partial``); the
-#: stop at the first map holds the program then, so no call is lost.
+#: exact counts below still fail a capture that lost one.
 #: Each cause can only undercount, never invent the asserted signs.
 #: Any other cause fails.
 _GAPS_ATTACHED_RUN = frozenset({
     "loader_discovery", "unprotected_live_windows",
     "pid_descendant_gaps", "task_uprobe_link_losses",
     "discovery_truncated", "skipped", "interface_selection",
-    "pause_partial",
 })
 
 #: RSA mechanism family ids (numeric, exact): the verbatim RSA_IDS table
@@ -2058,13 +2055,12 @@ class BrowserCells(unittest.TestCase):
     def test_attached_run_gaps_exact(self):
         """Twin: the run-floor gap set passes calibrated causes only."""
         # Membership pin: the behavioral legs below build their passing
-        # doc from the set itself, so a widening mutant (a 9th cause)
+        # doc from the set itself, so a widening mutant (an 8th cause)
         # would stay green without this literal.
         self.assertEqual(_GAPS_ATTACHED_RUN, frozenset({
             "loader_discovery", "unprotected_live_windows",
             "pid_descendant_gaps", "task_uprobe_link_losses",
             "discovery_truncated", "skipped", "interface_selection",
-            "pause_partial",
         }))
         doc = {"evidence": {"gap_classes": {"observation": {
             "status": "lossy", "causes": sorted(_GAPS_ATTACHED_RUN)}}}}

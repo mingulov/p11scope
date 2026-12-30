@@ -292,9 +292,9 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
-    // The rows about the last look keep their name and their words: counts
-    // that p11scope made.
-    if p11scope_unseen::is_last_look_row(&s.subject, &s.reason) {
+    // The rows about the last look keep their name and their words, with the
+    // number of programs that p11scope counted.
+    if p11scope_unseen::read_last_look_row(&s.subject, &s.reason).is_some() {
         return SkippedOut {
             name: s.subject.clone(),
             reason: s.reason.clone(),

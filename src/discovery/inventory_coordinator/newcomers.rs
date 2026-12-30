@@ -415,7 +415,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let rows = last_look_rows(ended, since.loaded, since.unchecked);
         let filed = !rows.is_empty();
         for (subject, reason) in rows {
-            self.note_scope_gap(subject.into(), reason.into());
+            self.note_scope_gap(subject.into(), reason);
         }
         named || stop_lost > 0 || filed
     }

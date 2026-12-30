@@ -45,7 +45,8 @@ versioned separately and are opaque, exact dispatch keys.
 - A program in a group or on the whole system that has no library gets no hook
   on its loader. `profile`, `trace` and metrics said complete when such a program
   loaded a library late and called it, then ended or ran on. They now say what
-  `inventory` says: a program ended, or loaded a library after the last look. A
+  `inventory` says, with the number of programs: a program ended, or loaded a
+  library after the last look. A
   running program whose libraries cannot be read at the end is named too, in all
   commands. Because of this, `--system` and `--cgroup` reports are partial more
   often: a short helper program is enough.

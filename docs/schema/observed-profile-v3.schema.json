@@ -651,7 +651,7 @@
             "required": ["name", "reason"],
             "properties": {
               "name": {"type": "string"},
-              "reason": {
+              "programs": {"type": "integer", "minimum": 1, "maximum": 4294967295, "description": "How many programs a row about the last look speaks of."}, "reason": {
                 "enum": [
                   "null pointer",
                   "function entry unavailable",

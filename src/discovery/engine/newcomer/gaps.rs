@@ -82,7 +82,7 @@ impl Engine {
         for (subject, reason) in last_look_rows(ended, since.loaded, since.unchecked) {
             self.publish.file_late_gap(Skipped {
                 subject: subject.into(),
-                reason: reason.into(),
+                reason,
             });
         }
     }

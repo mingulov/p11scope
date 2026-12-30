@@ -87,15 +87,18 @@ fn an_ended_program_without_a_loader_hook_is_named() {
 /// under their names.
 #[test]
 fn the_rows_of_the_last_look_are_published_as_they_are() {
-    for (subject, reason) in p11scope_unseen::last_look_rows(1, 1, 1) {
+    for (subject, reason) in p11scope_unseen::last_look_rows(3, 1, 2) {
         let skip = |reason: &str| {
             crate::render::capture_skipped_out(&Skipped {
                 subject: subject.into(),
                 reason: reason.into(),
             })
         };
-        let out = skip(reason);
-        assert_eq!((out.name.as_str(), out.reason.as_str()), (subject, reason));
+        let out = skip(&reason);
+        assert_eq!((out.name.as_str(), &out.reason), (subject, &reason));
+        let written = serde_json::to_value(&out).unwrap();
+        let programs = written["programs"].as_u64().unwrap();
+        assert!(reason.contains(&format!("{programs} ")), "{written}");
         assert_eq!(skip("something else").reason, "discovery unavailable");
     }
 }

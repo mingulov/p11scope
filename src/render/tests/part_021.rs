@@ -595,6 +595,18 @@ fn every_internal_skip_publishes_a_documented_reason() {
             out.name
         );
     }
+    // The programs without a hook on the loader: the row keeps the number, and
+    // the report writes it beside a reason of the list.
+    for (subject, reason) in p11scope_unseen::last_look_rows(2, 3, 4) {
+        let out = capture_skipped_out(&Skipped {
+            subject: subject.into(),
+            reason: reason.clone(),
+        });
+        assert_eq!(out.reason, reason);
+        let written = serde_json::to_value(&out).unwrap();
+        assert!(written["programs"].as_u64() > Some(1), "{written}");
+        published.insert(written["reason"].as_str().unwrap().to_owned());
+    }
     let allowed: std::collections::BTreeSet<String> = allowed.into_iter().collect();
     let unnamed: Vec<_> = published.difference(&allowed).collect();
     assert!(

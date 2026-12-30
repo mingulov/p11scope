@@ -153,9 +153,11 @@ fn many_providers_with_counts_only_are_named_shortly() {
 /// list with one entry, so that the report writes every field it has.
 fn evidence_with_every_field() -> Evidence {
     let mut ev = evidence();
+    // A row about the last look, the one kind that writes every field.
+    let (name, reason) = p11scope_unseen::last_look_rows(2, 0, 0).remove(0);
     ev.skipped.push(SkippedOut {
-        name: "x".into(),
-        reason: "x".into(),
+        name: name.into(),
+        reason,
     });
     ev.kept_hooks.push("x".into());
     ev.counted_until_ns = Some(1);

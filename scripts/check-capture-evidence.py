@@ -6169,10 +6169,18 @@ def entry_skips(evidence):
 
 
 def bounded_skip(item):
+    # A row about the last look also says how many programs it speaks of.
+    counted = isinstance(item, dict) and item.get("name") in LAST_LOOK_REASONS_BY_SUBJECT
     require(
-        isinstance(item, dict) and set(item) == {"name", "reason"},
+        isinstance(item, dict)
+        and set(item) == ({"name", "reason", "programs"} if counted else {"name", "reason"}),
         f"invalid capture skip: {item!r}",
     )
+    if counted:
+        require(
+            type(item["programs"]) is int and 0 < item["programs"] <= 0xFFFF_FFFF,
+            f"invalid capture skip: {item!r}",
+        )
     require(
         isinstance(item["name"], str) and isinstance(item["reason"], str),
         f"invalid capture skip: {item!r}",

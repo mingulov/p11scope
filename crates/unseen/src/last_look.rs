@@ -28,26 +28,50 @@ pub const UNCHECKED_SUBJECT: &str = "libraries not checked after the last look";
 const UNCHECKED_REASON: &str =
     "p11scope could not check what a running program loaded after its last look";
 
+/// How many programs a row speaks of, then why the report is not whole.
+fn counted(why: &str, programs: u64) -> String {
+    let many = programs != 1;
+    let s = if many { "s" } else { "" };
+    match why {
+        ENDED_REASON => format!(
+            "{programs} program{s} ended; a library that it loaded after p11scope's last look \
+             is not listed"
+        ),
+        LOADED_REASON => format!(
+            "{programs} program{s} loaded a library after p11scope's last look; it is not listed"
+        ),
+        _ => format!(
+            "p11scope could not check what {programs} running program{s} loaded after its last look"
+        ),
+    }
+}
+
 /// The one rule for a program without a hook on the loader: what it loaded
 /// after the last look is not known, however that is found. The counts are of
 /// the programs in each case; the rows to file, each as its name and why.
-pub fn last_look_rows(
-    ended: u64,
-    loaded: u64,
-    unchecked: u64,
-) -> Vec<(&'static str, &'static str)> {
+pub fn last_look_rows(ended: u64, loaded: u64, unchecked: u64) -> Vec<(&'static str, String)> {
     [
         (ended, ENDED_PROGRAMS_SUBJECT, ENDED_REASON),
         (loaded, LOADED_LAST_SUBJECT, LOADED_REASON),
         (unchecked, UNCHECKED_SUBJECT, UNCHECKED_REASON),
     ]
     .into_iter()
-    .filter(|(count, ..)| *count > 0)
-    .map(|(_, subject, reason)| (subject, reason))
+    .filter(|(programs, ..)| *programs > 0)
+    .map(|(programs, subject, why)| (subject, counted(why, programs)))
     .collect()
 }
 
-/// Whether this is one of the rows of [`last_look_rows`], word for word.
-pub fn is_last_look_row(subject: &str, reason: &str) -> bool {
-    last_look_rows(1, 1, 1).contains(&(subject, reason))
+/// Reads one of the rows of [`last_look_rows`], word for word: the reason
+/// without its number, and the number.
+pub fn read_last_look_row(subject: &str, reason: &str) -> Option<(&'static str, u64)> {
+    let why = match subject {
+        ENDED_PROGRAMS_SUBJECT => ENDED_REASON,
+        LOADED_LAST_SUBJECT => LOADED_REASON,
+        UNCHECKED_SUBJECT => UNCHECKED_REASON,
+        _ => return None,
+    };
+    let programs = reason
+        .split(' ')
+        .find_map(|word| word.parse::<u64>().ok())?;
+    (programs > 0 && counted(why, programs) == reason).then_some((why, programs))
 }

@@ -200,10 +200,29 @@ pub struct UretprobeOverride {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SkippedOut {
     pub name: String,
     pub reason: String,
+}
+
+/// The reasons of a row are a closed list, so a number that a reason carries
+/// is written as its own field, `programs`.
+impl Serialize for SkippedOut {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+        let counted = p11scope_unseen::read_last_look_row(&self.name, &self.reason);
+        let mut row = serializer.serialize_struct("SkippedOut", 3)?;
+        row.serialize_field("name", &self.name)?;
+        match counted {
+            Some((why, programs)) => {
+                row.serialize_field("reason", why)?;
+                row.serialize_field("programs", &programs)?;
+            }
+            None => row.serialize_field("reason", &self.reason)?,
+        }
+        row.end()
+    }
 }
 
 /// Settled transient pin omissions: a planned object whose row a merge

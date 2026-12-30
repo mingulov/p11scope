@@ -234,7 +234,9 @@ pub(super) fn cause_fragments(
                     {
                         // Named by the histogram below with its count,
                         // not as a skipped function.
-                    } else if p11scope_unseen::is_last_look_row(&skip.name, &skip.reason) {
+                    } else if p11scope_unseen::read_last_look_row(&skip.name, &skip.reason)
+                        .is_some()
+                    {
                         fragments.push(tag(skip.reason.clone()));
                     } else {
                         functions += 1;
@@ -746,7 +748,7 @@ pub(super) fn skipped_item_list(ev: &Evidence) -> Vec<String> {
         .iter()
         .filter(|skip| skip.reason != NULL_POINTER_REASON)
         // These are said as they are, above.
-        .filter(|skip| !p11scope_unseen::is_last_look_row(&skip.name, &skip.reason))
+        .filter(|skip| p11scope_unseen::read_last_look_row(&skip.name, &skip.reason).is_none())
     {
         if let Some(entry) = distinct
             .iter_mut()

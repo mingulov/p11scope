@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: 2026 Denis Mingulov
 // A call that the key history did not see begin, and that can free a handle.
 
-/// All that can free one, but `C_Initialize`: before it has started the
-/// library there is no handle.
-const FREEING_CALLS: [&str; 5] = [
-    "C_DestroyObject",
-    "C_CloseSession",
-    "C_CloseAllSessions",
-    "C_Finalize",
-    "C_Logout",
-];
+/// All that can free one, by the product's own rule, but `C_Initialize`:
+/// before it has started the library there is no handle.
+fn freeing_calls() -> Vec<&'static str> {
+    (0..256u32)
+        .filter(|n| crate::semantics_objects::journal::call_may_free_a_handle(*n, 0))
+        .filter_map(|n| pkcs11_module::function_name(n as usize))
+        .filter(|name| *name != "C_Initialize")
+        .collect()
+}
 
 impl EarlyCallScene {
     /// Another thread begins the call.
@@ -79,7 +79,7 @@ fn a_call_that_never_returns_ends_the_history_of_the_handles_it_may_free() {
     };
     let mut wrong = Vec::new();
     for reason in [JOURNAL_REASON_EXEC_EXIT, JOURNAL_REASON_SYNC_RETURN_RESULT_LOST] {
-        for name in FREEING_CALLS {
+        for name in freeing_calls() {
             let mut scene = EarlyCallScene::new(crate::attach::Scope::System);
             let begin = scene.another_thread_is_in(name);
             scene.work();
@@ -106,7 +106,7 @@ fn a_call_that_never_returns_ends_the_history_of_the_handles_it_may_free() {
 #[test]
 fn no_use_is_told_of_a_key_while_an_unseen_call_can_free_it() {
     let mut wrong = Vec::new();
-    for name in FREEING_CALLS {
+    for name in freeing_calls() {
         for same_batch in [false, true] {
             let mut scene = EarlyCallScene::new(crate::attach::Scope::System);
             let ends = scene.start_during(&[name]);
@@ -182,7 +182,7 @@ fn a_thread_that_ends_inside_a_call_does_not_end_the_key_tracking() {
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_EXEC_EXIT;
     let mut wrong = Vec::new();
     let harmless = ["C_Login", "C_FindObjects"];
-    for name in FREEING_CALLS.into_iter().chain(harmless) {
+    for name in freeing_calls().into_iter().chain(harmless) {
         for same_batch in [false, true] {
             let mut scene = EarlyCallScene::new(crate::attach::Scope::System);
             scene.work();

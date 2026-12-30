@@ -97,6 +97,8 @@ impl EarlyCallScene {
                 "C_FindObjects",
                 "C_SignInit",
                 "C_GenerateKeyPair",
+                "C_SetAttributeValue",
+                "C_SessionCancel",
             ],
             true,
         );

@@ -777,6 +777,10 @@ fn doctor_classifies_every_live_discovery_row_finitely() {
 #[test]
 fn ordinary_doctor_output_never_prints_the_identity_behind_a_row() {
     let out = render(&probe(None, None));
+    // The test binary's own path is one the test itself gave (the Binary
+    // line and the setcap remedy name it); it must not trip these words.
+    let own = crate::render::escape_controls(&crate::caps::current_binary()).into_owned();
+    let out = out.replace(&own, "<test binary>");
     for forbidden in [
         "ld-linux", "ld-musl", "libc.so", "build_id", "sha256", "proof", "_r_debug", "0x",
     ] {

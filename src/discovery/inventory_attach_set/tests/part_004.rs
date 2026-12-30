@@ -929,3 +929,38 @@ fn every_owner_of_a_file_learns_that_new_hooks_replace_its_own() {
     kept.end();
     assert_eq!(of_capture.file_answer(), Ok(FileAnswer::Changed));
 }
+
+/// R69: one file seen through two container views (the same inode under two
+/// overlay device numbers) is one module: when a later pass admits the same
+/// endpoints under the second view's key, each endpoint still resolves to
+/// exactly one admitted module. Today the first view's record keeps its
+/// membership, so a count's endpoint resolves to two modules and no row
+/// takes any call ("their endpoint is shared by 2 admitted modules").
+#[test]
+#[ignore = "known fault: one file under two overlay numbers shares its endpoints between two modules (R69)"]
+fn one_file_under_two_overlay_numbers_keeps_one_module_per_endpoint() {
+    use crate::discovery::identity::{
+        ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,
+    };
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    let dir = tempfile::tempdir().unwrap();
+    let lib = provider(&dir, "lib.so", "provider-bytes");
+    let mut set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    // The first pass sees the file through the first container's view.
+    let mut first = view_pins(&lib, 102, 11, "sha-a");
+    let_files_be_on_an_overlay_for_test(&mut first);
+    let plan = lower(&[module(&first, &lib, &offsets(2))], &first, policy);
+    let outcome = set.absorb(&plan, &first);
+    assert!(outcome.gaps.is_empty(), "{:?}", outcome.gaps);
+    // The second pass sees the same file, same bytes, through the second view.
+    let mut second = view_pins(&lib, 104, 12, "sha-a");
+    let_files_be_on_an_overlay_for_test(&mut second);
+    let plan = lower(&[module(&second, &lib, &offsets(2))], &second, policy);
+    let outcome = set.absorb(&plan, &second);
+    assert!(outcome.gaps.is_empty(), "{:?}", outcome.gaps);
+    for id in 0..2 {
+        let members: Vec<_> = set.modules_with_member(EndpointId(id)).collect();
+        assert_eq!(members.len(), 1, "endpoint {id} is in {members:?}");
+    }
+}

@@ -21,6 +21,22 @@ fn let_the_change_time_move() {
     std::thread::sleep(std::time::Duration::from_millis(30));
 }
 
+/// In module-only mode the drain's files are not staged: only listed
+/// files get hooks, and the capture searches nothing.
+#[test]
+fn an_unlisted_file_is_not_learned_in_module_only() {
+    let (fixture, _view, _module, _pins) = loaded_seed_provider();
+    let library = fixture._dir.path().join("seed-provider.so");
+    let mut engine = Engine::empty();
+    engine.inputs.scope = Scope::System;
+    engine
+        .inputs
+        .set_module_only(std::slice::from_ref(&library));
+    learn_through_the_drain(&mut engine, &library);
+    assert_eq!(engine.learned_staged_files_for_test(), 0);
+    assert!(engine.publish.plan().slots.is_empty());
+}
+
 /// A settled file that nothing holds can lose its number to another file. Here
 /// the content changes under one number, which looks the same from the engine.
 #[test]

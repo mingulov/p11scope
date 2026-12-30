@@ -243,3 +243,67 @@ fn a_program_that_loads_a_listed_library_unseen_before_its_late_hooks() {
         assert_eq!(line.is_some(), wanted == EarlyUse::BeforeHooks, "{case}");
     }
 }
+
+/// A program that uses a library with one function that cannot be hooked: the
+/// row names no early use (its hooks came in time), but the word is partial
+/// by the gap that names the unhooked function.
+#[test]
+fn a_program_that_uses_a_library_with_one_function_that_cannot_be_hooked() {
+    use crate::render::{EarlyUse, PrearmWatchEnd};
+
+    let mut fixture = DiscoveryLifecycleFixture::start();
+    let pid = fixture.pid();
+    let mut args = system_args(Vec::new(), None);
+    args.scope = crate::cli::ScopeArg::Pid(pid);
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+    let mut engine = Engine::discover(&args, &Scope::Pid(pid), Some(view)).unwrap();
+    engine.scheduler.set_quantum_ns_for_test(u64::MAX);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    fixture.load();
+    engine.request_refresh(pid, None);
+    refresh_until_provider_mapped(&mut engine, pid);
+    engine.publish_current_capture_facts().unwrap();
+    let mut session = ScriptedSession::default();
+    session.scripted_beginning = Some(1000);
+    for slot in engine.plan().slots.iter() {
+        session.scripted_links.insert(slot.index);
+        session.scripted_stamps.insert(slot.index, 900);
+    }
+    let failed = engine.plan().slots.last().unwrap().index;
+    let failures = [(failed, "could not be hooked".to_string())];
+    engine.set_scope_start_ns(Some(50));
+    engine.finish_prearm_capture(
+        &session,
+        PrearmWatchEnd::ScopeEnd,
+        None,
+        &failures,
+        Some(5000),
+        &crate::metrics::KernelEvidence::default(),
+        0,
+        None,
+        false,
+        None,
+    );
+    let [module] = engine.publish.discovery.modules.as_slice() else {
+        panic!("one library");
+    };
+    assert_eq!(module.early_use, EarlyUse::Nothing);
+    let mut told = crate::render::tests::evidence();
+    told.discovery = engine.publish.discovery.clone();
+    crate::render::add_library_gaps(
+        &mut told.discovery,
+        engine.publish.plan(),
+        false,
+        engine.publish.plan().skipped.iter(),
+        &failures,
+    );
+    told.verdict();
+    assert_eq!(told.completeness, "PARTIAL");
+    assert!(crate::render::early_calls_line(&told).is_none());
+    assert!(
+        told.discovery.modules_skipped.iter().any(|row| row
+            .reason
+            .starts_with("calls may be missing: ")),
+        "the unhooked function is named"
+    );
+}

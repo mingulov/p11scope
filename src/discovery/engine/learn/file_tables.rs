@@ -323,18 +323,30 @@ impl Engine {
             .flat_map(|input| &input.inputs)
             .map(|input| (input.key, input.path.clone()))
             .collect();
-        for (key, path) in named {
-            self.search_file(key, &path);
-            while !self.learn.file_searches.is_empty() {
-                self.go_on_with_file_tables();
-                // Nothing is hooked yet, so nothing is late.
-                for waiting in &mut self.learn.file_searches {
-                    waiting.late = false;
-                }
-            }
-        }
+        self.read_tables_of(&named, false);
         // The first plan takes them; nothing is owed to a later one.
         self.learn.learned_unapplied = false;
         self.learn.learned_frame_owed = false;
+    }
+
+    /// Reads the tables of these staged inputs. A pass that pins listed
+    /// files late reads only what it pinned: inputs the startup already
+    /// searched are not searched again. `late` marks the searches late:
+    /// programs run while they are read, so their calls may be missing.
+    /// The startup reads with nothing hooked yet, so nothing is late.
+    pub(in crate::discovery::engine) fn read_tables_of(
+        &mut self,
+        named: &[(ObjectKey, String)],
+        late: bool,
+    ) {
+        for (key, path) in named {
+            self.search_file(*key, path);
+            if late {
+                self.learn.note_late_search(*key);
+            }
+            while !self.learn.file_searches.is_empty() {
+                self.go_on_with_file_tables();
+            }
+        }
     }
 }

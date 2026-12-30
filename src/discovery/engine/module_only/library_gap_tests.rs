@@ -124,6 +124,140 @@ fn a_listed_file_that_is_missing_stays_listed_with_its_gap() {
     assert_eq!(gaps, [missing.to_string_lossy().as_ref()]);
 }
 
+/// One inventory pass over the engine, with the session stub.
+fn tick_once(engine: &mut Engine) {
+    let mut session = ScriptedSession::with_records([], 0);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut true,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(true),
+            &mut tick_now,
+        )
+        .expect("a tick over listed files");
+}
+
+/// A listed file that is not there at startup is asked again every pass
+/// (R19): when it appears, its table is hooked and its gap is gone.
+#[test]
+fn a_listed_file_that_appears_later_is_hooked() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = dir.path().join("late.so");
+    let mut engine = module_only_capture(std::slice::from_ref(&late));
+    assert_eq!(engine.publish.plan().slots.len(), 0);
+    std::fs::copy(tabled_library(dir.path()), &late).expect("the provider appears");
+    tick_once(&mut engine);
+    let hooked: BTreeSet<u64> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .map(|slot| slot.file_offset)
+        .collect();
+    let read: Vec<u64> = engine
+        .learn
+        .run_modules()
+        .iter()
+        .filter(|module| module.is_read_from_file())
+        .flat_map(|module| module.tables.iter())
+        .flat_map(|table| table.entries.iter())
+        .map(|entry| entry.file_offset)
+        .collect();
+    assert_eq!(read.len(), 3, "the table in the file");
+    for offset in &read {
+        assert!(hooked.contains(offset), "hooked: {hooked:?}");
+    }
+    assert!(
+        rows_about(&engine, &late).is_empty(),
+        "the settled gap leaves the report"
+    );
+}
+
+/// A listed file that is open for writing at startup is asked again
+/// every pass: when the writer closes, its table is hooked (R24).
+#[test]
+fn a_listed_file_whose_writer_closes_is_hooked() {
+    p11scope_providers::guard::set_up(true, |_| {});
+    let dir = tempfile::tempdir().unwrap();
+    let busy = dir.path().join("busy.so");
+    std::fs::copy(tabled_library(dir.path()), &busy).expect("the provider is there");
+    let writer = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&busy)
+        .expect("hold the provider open for writing");
+    let mut engine = module_only_capture(std::slice::from_ref(&busy));
+    assert_eq!(engine.publish.plan().slots.len(), 0);
+    drop(writer);
+    tick_once(&mut engine);
+    let hooked: BTreeSet<u64> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .map(|slot| slot.file_offset)
+        .collect();
+    let read: Vec<u64> = engine
+        .learn
+        .run_modules()
+        .iter()
+        .filter(|module| module.is_read_from_file())
+        .flat_map(|module| module.tables.iter())
+        .flat_map(|table| table.entries.iter())
+        .map(|entry| entry.file_offset)
+        .collect();
+    assert_eq!(read.len(), 3, "the table in the file");
+    for offset in &read {
+        assert!(hooked.contains(offset), "hooked: {hooked:?}");
+    }
+    assert!(
+        rows_about(&engine, &busy).is_empty(),
+        "the settled gap leaves the report"
+    );
+}
+
+/// A staged file that appears later is hooked in scanning captures too:
+/// the same retry runs before the walk.
+#[test]
+fn a_staged_file_that_appears_later_is_hooked_while_scanning() {
+    let dir = tempfile::tempdir().unwrap();
+    let members = dir.path().join("members");
+    std::fs::create_dir(&members).unwrap();
+    let late = dir.path().join("late.so");
+    let mut engine = Engine::empty();
+    engine.inputs.scope = crate::scope::cgroup(&members).expect("open scope directory");
+    engine
+        .inputs
+        .set_staged_requested(std::slice::from_ref(&late));
+    std::fs::copy(tabled_library(dir.path()), &late).expect("the provider appears");
+    tick_once(&mut engine);
+    let hooked: BTreeSet<u64> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .map(|slot| slot.file_offset)
+        .collect();
+    let read: Vec<u64> = engine
+        .learn
+        .run_modules()
+        .iter()
+        .filter(|module| module.is_read_from_file())
+        .flat_map(|module| module.tables.iter())
+        .flat_map(|table| table.entries.iter())
+        .map(|entry| entry.file_offset)
+        .collect();
+    assert_eq!(read.len(), 3, "the table in the file");
+    for offset in &read {
+        assert!(hooked.contains(offset), "hooked: {hooked:?}");
+    }
+}
+
 /// The engine a `profile --system --module-only` of these files starts with.
 fn module_only_capture(files: &[PathBuf]) -> Engine {
     let args = crate::cli::CaptureArgs {

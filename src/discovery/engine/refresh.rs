@@ -8,6 +8,7 @@ mod candidate_reuse;
 mod ended_in_tick;
 mod inventory_refresh;
 mod requests;
+mod staged_retry;
 mod tick_arming;
 mod tick_stages;
 
@@ -158,11 +159,14 @@ impl Engine {
         if self.module_only_active() {
             // Module-only runs no scope walk and admits no newcomers by
             // enumeration; discovery records are drained and dropped by
-            // the batch gate, and this tick is their second line.
-            return Ok(false);
+            // the batch gate, and this tick is their second line. Listed
+            // files without hooks are asked again every pass (R19).
+            return self.retry_unhooked_staged_files(session, additions_allowed, pending_views);
         }
         // Before the walk may be left out: a rewritten file needs no walk.
         self.read_rewritten_files(session, pending_views, crate::attach::monotonic_ns());
+        let staged_changed =
+            self.retry_unhooked_staged_files(session, additions_allowed, pending_views)?;
         self.read_waiting_copies(crate::attach::monotonic_ns());
         self.read_learned_tables(crate::attach::monotonic_ns());
         // Waiting requests need the walk now: the next records may bring more
@@ -236,6 +240,6 @@ impl Engine {
         // The learned-staging latch clears only where a candidate was
         // accepted (`apply_candidate`), never on an early `Ok` (pending
         // global retirement, idle or dropped tick).
-        result
+        result.map(|changed| changed || staged_changed)
     }
 }

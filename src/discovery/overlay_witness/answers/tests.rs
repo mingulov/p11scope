@@ -375,3 +375,26 @@ fn only_the_answers_used_last_are_kept() {
     answers.begin_pass(later(4 + KEPT_UNUSED_PASSES));
     assert!(answers.kept.is_empty(), "about programs that are gone");
 }
+
+/// One program is looked at twice (a hook was attached in between), outside a
+/// pass over a cgroup, and the second question gets no answer: what was proven
+/// about this very mapping and file stands. Another mapping stays unproven.
+#[test]
+fn a_second_look_without_an_answer_keeps_what_the_first_was_told() {
+    let file = File::open("/proc/self/exe").unwrap();
+    let pid = std::process::id();
+    let mut budget = CaptureWorkBudget::default();
+    budget
+        .overlay_answers()
+        .begin_pass(SystemTime::now() + Duration::from_secs(3600));
+    let (mapping, elsewhere) = ([(0x1000, 0x2000)], [(0x3000, 0x4000)]);
+    let late = unavailable(WitnessStage::FdCensusTimeout);
+    let mut look = |ranges: &[(u64, u64)], told: WitnessOutcome| {
+        keeping_the_answer(pid, &file, row(7), ranges, &mut budget, |_| (told, QUICK))
+    };
+    assert_eq!(look(&mapping, late), late, "nothing was told yet");
+    assert_eq!(look(&mapping, SAME), SAME);
+    assert_eq!(look(&mapping, late), SAME);
+    assert_eq!(look(&elsewhere, late), late);
+    assert_eq!(look(&mapping, OTHER), OTHER, "a new answer counts");
+}

@@ -37,7 +37,7 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
             for (index, (file, examined)) in stored.into_iter().enumerate() {
                 let key = examined.key;
                 assert!(
-                    !custody.offer(scan, examined, file),
+                    !custody.offer(scan, examined, file, || true),
                     "offer {index} took an anchor after the creation census refused"
                 );
                 refused += 1;
@@ -73,7 +73,7 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
     let ((), calls) = crate::discovery::sweep_attribution::count_censuses_for_test(|| {
         for (index, (file, examined)) in stored.into_iter().enumerate() {
             let key = examined.key;
-            if custody.offer(scan, examined, file) {
+            if custody.offer(scan, examined, file, || true) {
                 held += 1;
             } else {
                 refused += 1;

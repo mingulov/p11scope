@@ -28,20 +28,15 @@ pub(crate) const FD_CENSUS_REASON: &str = "identity file-descriptor census is un
 
 pub(super) const FD_CENSUS_ENTRIES: usize = 65_536;
 
-/// Per-census wall budget in milliseconds, kept per pass and never
-/// raised: a host scheduling stall past it reports
-/// [`CensusError::Timeout`] (retryable next pass), never pressure.
-/// Pinned by `d3b_census_budget_stays_ten_milliseconds`.
-pub(crate) const FD_CENSUS_BUDGET_MS: u64 = 10;
-
-/// Why one strict FD census failed. A scheduling stall past the
-/// per-pass budget is retryable; every other failure fails closed.
-/// Both render as [`FD_CENSUS_REASON`] through the legacy `String`
-/// API, so existing refusal text is unchanged.
+/// Why one strict FD census failed. A spent enclosing budget is
+/// retryable; every other failure fails closed. Both render as
+/// [`FD_CENSUS_REASON`] through the legacy `String` API, so existing
+/// refusal text is unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CensusError {
-    /// The census overran [`FD_CENSUS_BUDGET_MS`] (host scheduling
-    /// stall, not FD exhaustion): refuse one query, retry next pass.
+    /// The enclosing budget ran out while the walk was still counting
+    /// (host scheduling stall, not FD exhaustion): refuse one query,
+    /// retry next pass.
     Timeout,
     /// Entry, cap or syscall failure: fail closed.
     Unavailable(String),
@@ -81,26 +76,26 @@ pub(super) fn record_census_for_test() {
     CENSUS_CALLS.set(CENSUS_CALLS.get().map(|count| count + 1));
 }
 
-/// A partial count never becomes an allowance. `within` also represents a
-/// unavailable clock or expired enclosing budget in injected callers.
-/// A `within` failure is a [`CensusError::Timeout`]; every other failure
-/// is [`CensusError::Unavailable`].
+/// A partial count never becomes an allowance. The walk has the time of the
+/// look it belongs to (`enclosing`) and no limit of its own, so waiting for a
+/// processor does not end it. An `enclosing` failure is a
+/// [`CensusError::Timeout`]; every other failure is
+/// [`CensusError::Unavailable`].
 pub(super) fn census_allowance_typed<E>(
     soft: usize,
     mut entries: impl Iterator<Item = Result<(), E>>,
     max_entries: usize,
-    mut within: impl FnMut() -> bool,
+    mut enclosing: impl FnMut() -> bool,
 ) -> Result<usize, CensusError> {
     let mut count = 0usize;
-    while count < max_entries {
-        if !within() {
+    loop {
+        if !enclosing() {
             return Err(CensusError::Timeout);
         }
-        let entry = entries.next();
-        if !within() {
-            return Err(CensusError::Timeout);
+        if count >= max_entries {
+            return Err(CensusError::Unavailable(FD_CENSUS_REASON.into()));
         }
-        match entry {
+        match entries.next() {
             None => {
                 drop(entries);
                 let open = count
@@ -114,11 +109,9 @@ pub(super) fn census_allowance_typed<E>(
             Some(Ok(())) => count += 1,
         }
     }
-    Err(CensusError::Unavailable(FD_CENSUS_REASON.into()))
 }
 
-/// A partial count never becomes an allowance. `within` also represents a
-/// unavailable clock or expired enclosing budget in injected callers.
+/// A partial count never becomes an allowance.
 /// Legacy `String` rendering of [`census_allowance_typed`], kept for
 /// the refusal-text compatibility test.
 #[cfg(test)]
@@ -126,24 +119,26 @@ pub(super) fn census_allowance<E>(
     soft: usize,
     entries: impl Iterator<Item = Result<(), E>>,
     max_entries: usize,
-    within: impl FnMut() -> bool,
+    enclosing: impl FnMut() -> bool,
 ) -> Result<usize, String> {
-    census_allowance_typed(soft, entries, max_entries, within).map_err(|err| err.to_string())
+    census_allowance_typed(soft, entries, max_entries, enclosing).map_err(|err| err.to_string())
 }
 
 impl SegmentPolicy {
     /// Strict opt-in census, bounded cooperatively by time and entry count.
     /// All current FDs, including an offered File, count here. The directory
     /// closes before returning; only its own one descriptor is removed.
-    /// A budget overrun is [`CensusError::Timeout`] (retryable); every
-    /// other failure is [`CensusError::Unavailable`] (fail closed).
+    /// The walk goes on while `enclosing`, the budget of the witness or of
+    /// the scan above it, allows. A spent one is [`CensusError::Timeout`]
+    /// (retryable); every other failure is [`CensusError::Unavailable`]
+    /// (fail closed).
     pub(crate) fn try_snapshot_typed(
         max_workers: usize,
         candidates: usize,
+        enclosing: impl FnMut() -> bool,
     ) -> Result<Self, CensusError> {
         #[cfg(test)]
         record_census_for_test();
-        let started = crate::clock::now();
         let (soft, _) =
             read_nofile_limits().map_err(|_| CensusError::Unavailable(FD_CENSUS_REASON.into()))?;
         let soft =
@@ -154,22 +149,17 @@ impl SegmentPolicy {
             soft,
             census.map(|entry| entry.map(|_| ())),
             FD_CENSUS_ENTRIES,
-            || {
-                crate::clock::now()
-                    .checked_duration_since(started)
-                    .is_some_and(|elapsed| {
-                        elapsed <= std::time::Duration::from_millis(FD_CENSUS_BUDGET_MS)
-                    })
-            },
+            enclosing,
         )?;
         Ok(Self::from_headroom(headroom, max_workers, candidates))
     }
 
     /// Legacy `String` rendering of [`Self::try_snapshot_typed`]: every
     /// failure reads [`FD_CENSUS_REASON`]. Callers that retry timeouts
-    /// use the typed form.
+    /// use the typed form. Without an enclosing budget the walk counts
+    /// to the end; only entry, cap or syscall failures stop it.
     pub(crate) fn try_snapshot(max_workers: usize, candidates: usize) -> Result<Self, String> {
-        Self::try_snapshot_typed(max_workers, candidates).map_err(|err| err.to_string())
+        Self::try_snapshot_typed(max_workers, candidates, || true).map_err(|err| err.to_string())
     }
 
     pub(crate) fn from_headroom(headroom: usize, max_workers: usize, candidates: usize) -> Self {

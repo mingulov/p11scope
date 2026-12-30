@@ -131,7 +131,7 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
                     BTreeMap::new(),
                 );
                 let scan = custody.begin_scan();
-                if !custody.offer(scan, examined, file) {
+                if !custody.offer(scan, examined, file, || true) {
                     // Gate-census refusal twin: this single offer is the
                     // only census, so a refusal fails custody with
                     // nothing taken; the caller skips this pass.

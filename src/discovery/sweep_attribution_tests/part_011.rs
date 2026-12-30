@@ -871,3 +871,30 @@ fn d3b_strict_census_never_accepts_a_partial_count() {
         Err(reason) => assert_eq!(reason, FD_CENSUS_REASON),
     }
 }
+
+/// Waiting for a processor, here a sleep inside one step, does not end a walk.
+#[test]
+fn a_walk_that_waited_for_a_processor_counts_to_the_end() {
+    use super::fd_census::census_allowance_typed;
+    let waited = std::iter::once_with(|| {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        Ok::<(), ()>(())
+    });
+    let entries = [Ok(())].into_iter().chain(waited).chain([Ok(())]);
+    assert_eq!(census_allowance_typed(100, entries, 4, || true), Ok(34));
+}
+
+/// The typed census obeys its enclosing budget: a spent one stops the
+/// walk with a timeout, a live one counts to the end.
+#[test]
+fn a_typed_census_stops_only_with_its_enclosing_budget() {
+    assert_eq!(
+        SegmentPolicy::try_snapshot_typed(0, 0, || false).unwrap_err(),
+        CensusError::Timeout
+    );
+    match SegmentPolicy::try_snapshot_typed(0, 0, || true) {
+        Ok(live) => assert_eq!((live.workers, live.retained), (0, 0)),
+        Err(CensusError::Unavailable(_)) => {}
+        Err(CensusError::Timeout) => panic!("a live enclosing budget timed out"),
+    }
+}

@@ -697,7 +697,7 @@ pub(crate) fn prove_original_file_diagnosed(
     if budget.has_collection_work() {
         return answers::prove_within_pass(pid, file, held, key, ranges, budget);
     }
-    ask_kernel(pid, file, held, key, ranges, budget).0
+    answers::prove_now(pid, file, held, key, ranges, budget)
 }
 
 /// One question to the kernel, and how long it took.
@@ -760,7 +760,7 @@ fn prove_original_file_inner(
         Ok(None) => return unavailable(WitnessStage::CaptureDeadline),
         Err(stage) => return unavailable(stage),
     };
-    let owner = match SegmentPolicy::try_snapshot_typed(0, 0) {
+    let owner = match SegmentPolicy::try_snapshot_typed(0, 0, || crate::clock::now() < deadline) {
         Ok(policy) => ReservationOwner::for_examined(policy, 1),
         Err(err) => {
             return unavailable(census_failure_stage(
@@ -777,10 +777,10 @@ fn prove_original_file_inner(
         identity: held.identity,
         key_is_identity: held.key_is_identity(key),
     };
-    if !custody.offer(scan, examined, anchor) {
+    if !custody.offer(scan, examined, anchor, || crate::clock::now() < deadline) {
         return unavailable(offer_failure_stage(custody.deny_for(scan, examined.key)));
     }
-    let policy = match SegmentPolicy::try_snapshot_typed(1, 1) {
+    let policy = match SegmentPolicy::try_snapshot_typed(1, 1, || crate::clock::now() < deadline) {
         Ok(policy) => policy,
         Err(err) => {
             return unavailable(census_failure_stage(

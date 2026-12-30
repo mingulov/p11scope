@@ -70,6 +70,10 @@ versioned separately and are opaque, exact dispatch keys.
 - `run` with a p11scope file that others may not execute (mode 770) lost
   calls of the programs the run started, and said only "Permission denied". It
   now says which file and how to change its mode.
+- On a busy machine `profile --pid` could say partial although every call was
+  counted: one step of a look at a library had a time limit of its own, and
+  waiting for a processor could use it up. It now has the time of the whole look.
+  A second look that gets no answer no longer takes away what the first proved.
 
 ### Changed
 

@@ -649,7 +649,7 @@ fn explicit_userspace_custody_holds_no_anchors() {
             let (file, examined) = opened(dir.path(), &format!("ignored-{index}.so"));
             let key = examined.key;
             assert!(
-                !custody.offer(scan, examined, file),
+                !custody.offer(scan, examined, file, || true),
                 "offer {index} took an anchor"
             );
             refused += 1;

@@ -164,13 +164,19 @@ impl ExaminedCustody {
         self.next_scan
     }
 
-    pub(crate) fn offer(&mut self, scan: u64, examined: ExaminedObject, file: File) -> bool {
+    pub(crate) fn offer(
+        &mut self,
+        scan: u64,
+        examined: ExaminedObject,
+        file: File,
+        enclosing: impl FnMut() -> bool,
+    ) -> bool {
         #[cfg(test)]
         if let Some(policy) = self.posed_census {
             return self.offer_with_census(scan, examined, file, || Ok(policy));
         }
         self.offer_with_census(scan, examined, file, || {
-            SegmentPolicy::try_snapshot_typed(0, 0)
+            SegmentPolicy::try_snapshot_typed(0, 0, enclosing)
         })
     }
 

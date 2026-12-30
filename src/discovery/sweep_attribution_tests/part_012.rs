@@ -30,16 +30,6 @@ fn d3b_census_timeout_reports_distinct_from_other_failures() {
     assert_eq!(CensusError::Timeout.to_string(), FD_CENSUS_REASON);
 }
 
-/// The per-census wall budget stays 10 ms per pass: timeouts are
-/// retried, never budgeted away by raising the constant.
-#[test]
-fn d3b_census_budget_stays_ten_milliseconds() {
-    assert_eq!(
-        FD_CENSUS_BUDGET_MS, 10,
-        "the census budget is per-pass and never raised"
-    );
-}
-
 #[test]
 fn d3b_census_reconciliation_requires_quiescence_and_counts_holds_once() {
     let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 2);

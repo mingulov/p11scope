@@ -73,24 +73,10 @@ pub(super) fn prove_within_pass(
     if let Some(diagnosis) = preload_session() {
         return unavailable(diagnosis.stage);
     }
-    let start_time = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))
-        .and_then(|stat| scopekit_procfs::stat::start_time_from_stat(&stat));
-    let Ok(start_time) = start_time else {
-        return unavailable(WitnessStage::TargetExited);
+    let questions = match questions_about(pid, file, key, ranges) {
+        Ok(questions) => questions,
+        Err(stage) => return unavailable(stage),
     };
-    let Ok(metadata) = file.metadata() else {
-        return unavailable(WitnessStage::FdClone);
-    };
-    let file_as_opened = Stamp::of(&metadata);
-    let questions: Vec<_> = (ranges.iter())
-        .map(|&range| Question {
-            pid,
-            start_time,
-            range,
-            mapped: key,
-            file: file_as_opened,
-        })
-        .collect();
     match budget.overlay_answers().next(&questions) {
         Next::Known(outcome) => return outcome,
         Next::Wait => return unavailable(WitnessStage::WaitsForNextPass),
@@ -98,6 +84,62 @@ pub(super) fn prove_within_pass(
     }
     let (outcome, took) = ask_kernel(pid, file, held, key, ranges, budget);
     budget.overlay_answers().note(&questions, outcome, took)
+}
+
+/// Ask the kernel now, outside a pass over a cgroup. The answer is kept: one
+/// program is looked at again when a hook is attached in it, and when the
+/// kernel gives no answer then (the second look can run out of time just
+/// before the program ends), what it said about this very mapping and file
+/// stands, as it does from pass to pass.
+pub(super) fn prove_now(
+    pid: u32,
+    file: &File,
+    held: &MappedFile,
+    key: ObjectKey,
+    ranges: &[(u64, u64)],
+    budget: &mut CaptureWorkBudget,
+) -> WitnessOutcome {
+    keeping_the_answer(pid, file, key, ranges, budget, |budget| {
+        ask_kernel(pid, file, held, key, ranges, budget)
+    })
+}
+
+fn keeping_the_answer(
+    pid: u32,
+    file: &File,
+    key: ObjectKey,
+    ranges: &[(u64, u64)],
+    budget: &mut CaptureWorkBudget,
+    ask: impl FnOnce(&mut CaptureWorkBudget) -> (WitnessOutcome, Duration),
+) -> WitnessOutcome {
+    let questions = questions_about(pid, file, key, ranges);
+    let (outcome, took) = ask(budget);
+    match questions {
+        Ok(questions) => budget.overlay_answers().note(&questions, outcome, took),
+        Err(_) => outcome,
+    }
+}
+
+/// The question about each of `ranges`, taken before the kernel is asked.
+fn questions_about(
+    pid: u32,
+    file: &File,
+    key: ObjectKey,
+    ranges: &[(u64, u64)],
+) -> Result<Vec<Question>, WitnessStage> {
+    let start_time = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))
+        .and_then(|stat| scopekit_procfs::stat::start_time_from_stat(&stat))
+        .map_err(|_| WitnessStage::TargetExited)?;
+    let metadata = file.metadata().map_err(|_| WitnessStage::FdClone)?;
+    let file = Stamp::of(&metadata);
+    let question = |&range| Question {
+        pid,
+        start_time,
+        range,
+        mapped: key,
+        file,
+    };
+    Ok(ranges.iter().map(question).collect())
 }
 
 /// What a pass does with a question.

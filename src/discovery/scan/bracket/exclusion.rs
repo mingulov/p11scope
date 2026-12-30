@@ -173,14 +173,18 @@ pub(in crate::discovery::scan) fn offer_examined_file(
         // The census includes this actual File and all current
         // scan/admitted FDs. Enclosing stop/deadline checks refuse
         // a count that completes after the collection has stopped.
-        if budget.check_deadline_now().is_none() && budget.poll_collection(1) {
-            custody.offer(*scan, *examined.last().expect("just examined"), file);
-            if budget.check_deadline_now().is_some() || !budget.poll_collection(0) {
-                custody.close();
-            }
-        } else {
+        let in_time = budget.check_deadline_now().is_none() && budget.poll_collection(1);
+        if !in_time {
             custody.close();
-            custody.offer(*scan, *examined.last().expect("just examined"), file);
+        }
+        custody.offer(
+            *scan,
+            *examined.last().expect("just examined"),
+            file,
+            || budget.check_deadline_now().is_none(),
+        );
+        if in_time && (budget.check_deadline_now().is_some() || !budget.poll_collection(0)) {
+            custody.close();
         }
     }
 }

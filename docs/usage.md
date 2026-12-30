@@ -918,15 +918,18 @@ startup line names the mode (`discovery: module-only, N file(s); no
 process scan for discovery`) and the report carries
 `discovery_mode: "module-only"`.
 
-The function table of a listed file is not read, so only the functions the
-file exports are hooked. A file that exports only the functions that hand
-out its table, as NSS's `libsoftokn3.so` does, counts none of the calls made
-through it. The report names each such file under `modules_skipped` with
-`calls may be missing`; capture without `--module-only` to read the table.
-For such a file name it twice instead: `--module <provider.so>
---prearm-module <provider.so>` hooks only this provider too, reads the table
-from the file before the capture starts, and so counts also the first program
-that loads it.
+The function tables of a listed file are read from the file before the
+capture starts, through every way the file offers to ask for them
+(`C_GetFunctionList`, `C_GetInterface`, `C_GetInterfaceList`, the `NSC_`/`FC_`
+names of NSS), and every function is hooked before the first call. A table
+entry that is not the exported function of the same name is hooked at both
+places and counted once. `--module` with an absolute path reads the same way,
+so `--prearm-module` beside it changes nothing. A listed file that cannot be
+hooked at the start is asked again in each pass. Only listed files get hooks:
+when a table leads into a library that is not listed, the report names that
+library under `modules_skipped` with `calls may be missing`. A table that a
+program makes while it runs is not read; capture without `--module-only` to
+follow one.
 
 The boundary is the listed inode, nothing wider: a same-path copy
 under another mount or inode (an overlay copy-up, another mount
@@ -945,8 +948,9 @@ missing window. Proven modules' scan-dependent loader timing
 (loader hits and initial-set capture/timing) does not gate the
 verdict either. Everything else stays honest: `semantic_unverified_slots`
 counts every unverified slot and `interface_selection` gates on
-unresolved exports, so a typical module-only capture reads `PARTIAL`
-naming those causes; loader state-read failures and unavailable
+unresolved exports, so a capture of a file that exports only its table
+getters reads `PARTIAL` naming that cause, while the rest reads complete;
+loader state-read failures and unavailable
 loader strategies gate the same way when they occur. Under
 `run --pause never` no pause proof can form, so a used listed module
 reads `PARTIAL` through the named gap even though its probes

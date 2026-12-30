@@ -196,7 +196,7 @@ impl<'a> Judge<'a> {
     /// one.
     fn cause(&self, name: Name) -> &'static str {
         if self.late.contains(&name) {
-            "; p11scope read the counters after it saw it, before its start was recorded"
+            "; the counters were read after it was seen, before its start was recorded"
         } else {
             ""
         }

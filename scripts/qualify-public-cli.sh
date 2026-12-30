@@ -699,10 +699,13 @@ one_file_cell() {
   provider_on_overlay "$OUT/$cell.d" || { result "$cell" 0 'overlay setup failed' failed; return 1; }
   mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
   CGROUPS+=("$CG")
-  # one_file_program NAME ITERS SLEEP_US: started in the group, waits at its gate.
+  # one_file_program NAME ITERS SLEEP_US: loads the library, enters the group and
+  # waits at its gate. It enters late because `profile` looks once at a program
+  # of a group and does not see a library that this one loads after the look.
   one_file_program() {
-    ( echo "$BASHPID" > "$CG/cgroup.procs" && asuser "$GATED" "$module" "$2" "$3" "$OUT/$cell.$1.gate" ) > "$cell.$1.wl" 2>&1 & STARTED=$!
-    register "$STARTED" && waitfor "$cell.$1.wl" "^READY pid=$STARTED$" "$STARTED" "$READY_TICKS"
+    ( asuser "$GATED" "$module" "$2" "$3" "$OUT/$cell.$1.gate" ) > "$cell.$1.wl" 2>&1 & STARTED=$!
+    register "$STARTED" && waitfor "$cell.$1.wl" "^READY pid=$STARTED$" "$STARTED" "$READY_TICKS" \
+      && echo "$STARTED" > "$CG/cgroup.procs"
   }
   one_file_scene() {
     one_file_program old 20 200000 || return 1; old=$STARTED

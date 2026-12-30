@@ -352,6 +352,175 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
     }
 }
 
+/// A program asks `C_GetInterfaceList` only for the size, once. NSS does
+/// this at every start. Nothing is missing: a size question hands out no
+/// list, so no call can go through an unseen one.
+#[test]
+fn size_only_once() {
+    let (engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        1,
+    )];
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentCovered),
+    );
+}
+
+/// A program asks for the size twice, then fetches the list. All three
+/// calls are accounted for.
+#[test]
+fn size_twice_then_the_list() {
+    let (mut engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        3,
+    )];
+    see_elements(&mut engine);
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentCovered),
+    );
+}
+
+/// A program asks for the size, then fetches the list: the normal pair.
+#[test]
+fn size_then_list() {
+    let (mut engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        2,
+    )];
+    see_elements(&mut engine);
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentCovered),
+    );
+}
+
+/// A forked child asks only for the size. Its answer was not seen: getter
+/// hooks belong to one process, and the child has none. Honest answer:
+/// something may be missing. Completing this needs the child's own getter
+/// hook, which is not built here.
+#[test]
+fn size_only_in_a_forked_child() {
+    let (mut engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        1,
+    )];
+    engine.unseen.new_programs_are_held(1);
+    engine.unseen.arrived(2, Some(10), None);
+    assert!(engine.unseen.copies_were_held());
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentUncovered),
+    );
+}
+
+/// A forked child got another list than its parent, then started another
+/// program. The child's list was not seen, so its calls have no hooks:
+/// something may be missing. The child is no copy any more, so no guess
+/// about size questions may complete this.
+#[test]
+fn forked_child_with_another_list_then_another_program() {
+    let (mut engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        2,
+    )];
+    let kind = DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN;
+    answer(&mut engine, "C_GetInterfaceList", kind, 1);
+    engine.unseen.new_programs_are_held(1);
+    engine.unseen.arrived(2, Some(10), None);
+    engine.unseen.started(2, 20, true);
+    assert!(!engine.unseen.copies_were_held());
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentUncovered),
+    );
+}
+
+/// The parent fetched the list twice, the forked child asked size and list
+/// and got another list, then started another program. The child's list
+/// was not seen: something may be missing.
+#[test]
+fn parent_two_lists_child_size_and_list_then_another_program() {
+    let (mut engine, library, place) = covered_library();
+    let rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        4,
+    )];
+    let kind = DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN;
+    answer(&mut engine, "C_GetInterfaceList", kind, 1);
+    answer(&mut engine, "C_GetInterfaceList", kind, 1);
+    engine.unseen.new_programs_are_held(1);
+    engine.unseen.arrived(2, Some(10), None);
+    engine.unseen.started(2, 20, true);
+    assert!(!engine.unseen.copies_were_held());
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentUncovered),
+    );
+}
+
+/// A call that the library refused needs no answer.
+#[test]
+fn refused_call() {
+    let (engine, library, place) = covered_library();
+    let mut rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        1,
+    )];
+    rows[0].errors = 1;
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentCovered),
+    );
+}
+
+/// A call with too small a buffer is refused, then asked again with room:
+/// the refusal needs no answer, the retry got its list.
+#[test]
+fn buffer_too_small_then_again() {
+    let (mut engine, library, place) = covered_library();
+    let mut rows = [row(
+        "C_GetInterfaceList",
+        Some(library),
+        place_of("C_GetInterfaceList", place),
+        2,
+    )];
+    rows[0].errors = 1;
+    see_elements(&mut engine);
+    let unseen = engine.unseen_answers(&rows);
+    assert_eq!(
+        engine.selection_coverage(library, &unseen),
+        Some(SelectionCoverageVerdict::AbsentCovered),
+    );
+}
+
 fn see(engine: &mut Engine, answered: bool) {
     see_at(engine, answered, CALLED);
 }

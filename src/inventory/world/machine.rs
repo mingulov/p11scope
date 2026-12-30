@@ -415,7 +415,10 @@ impl World {
                 self.1.write_bytes(&here, &bytes);
             }
             Event::LosesFirstName(_) => {
-                if at.exists() && alias.exists() {
+                if at.exists() {
+                    if !alias.exists() {
+                        self.1.link(&at, &alias);
+                    }
                     self.1.unlink(&at);
                 }
             }

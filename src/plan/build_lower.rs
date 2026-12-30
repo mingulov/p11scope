@@ -208,6 +208,31 @@ pub(super) fn getter_export_authorized(
     score.exports
 }
 
+/// Decision 154: the ordinal names of a table read from the staged file
+/// itself are known when the file exports the matching getter, even when
+/// every function hides. The sweep proved the standard layout from the
+/// pinned held bytes, and the getter claims the file's role; no process
+/// memory is involved. Names only, never semantics: no argument is read
+/// through a staged slot. Memory tables keep the legs above.
+fn staged_table_names(module: &ReconciledModule, index: usize) -> bool {
+    let scanned = &module.scanned;
+    if !scanned.is_read_from_file() {
+        return false;
+    }
+    let table = &scanned.tables[index];
+    let family = |kind: GetterKind| match table.version.0 {
+        // A function list hands out 2.x tables; 3.x tables come from a
+        // function list, an interface, or an interface list.
+        2 => kind == GetterKind::FunctionList,
+        3 => true,
+        _ => false,
+    };
+    module
+        .exports
+        .iter()
+        .any(|(name, _)| getter_kind(name).is_some_and(family))
+}
+
 /// Scan lowering with standard-layout semantic authority (owner
 /// 2026-11-11: no manifest needed for standard providers): targets of
 /// name-authorized tables whose standard layout is proven by scan-time
@@ -269,7 +294,7 @@ pub(super) fn lower_scanned_with(
             &[],
             &exports,
         );
-        let authorized = table_name_authorized(&score);
+        let authorized = table_name_authorized(&score) || staged_table_names(module, index);
         // Semantic eligibility is name authorization with the manifest
         // contribution removed (controller ruling 2026-11-12 05:25): a
         // stale fallback proof lends names only, so a granting arm

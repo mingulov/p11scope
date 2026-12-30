@@ -177,6 +177,77 @@ fn an_export_at_another_offset_than_the_table_entry_is_hooked_too() {
     assert!(!placed.semantic_authorized);
 }
 
+/// A table read from the staged file itself, every function hidden, the
+/// file exporting only `getter`: the OnlyGetInterface shape.
+fn staged_module_with_hidden_table(
+    version: (u8, u8),
+    getter: &str,
+) -> ReconciledModule {
+    let key = scanned_key(PinnedObjectId(93));
+    let mut module = scanned_with(key, "/opt/staged.so", [0x1000, 0x1008, 0x1010]);
+    module.scanned.mount_namespace = ScannedModule::READ_FROM_FILE;
+    module.scanned.tables[0].version = version;
+    for (entry, name) in module.scanned.tables[0]
+        .entries
+        .iter_mut()
+        .zip(["C_Initialize", "C_Finalize", "C_GetInfo"])
+    {
+        entry.name = name;
+    }
+    module.exports = std::sync::Arc::from([(getter.to_string(), 0x5000)]);
+    module
+}
+
+/// Decision 154: a table read from the staged file is named by its ordinals
+/// when the file exports the matching getter, even when every function
+/// hides: the sweep proved the standard layout from the pinned bytes, and
+/// the getter claims the role. Count-only: no argument is read through it.
+#[test]
+fn a_staged_3x_table_with_hidden_functions_is_named_by_its_getter() {
+    let module = staged_module_with_hidden_table((3, 0), "C_GetInterface");
+    let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
+    assert_eq!(plan.slots.len(), 3);
+    let names: Vec<String> = plan
+        .slots
+        .iter()
+        .flat_map(|slot| slot.names.clone())
+        .collect();
+    for name in ["C_Initialize", "C_Finalize", "C_GetInfo"] {
+        assert!(names.contains(&name.to_string()), "named: {names:?}");
+    }
+    assert!(
+        plan.slots.iter().all(|slot| !slot.semantic_authorized),
+        "staged names stay count-only"
+    );
+}
+
+/// The 2.x family is named by the function-list getter.
+#[test]
+fn a_staged_2x_table_with_hidden_functions_is_named_by_its_getter() {
+    let module = staged_module_with_hidden_table((2, 40), "NSC_GetFunctionList");
+    let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
+    assert_eq!(plan.slots.len(), 3);
+    assert!(
+        plan.slots
+            .iter()
+            .all(|slot| slot.names != ["unknown"]),
+        "staged names are known"
+    );
+}
+
+/// A 2.x table is not named by an interface getter alone: the getter must
+/// match the table's family.
+#[test]
+fn a_staged_2x_table_is_not_named_by_an_interface_getter() {
+    let module = staged_module_with_hidden_table((2, 40), "C_GetInterface");
+    let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
+    assert_eq!(plan.slots.len(), 3);
+    assert!(
+        plan.slots.iter().all(|slot| slot.names == ["unknown"]),
+        "mismatched family stays unnamed"
+    );
+}
+
 #[test]
 fn sole_complete_single_full_table_mints_scan_semantics() {
     let module = sole_complete_module();

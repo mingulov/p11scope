@@ -87,13 +87,29 @@ fn hooks_of_a_living_process(files: &HalfLoadable) -> BTreeMap<u64, Vec<String>>
     hooks
 }
 
+/// The same hook places a living process gives, but named: the staged file
+/// names what the scan leaves unknown (decision 154).
+fn assert_staged_hooks_named(now: &BTreeMap<u64, Vec<String>>, files: &HalfLoadable) {
+    let living = hooks_of_a_living_process(files);
+    assert_eq!(
+        now.keys().collect::<Vec<_>>(),
+        living.keys().collect::<Vec<_>>(),
+        "the same hook places"
+    );
+    assert!(
+        now.values()
+            .all(|names| names.iter().all(|name| name != "unknown")),
+        "the staged file names every hook: {now:?}"
+    );
+}
+
 #[test]
 fn a_learned_file_gets_the_hooks_that_a_living_process_gives() {
     let files = HalfLoadable::new(Symbols::None);
     let (mut engine, mut session) = learned(&files);
     let now = hooks(&engine, &files);
     assert_eq!(now.len(), 68);
-    assert_eq!(now, hooks_of_a_living_process(&files));
+    assert_staged_hooks_named(&now, &files);
     // They stay, and a living process is still looked for.
     for _ in 0..3 {
         apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
@@ -179,7 +195,7 @@ fn a_returned_table_confirms_the_table_of_a_file() {
     process.fill_half();
     process.fill_half();
     scan(&mut engine, &mut session, process.pid(), &files);
-    assert_eq!(hooks(&engine, &files), hooks_of_a_living_process(&files));
+    assert_staged_hooks_named(&hooks(&engine, &files), &files);
     // Both show the same table, which is listed once.
     let path = files.provider.to_string_lossy();
     let mut modules = engine.publish.plan.modules.iter();
@@ -310,9 +326,8 @@ pub(super) fn named_in_advance(files: &HalfLoadable) -> Engine {
 #[test]
 fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     let files = HalfLoadable::new(Symbols::None);
-    let expected = hooks_of_a_living_process(&files);
     let mut engine = named_in_advance(&files);
-    assert_eq!(hooks(&engine, &files), expected);
+    assert_staged_hooks_named(&hooks(&engine, &files), &files);
     let [module] = &engine.publish.plan.modules[..] else {
         panic!("one provider");
     };
@@ -331,7 +346,6 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
 #[test]
 fn a_module_file_is_staged_before_the_first_call() {
     let files = HalfLoadable::new(Symbols::None);
-    let expected = hooks_of_a_living_process(&files);
     // A plain process that maps nothing of the provider: the hooks can
     // only come from staging the named file.
     let mut child = std::process::Command::new("sleep")
@@ -370,7 +384,7 @@ fn a_module_file_is_staged_before_the_first_call() {
     let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
     let engine = Engine::discover(&args, &crate::attach::Scope::Pid(pid), Some(view))
         .expect("module discovery");
-    assert_eq!(hooks(&engine, &files), expected);
+    assert_staged_hooks_named(&hooks(&engine, &files), &files);
     child.kill().expect("stop sleep");
 }
 

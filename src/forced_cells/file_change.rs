@@ -152,9 +152,9 @@ fn privileged_forced_file_change_keeps_the_program_named() {
         let right = if program.change == Some(Change::Rewrite) {
             // Hooks in the old bytes end before the write, and hooks in the new
             // ones begin when the file is closed. The calls between are missing,
-            // and nobody can number them: that they are told is asked below.
-            named.len() == 2
-                && !named.contains(&0)
+            // and nobody can number them: that they are told is asked below. A look
+            // at the file while it was open for writing has a row without calls.
+            named.iter().filter(|calls| **calls > 0).count() == 2
                 && all <= program.made
                 && program.made - all < program.made / 2
         } else if program.later {

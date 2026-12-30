@@ -264,12 +264,16 @@ static void failures(U s, KEYS k) {
   C(C_GetAttributeValue, s, k.hmac.handle, &secret, 1UL);
 }
 
+// Where CK_INFO keeps libraryVersion: after two bytes of version, 32 of
+// manufacturer, the padding to 40, the flags and 32 of description.
+enum { LIBVERSION = 40 + sizeof(U) + 32 };
+
 static void queries(U slot) {
   B info[256];
   SLOTINFO si;
   TOKINFO ti;
   U n = 0, list[1024];
-  C(C_GetInfo, info);
+  if (C(C_GetInfo, info) == 0) note("library %d.%d", info[LIBVERSION], info[LIBVERSION + 1]);
   C(C_GetSlotInfo, slot, &si);
   C(C_GetTokenInfo, slot, &ti);
   C(C_GetMechanismList, slot, NULL, &n);

@@ -1,9 +1,5 @@
 {"schema": "p11scope/known-differences/v1",
  "rows": [
-  {"provider": "softhsm", "scene": "plain", "command": "run", "issue": "R11",
-   "reason": "says partial although every call is counted",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "plain", "command": "inventory-pid", "issue": "R4",
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
@@ -16,10 +12,6 @@
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
    "sessions closed": 2}},
-  {"provider": "softhsm", "scene": "shell", "command": "run", "issue": "R11",
-   "reason": "says partial although every call is counted",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "exec", "command": "run", "issue": "R11",
    "reason": "says partial although every call is counted",
    "numbers": {
@@ -39,10 +31,6 @@
    "programs": 1,
    "sessions closed": 1,
    "sessions opened": 2}},
-  {"provider": "softhsm", "scene": "late", "command": "run", "issue": "R11",
-   "reason": "says partial although every call is counted",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "late", "command": "trace-pid", "issue": "R9",
    "reason": "a library loaded late by a program that ends soon after: calls before the hooks are set are missed",
    "numbers": {
@@ -61,7 +49,23 @@
    "calls C_Login": 1,
    "calls C_OpenSession": 0,
    "complete": "PARTIAL",
-   "error C_Login 0xa0": 0}},
+   "error C_Login 0xa0": 0,
+   "errors": 12,
+   "errors C_Login": 1,
+   "succeeded": 95,
+   "succeeded C_GenerateKey": 0,
+   "succeeded C_GenerateKeyPair": 1,
+   "succeeded C_GetFunctionList": 0,
+   "succeeded C_GetInfo": 0,
+   "succeeded C_GetMechanismInfo": 0,
+   "succeeded C_GetMechanismList": 0,
+   "succeeded C_GetSessionInfo": 0,
+   "succeeded C_GetSlotInfo": 0,
+   "succeeded C_GetSlotList": 0,
+   "succeeded C_GetTokenInfo": 0,
+   "succeeded C_Initialize": 0,
+   "succeeded C_Login": 0,
+   "succeeded C_OpenSession": 0}},
   {"provider": "softhsm", "scene": "late", "command": "inventory-pid", "issue": "R9",
    "reason": "a library loaded late by a program that ends soon after: calls before the hooks are set are missed",
    "numbers": {
@@ -69,14 +73,6 @@
    "key and session tables": "unavailable",
    "mechanism tables": "unavailable",
    "programs": 0}},
-  {"provider": "softhsm", "scene": "threads", "command": "run", "issue": "R11",
-   "reason": "says partial although every call is counted",
-   "numbers": {
-   "complete": "PARTIAL"}},
-  {"provider": "softhsm", "scene": "plain", "command": "metrics", "issue": "R11",
-   "reason": "says partial although every call is counted",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "plain", "command": "inventory-system", "issue": "R4",
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
@@ -93,10 +89,6 @@
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
    "sessions closed": 3}},
-  {"provider": "nss", "scene": "plain", "command": "run", "issue": "R13",
-   "reason": "with NSS a getter that nobody calls counts as not covered: says partial",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "nss", "scene": "plain", "command": "profile-pid", "issue": "R13",
    "reason": "with NSS a getter that nobody calls counts as not covered: says partial",
    "numbers": {
@@ -108,15 +100,11 @@
   {"provider": "nss", "scene": "plain", "command": "inventory-pid", "issue": "KI-52",
    "reason": "inventory counts the library's calls to itself beside the program's",
    "numbers": {
-   "calls": 158}},
+   "calls": {"3.120": 158, "3.133": 178}}},
   {"provider": "nss", "scene": "plain", "command": "inventory-pid", "issue": "R4",
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
    "sessions closed": 1}},
-  {"provider": "nssfips", "scene": "plain", "command": "run", "issue": "R13",
-   "reason": "with NSS a getter that nobody calls counts as not covered: says partial",
-   "numbers": {
-   "complete": "PARTIAL"}},
   {"provider": "nssfips", "scene": "plain", "command": "profile-pid", "issue": "R13",
    "reason": "with NSS a getter that nobody calls counts as not covered: says partial",
    "numbers": {
@@ -128,7 +116,7 @@
   {"provider": "nssfips", "scene": "plain", "command": "inventory-pid", "issue": "KI-52",
    "reason": "inventory counts the library's calls to itself beside the program's",
    "numbers": {
-   "calls": 270}},
+   "calls": {"3.120": 270, "3.133": 314}}},
   {"provider": "nssfips", "scene": "plain", "command": "inventory-pid", "issue": "R4",
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {
@@ -136,7 +124,11 @@
   {"provider": "p11proxy", "scene": "plain", "command": "run", "issue": "R1",
    "reason": "the p11-kit proxy: run counts beside the program's calls what the proxy passed on to SoftHSM",
    "numbers": {
-   "calls at another library": 134}},
+   "calls at another library": 134,
+   "succeeded": 115,
+   "succeeded C_GetFunctionList": 0,
+   "succeeded C_GetInterface": 0,
+   "succeeded C_GetInterfaceList": 0}},
   {"provider": "p11proxy", "scene": "plain", "command": "run", "issue": "R6",
    "reason": "run misses the proxy's three getter calls",
    "numbers": {
@@ -166,14 +158,21 @@
    "calls C_GetSlotList": 6,
    "complete": "PARTIAL",
    "error C_CloseSession 0xb3": 0,
-   "error C_GetSlotInfo 0x3": 0}},
+   "error C_GetSlotInfo 0x3": 0,
+   "errors": 11,
+   "errors C_CloseSession": 0,
+   "errors C_GetSlotInfo": 0,
+   "succeeded": 122,
+   "succeeded C_CloseAllSessions": 0,
+   "succeeded C_CloseSession": 2,
+   "succeeded C_GetInfo": 0,
+   "succeeded C_GetInterface": 0,
+   "succeeded C_GetInterfaceList": 0,
+   "succeeded C_GetSlotInfo": 5,
+   "succeeded C_GetSlotList": 6}},
   {"provider": "p11proxy", "scene": "plain", "command": "inventory-pid", "issue": "R1",
    "reason": "the p11-kit proxy: each command answers differently what the program called and what the proxy passed on",
    "numbers": {
    "calls": 269,
-   "calls at another library": 133}},
-  {"provider": "p11proxy", "scene": "plain", "command": "inventory-pid", "issue": "R3",
-   "reason": "inventory prints no mechanism tables for this program",
-   "numbers": {
-   "mechanism tables": "unavailable"}}
+   "calls at another library": 133}}
  ]}

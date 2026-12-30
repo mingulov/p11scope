@@ -224,9 +224,10 @@ class Run:
         if name == "trace":
             return [self.observer, "trace", *scope["pid"], "-v",
                     "-o", str(folder / "report.txt")]
+        # No --json: the file has the document, the screen what a user reads.
         return [self.observer, "inventory", *scope[where], "-v",
                 "--key-operations", "--key-sizes", "--duration", "120",
-                "--json", "-o", str(folder / "report.json")]
+                "-o", str(folder / "report.json")]
 
     def cell_attach(self, meta, provider, folder, work, out, err):
         command = meta["command"]

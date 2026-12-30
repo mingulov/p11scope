@@ -1,19 +1,37 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
-"""Every number a p11scope command prints equals the driver's own record.
+"""Every number and word a p11scope command shows equals the driver's record.
 
-usage: same_numbers_compare.py OUTDIR --known LIST [--require-matrix]
+usage: same_numbers_compare.py OUTDIR --known LIST [--require SET]
        [--print-differences]
 
 OUTDIR holds the cell folders same_numbers_run.py made. For each cell the
-numbers read from the report (JSON fields; the lines of `trace`, which has no
-other form, are read whole and an unknown line is a damaged report) are
-compared with the driver's record of the same run. One rule, exact: a number
-that differs is red unless the known-differences list holds that command,
-provider, scene and number with exactly that value, and a listed number that
-no longer differs is red too. A cell that did not run, or whose report is
-missing or damaged, is red. No tolerance.
+numbers of the report and of the screen are compared with the driver's record
+of the same run, and with each other (same_numbers_reports.py). One rule,
+exact: a number that differs is red unless the known-differences list holds
+that command, provider, scene and number with exactly that value, and a listed
+number that no longer differs is red too. A cell that did not run, or whose
+report or screen is missing or damaged, is red. No tolerance. The only rows
+that may be short are those of a program that ended early, and by no more
+calls than inventory itself gives as missing (short_of_the_ended_program).
+
+Compared: calls, errors, succeeded calls, errors by return code and calls
+without a return, per function; the word of the report as each command printed
+it; calls at another library or at no program; programs; mechanisms with their
+errors; sessions opened, closed and still open; logins; key operations by
+kind and key family with result, mechanism and stated size; generated key
+objects with type and size; the note about child programs; the sums of the
+containers, of the libraries and of the layers against the rows; the totals,
+tables and word on the screen against the file.
+
+Not compared, because the driver keeps no record to hold them to or they
+differ from run to run: times and latencies; the highest number of sessions
+open at once; the word of a --system report (other programs of the machine
+belong to it; it is only held to its own screen); gaps, notes and reasons in
+words; inventory's lines per program and per provider on the screen (only its
+totals are read); objects inventory did not see generated; the size of a
+private key that no operation shows.
 
 Writes OUTDIR/results.jsonl (one row per cell) and exits 0 when every cell
 passes, 1 otherwise, 2 when the list itself is damaged.
@@ -30,405 +48,136 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from same_numbers_cells import (  # noqa: E402
     COMMANDS, MATRIX, SETS, tables_may_be_missing)
+from same_numbers_reports import read_report  # noqa: E402
+from same_numbers_truth import (  # noqa: E402
+    Damaged, library_version, surviving_image, truth)
 
 SCHEMA = "p11scope/known-differences/v1"
 ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
 ROW_KEYS = {"provider", "scene", "command", "issue", "reason", "numbers"}
-# The key type names of the driver as inventory names the families.
-FAMILY = {"AES": "aes", "GENERIC": "generic_secret", "RSA": "rsa", "EC": "ec"}
-# The return codes `trace` prints by name that the driver can produce.
-RV = {
-    "CKR_OK": 0x0, "CKR_SLOT_ID_INVALID": 0x3, "CKR_GENERAL_ERROR": 0x5,
-    "CKR_ARGUMENTS_BAD": 0x7, "CKR_ATTRIBUTE_SENSITIVE": 0x11,
-    "CKR_ATTRIBUTE_TYPE_INVALID": 0x12, "CKR_ATTRIBUTE_VALUE_INVALID": 0x13,
-    "CKR_DEVICE_ERROR": 0x30, "CKR_FUNCTION_NOT_SUPPORTED": 0x54,
-    "CKR_KEY_HANDLE_INVALID": 0x60, "CKR_KEY_FUNCTION_NOT_PERMITTED": 0x68,
-    "CKR_MECHANISM_INVALID": 0x70, "CKR_MECHANISM_PARAM_INVALID": 0x71,
-    "CKR_OBJECT_HANDLE_INVALID": 0x82, "CKR_OPERATION_ACTIVE": 0x90,
-    "CKR_OPERATION_NOT_INITIALIZED": 0x91, "CKR_PIN_INCORRECT": 0xa0,
-    "CKR_SESSION_HANDLE_INVALID": 0xb3, "CKR_SIGNATURE_INVALID": 0xc0,
-    "CKR_TEMPLATE_INCOMPLETE": 0xd0, "CKR_TOKEN_NOT_PRESENT": 0xe0,
-    "CKR_RANDOM_SEED_NOT_SUPPORTED": 0x120,
-    "CKR_RANDOM_NO_RNG": 0x121, "CKR_USER_ALREADY_LOGGED_IN": 0x100,
-    "CKR_BUFFER_TOO_SMALL": 0x150, "CKR_CRYPTOKI_NOT_INITIALIZED": 0x190,
-    "CKR_CRYPTOKI_ALREADY_INITIALIZED": 0x191,
-}
-TRACE_CALL = re.compile(
-    r"\d\d:\d\d:\d\d\.\d{6} .*?\(PID \d+, TID \d+\)"
-    r"(?: exe=\"[^\"]*\")?(?: sess#\d+)? (C_\w+)(?: (?:CKM_\w+|0x[0-9a-fA-F]+))?"
-    r" -> (CKR_\w+|0x[0-9a-fA-F]+) [0-9.]+(?:ns|us|ms|s)")
-# The summary `trace` writes after the events.
-TRACE_SUMMARY = re.compile(
-    r"(\d+) completed calls?; (\d+) returned errors?; "
-    r"\d+ entr(?:y|ies) without an observed return\.")
-TRACE_HEADERS = (
-    "CAPTURE privacy=", "Trace - completed call events in arrival order",
-    "Executable labels use verified observed paths", "Trace times are UTC.",
-    "Calls on unverified functions are not decoded (names only).",
+
+# The places where inventory says how many calls of a program it could not
+# put into its key and mechanism tables. Its own words; an unknown wording
+# gives no number, and then nothing may be short.
+LACKING = (
+    ("unrouted", "semantic calls unrouted",
+     re.compile(r"^(\d+) calls? shed without a route")),
+    ("without details", "calls counted without key details",
+     re.compile(r"^(\d+) calls?:")),
+    ("of one caller", "caller ",
+     re.compile(r"(\d+) (?:of its )?calls? (?:made by this caller before its "
+                r"exec )?have no key details")),
 )
-
-# trace's own words for a library that a program could use before its hooks
-# were set. The other commands carry the same in their JSON, as a
-# late_discovery window of the library.
-TRACE_EARLY_CALLS = re.compile(
-    r"A program could use this library before all its functions were hooked, "
-    r"calls until then are not counted: (.+)\.")
-
-
-class Damaged(Exception):
-    """A record that cannot be read as what it claims to be."""
-
-
-def call_numbers(calls, errors):
-    numbers = {"calls": sum(calls.values())}
-    numbers.update({f"calls {name}": n for name, n in calls.items()})
-    numbers.update({f"error {name} {rv:#x}": n
-                    for (name, rv), n in errors.items()})
-    return numbers
-
-
-def surviving_image(lines):
-    """(pid, exec count) of the image that reaches the end of the scene."""
-    first = lines[0].split()[1]
-    return first, sum(line.split()[1::2] == [first, "exec"]
-                      for line in lines)
-
-
-def truth(path, command, image=None):
-    """What the driver did, as the numbers one command is to print. With
-    image, only what that one process image did."""
-    attached = command not in ("run", "metrics")
-    # --pid is that process: what its children call is not asked of it.
-    only_first = command.endswith("-pid")
-    first = None
-    calls = collections.Counter()
-    errors = collections.Counter()
-    uses = collections.Counter()
-    failed = collections.Counter()
-    keys = collections.Counter()
-    opened = closed = 0
-    live = collections.Counter()
-    programs = set()
-    execs = collections.Counter()
-    ended = False
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        phase, pid, _tid, what, *rest = line.split()
-        if what == "died":
-            raise Damaged("the driver died: " + " ".join(rest))
-        if what == "end":
-            ended = True
-        if what == "exec":
-            execs[pid] += 1
-        first = first or pid
-        if only_first and pid != first:
-            continue
-        if image is not None and (pid, execs[pid]) != image:
-            continue
-        # An attached command starts after the getter call that loads the
-        # library; the driver marks what came before that as "pre".
-        if attached and phase == "pre":
-            continue
-        if what == "call":
-            name, rv = rest[0], int(rest[1], 16)
-            calls[name] += 1
-            programs.add((pid, execs[pid]))
-            if rv:
-                errors[(name, rv)] += 1
-        elif what == "use":
-            uses[int(rest[0], 16)] += 1
-            if int(rest[1], 16):
-                failed[int(rest[0], 16)] += 1
-        elif what == "key":
-            keys[(rest[0], FAMILY[rest[1]])] += 1
-        elif what == "session":
-            if rest[0] == "open":
-                opened += 1
-                live[pid] += 1
-            elif rest[0] == "close":
-                closed += 1
-                live[pid] -= 1
-            else:
-                closed += live[pid]
-                live[pid] = 0
-    if not ended or not calls:
-        raise Damaged("the driver did not reach the end of the scene")
-    numbers = call_numbers(calls, errors)
-    numbers["calls at another library"] = 0
-    numbers["calls at no program"] = 0
-    numbers["sessions opened"] = opened
-    numbers["sessions closed"] = closed
-    for mech, n in uses.items():
-        numbers[f"mechanism {mech:#x} calls"] = n
-        if failed[mech]:
-            numbers[f"mechanism {mech:#x} errors"] = failed[mech]
-    for (op, family), n in keys.items():
-        numbers[f"key {op} {family}"] = n
-    numbers["programs"] = len(programs)
-    numbers["complete"] = "COMPLETE"
-    return numbers
-
-
-def add_mechanisms(total, rows):
-    for row in rows:
-        calls, errors = total.get(row["mechanism"], (0, 0))
-        total[row["mechanism"]] = (calls + row["calls"], errors + row["errors"])
-
-
-def mechanism_numbers(mechanisms):
-    numbers = {}
-    for mech, (calls, errors) in mechanisms.items():
-        numbers[f"mechanism {mech:#x} calls"] = calls
-        if errors:
-            numbers[f"mechanism {mech:#x} errors"] = errors
-    return numbers
-
-
-def state_module(path, state):
-    return path.startswith(str(state) + "/")
-
-
-def profile_numbers(report, meta, state):
-    """profile, metrics and run: the numbers of the report document."""
-    identity = lambda m: (m["sha256"], tuple(m["dev"]), m["ino"])
-    paths = {identity(m): m["path"] for m in report["capture"]["modules"]}
-    calls = collections.Counter()
-    errors = collections.Counter()
-    elsewhere = 0
-    system = meta["command"].endswith("-system")
-    for function in report["functions"]:
-        if function["module"] is None and not function["calls"]:
-            continue
-        path = paths[identity(function["module"])]
-        if path != meta["module"]:
-            # A --system capture also sees the machine's other programs:
-            # only the libraries of this run belong to the comparison.
-            if not system or state_module(path, state):
-                elsewhere += function["calls"]
-            continue
-        name = "|".join(function["names"])
-        calls[name] += function["calls"]
-        for rv, n in (function.get("rv_counts") or {}).items():
-            if int(rv, 16):
-                errors[(name, int(rv, 16))] += n
-    numbers = call_numbers(calls, errors)
-    numbers["calls at another library"] = elsewhere
-    evidence = report["evidence"]
-    if not system:
-        numbers["complete"] = evidence["completeness"]
-    if meta["command"] != "metrics":
-        numbers["sessions opened"] = report["sessions"]["opened"]
-        numbers["sessions closed"] = report["sessions"]["closed"]
-        mechanisms = {}
-        add_mechanisms(mechanisms, report["mechanisms"])
-        numbers.update(mechanism_numbers(mechanisms))
-    kinds = {"calls", "per-function"}
-    if not system:
-        kinds.add("complete")
-    if meta["command"] != "metrics":
-        kinds |= {"mechanism", "sessions"}
-    return numbers, kinds
-
-
-def trace_numbers(path, _meta, _state):
-    calls = collections.Counter()
-    errors = collections.Counter()
-    evidence = counts = summary = None
-    reasons = False
-    early = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        match = TRACE_CALL.fullmatch(line)
-        total = TRACE_SUMMARY.fullmatch(line)
-        if match:
-            name, rv = match.groups()
-            code = int(rv, 16) if rv.startswith("0x") else RV[rv]
-            calls[name] += 1
-            if code:
-                errors[(name, code)] += 1
-        elif TRACE_EARLY_CALLS.fullmatch(line):
-            early += TRACE_EARLY_CALLS.fullmatch(line)[1].split(", ")
-        elif total:
-            summary = tuple(map(int, total.groups()))
-        elif line == "CALLER ERROR REASONS:":
-            reasons = True
-        elif reasons or line.startswith("coverage: "):
-            continue
-        elif line.startswith("EVIDENCE "):
-            evidence = json.loads(line[len("EVIDENCE "):])
-        elif line.startswith("COUNT_EVIDENCE "):
-            counts = json.loads(line[len("COUNT_EVIDENCE "):])
-        elif line and not line.startswith(TRACE_HEADERS):
-            raise Damaged(f"trace line not understood: {line[:120]}")
-    if evidence is None or counts is None or summary is None:
-        raise Damaged("the trace has no evidence lines")
-    # The sentence names a gap of a library; it excuses no number below.
-    with_gap = {row["path"] for row in evidence.get("discovery", [])
-                if any(window["reason"] == "late_discovery"
-                       for window in row.get("unobserved_windows") or [])}
-    for path in early:
-        if path not in with_gap:
-            raise Damaged(f"early calls named without a window: {path[:120]}")
-    numbers = call_numbers(calls, errors)
-    if counts["raw_calls"] != numbers["calls"]:
-        numbers["calls in the evidence line"] = counts["raw_calls"]
-    if summary != (numbers["calls"], sum(errors.values())):
-        numbers["calls and errors in the summary"] = "%d and %d" % summary
-    numbers["complete"] = evidence["completeness"]
-    return numbers, {"calls", "per-function", "complete"}
-
-
-def inventory_numbers(path, meta, state):
-    report = json.loads(Path(path).read_text(encoding="utf-8"))
-    if report["schema"] != "p11scope/inventory/v1":
-        raise Damaged(f"report schema {report['schema']!r}")
-    paths = {m["id"]: m["paths"] for m in report["modules"]}
-    mine = {i for i, p in paths.items() if meta["module"] in p}
-    system = meta["command"].endswith("-system")
-    counted = lambda i: (not system or state_module(paths[i][0], state))
-    calls = at_no_program = elsewhere = 0
-    programs = set()
-    mechanisms = {}
-    for edge in report["edges"]:
-        n = edge["entries"]["count"] or 0
-        if edge["module"] in mine:
-            calls += n
-            if n:
-                programs.add(edge["caller"])
-        elif counted(edge["module"]):
-            elsewhere += n
-    departed = 0
-    for module in report["modules"]:
-        gone = module.get("departed_use")
-        unbound = module.get("unbound_use")
-        if module["id"] not in mine:
-            if counted(module["id"]):
-                elsewhere += (gone["entries"]["count"] if gone else 0)
-                elsewhere += (unbound["entries"] if unbound else 0)
-            continue
-        if gone:
-            calls += gone["entries"]["count"]
-            departed += gone["callers"]
-            add_mechanisms(mechanisms, gone.get("mechanisms") or [])
-        if unbound:
-            calls += unbound["entries"]
-            at_no_program += unbound["entries"]
-    for edge in report["semantic_edges"]:
-        if edge["module"] in mine:
-            add_mechanisms(mechanisms, edge["mechanisms"] or [])
-    numbers = {"calls": calls, "calls at no program": at_no_program,
-               "calls at another library": elsewhere,
-               "programs": len(programs) + departed}
-    observations = report["object_observations"]
-    if observations["status"] == "unavailable":
-        numbers["key and session tables"] = "unavailable"
-    else:
-        keys = collections.Counter()
-        for row in observations["key_operations"]:
-            family = (row.get("inferred_family") or {}).get("value")
-            keys[(row["category"], family or "unknown")] += row["started"]
-        for (op, family), n in keys.items():
-            numbers[f"key {op} {family}"] = n
-        states = [s["status"] for s in observations["sessions"]]
-        numbers["sessions opened"] = len(states)
-        numbers["sessions closed"] = states.count("closed")
-    if mechanisms:
-        numbers.update(mechanism_numbers(mechanisms))
-        kinds = {"mechanism"}
-    else:
-        numbers["mechanism tables"] = "unavailable"
-        kinds = set()
-    kinds |= {"calls", "programs", "key", "sessions"}
-    return numbers, kinds
-
-
-def read_report(folder, meta, state):
-    name = meta["command"].split("-")[0]
-    if name == "trace":
-        return trace_numbers(folder / "report.txt", meta, state)
-    if name == "inventory":
-        return inventory_numbers(folder / "report.json", meta, state)
-    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-    schema = "p11scope/observed-profile/v3"
-    if meta["command"] == "metrics":
-        schema += "-metrics"
-    if report["schema"] != schema:
-        raise Damaged(f"report schema {report['schema']!r}")
-    return profile_numbers(report, meta, state)
+# The column of a table row that counts its calls.
+COLUMN = re.compile(r" (?:calls|errors|completed|failed|sized|unfinished"
+                    r"|mechanism 0x[0-9a-f]+)$")
+TABLES = ("key", "mechanism")
 
 
 def table_rows(numbers, table):
     """{row: {number name: value}} of one table: a mechanism's calls and
-    errors are one row."""
+    errors are one row, and all columns of a key operation."""
     rows = collections.defaultdict(dict)
     for name, value in numbers.items():
         if name.startswith(table + " ") and name != "mechanism tables":
-            rows[name.removesuffix(" calls").removesuffix(" errors")][name] = value
+            rows[COLUMN.sub("", name)][name] = value
     return rows
 
 
-# inventory's own statement that rows of the module were not bound to a
-# caller, so that what it prints under a caller may be short (R17).
-UNBOUND_GAP = "used by an unidentified caller image"
-# metadata_at_use of a key row, as far as its family goes.
-METADATA_FAMILY = {"aes": "aes", "ec": "ec", "generic": "generic_secret",
-                   "rsa": "rsa"}
+def calls_of(row, name):
+    """How many calls, operations or objects a row counts."""
+    return row.get(f"{name} calls", row.get(name, 0))
+
+
+def lacking_calls(folder, meta):
+    """The number of calls the report itself gives as missing from its
+    tables. The statements overlap (one call can be named by its caller, by
+    the total of shed calls and in the object tables), so the largest of them
+    counts, never their sum."""
+    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    mine = {m["id"] for m in report["modules"]
+            if meta["module"] in m["paths"]}
+    stated = collections.Counter()
+    for gap in report["gaps"]:
+        if gap["module"] is not None and gap["module"] not in mine:
+            continue
+        for kind, subject, pattern in LACKING:
+            if gap["subject"].startswith(subject) and \
+                    (match := pattern.search(gap["reason"])):
+                stated[kind] += int(match[1])
+    observations = report["object_observations"]
+    for row in observations.get("unattributed") or []:
+        stated["unattributed"] += row["count"]
+    return max(stated.values(), default=0)
 
 
 def short_of_the_ended_program(folder, meta, want, got, notes):
     """In a cell where a program ended early, take out of want and got what
-    the report may lack of it: a row that was not read (R3), and, only when
-    the report states UNBOUND_GAP, a row that holds part of its calls or a
-    call of it whose key lost its type (R17). The rows are added to notes."""
+    the report may lack of it: rows of the ended image that were not read
+    (R3) or hold part of its calls (R17), and together no more calls than the
+    report itself gives as missing from that table. The rows are added to
+    notes."""
     path = folder / "work" / "truth.txt"
     survivor = truth(path, meta["command"], surviving_image(
         path.read_text(encoding="utf-8").splitlines()))
-    report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
-    mine = {m["id"] for m in report["modules"]
-            if meta["module"] in m["paths"]}
-    gap = any(g["subject"] == UNBOUND_GAP and g["module"] in mine
-              for g in report["gaps"])
-    untyped = collections.Counter()
-    for row in report["object_observations"].get("key_operations", []):
-        if (row.get("inferred_family") or {}).get("value") is None:
-            family = METADATA_FAMILY.get(
-                str(row.get("metadata_at_use")).split("_")[0])
-            untyped[row["category"], family] += row["started"]
-    for (category, family), calls in sorted(untyped.items(), key=str):
-        name = f"key {category} {family}"
-        unknown = f"key {category} unknown"
-        # The call is the program's only if its own row lacks it.
-        if gap and got.get(name, 0) + calls <= want.get(name, 0):
-            got[unknown] -= calls
-            if not got[unknown]:
-                del got[unknown]
-            notes["R17"].append(f"{unknown} {calls}, a call of {name}")
-    for table in ("key", "mechanism"):
+    stated = lacking_calls(folder, meta)
+    for table in TABLES:
         have, full, alive = (table_rows(numbers, table)
                              for numbers in (got, want, survivor))
-        for row, numbers in sorted(full.items()):
-            there = have.get(row, {})
-            least = alive.get(row, {})
+        short = {}
+        lacking = 0
+        for row, numbers in full.items():
+            there, least = have.get(row, {}), alive.get(row, {})
             if there == numbers:
                 continue
-            if there != least:
-                between = all(
-                    least.get(n, 0) <= there.get(n, 0) <= numbers.get(n, 0)
-                    for n in numbers.keys() | there.keys())
-                if not (gap and between):
-                    continue  # compared as usual: red
+            if not all(least.get(n, 0) <= there.get(n, 0) <= numbers.get(n, 0)
+                       for n in numbers.keys() | there.keys()):
+                continue  # compared as usual: red
+            short[row] = there
+            lacking += calls_of(numbers, row) - calls_of(there, row)
+        # Operations the report lists without a key are a part of what the
+        # rows of their kind lack, not rows of their own.
+        keyless = {row: numbers for row, numbers in have.items()
+                   if row.endswith(" without a key")}
+        for row, numbers in list(keyless.items()):
+            kind = row.removesuffix(" without a key") + " "
+            lacked = sum(calls_of(full[other], other) - calls_of(there, other)
+                         for other, there in short.items()
+                         if other.startswith(kind))
+            if calls_of(numbers, row) > lacked:
+                del keyless[row]  # more than is lacking: compared, red
+        if not short:
+            continue
+        if lacking > stated:
+            notes["short"].append(
+                f"{table} rows lack {lacking}, the report gives {stated}")
+            continue
+        for row, there in sorted(short.items()):
+            numbers = full[row]
+            if there == alive.get(row, {}):
+                notes["R3"].append(row)
+            else:
                 notes["R17"].append(", ".join(
                     f"{n} {there.get(n, 0)} of {v}"
                     for n, v in sorted(numbers.items())
                     if there.get(n, 0) != v))
-            else:
-                notes["R3"].append(row)
             for name in numbers:
                 del want[name]
-            want.update(there)
+                got.pop(name, None)
+        for row, numbers in keyless.items():
+            notes["R17"].append(f"{row} {calls_of(numbers, row)}")
+            for name in numbers:
+                del got[name]
+
+
+def new_notes():
+    return {"R3": [], "R17": [], "short": []}
 
 
 def differences(folder, state, notes=None):
-    """{number: value the command printed} where it is not the driver's.
-    notes, {"R3": [], "R17": []}, takes what those two let be short."""
+    """{number: value the command printed} where it is not the driver's, and
+    where the command disagrees with itself. notes takes what R3 and R17 let
+    be short."""
     meta = json.loads((folder / "cell.json").read_text(encoding="utf-8"))
     if meta["error"]:
         raise Damaged(meta["error"])
@@ -436,11 +185,11 @@ def differences(folder, state, notes=None):
         if meta.get(key, 0) != 0:
             raise Damaged(f"{key} {meta[key]}")
     want = truth(folder / "work" / "truth.txt", meta["command"])
-    got, kinds = read_report(folder, meta, state)
+    got, kinds, odd = read_report(folder, meta, state)
     if tables_may_be_missing(meta["scene"], meta["command"]):
         short_of_the_ended_program(
             folder, meta, want, got,
-            notes if notes is not None else {"R3": [], "R17": []})
+            notes if notes is not None else new_notes())
     # A number that the command cannot print at all is one difference of
     # its own, not one per row.
     absent = {"key and session tables": ("key", "sessions"),
@@ -451,10 +200,11 @@ def differences(folder, state, notes=None):
     # total says it once.
     if got.get("calls") == 0 and want.get("calls"):
         skipped.add("per-function")
-    result = {}
+    result = dict(odd)
     for name in set(want) | set(got):
         kind = name.split()[0]
-        if kind == "error" or name.startswith("calls C_"):
+        # Only the commands that see each call's return value print these.
+        if kind in ("error", "errors", "succeeded") or " C_" in name:
             kind = "per-function"
         if name in absent:
             result[name] = got[name]
@@ -480,7 +230,10 @@ def load_known(path):
                 not row["reason"] or not row["numbers"]:
             raise Damaged(f"row {cell} {row['issue']!r}")
         for name, value in row["numbers"].items():
-            if type(value) not in (int, str):
+            # A number that belongs to the library's own insides is listed
+            # for each library version it was measured with.
+            values = value.values() if type(value) is dict else [value]
+            if not values or any(type(v) not in (int, str) for v in values):
                 raise Damaged(f"{cell} {name}: a number or a word is wanted")
             if name in known[cell]:
                 raise Damaged(f"{cell} {name} is listed twice")
@@ -488,10 +241,19 @@ def load_known(path):
     return known
 
 
-def judge(found, listed):
+def judge(found, listed, version=None):
     """The problems of one cell: unlisted differences and stale entries."""
     problems = []
     listed = {name: value for name, (_, value) in listed.items()}
+    for name, value in list(listed.items()):
+        if type(value) is not dict:
+            continue
+        if version in value:
+            listed[name] = value[version]
+        else:
+            del listed[name]
+            problems.append(f"{name}: the list has no number for library "
+                            f"version {version} (it has {sorted(value)})")
     for name in sorted(set(found) | set(listed)):
         if name not in listed:
             problems.append(f"{name} is {found[name]}, not the driver's")
@@ -514,23 +276,40 @@ def compare(out, known, matrix, missed=None):
         name = "same-numbers-" + "-".join(cell)
         folder = out / "cells" / ".".join(cell)
         try:
-            notes = {"R3": [], "R17": []}
+            notes = new_notes()
             found[cell] = differences(folder, state, notes)
-            problems = judge(found[cell], known.get(cell, {}))
+            problems = judge(found[cell], known.get(cell, {}),
+                             library_version(folder / "work" / "truth.txt"))
             detail = (f"{len(found[cell])} listed differences"
                       if not problems else "; ".join(problems[:6]))
             if notes["R3"]:
                 detail += "; R3: missing " + ", ".join(notes["R3"])
             if notes["R17"]:
                 detail += "; R17: short " + "; ".join(notes["R17"])
+            if notes["short"]:
+                detail += "; " + "; ".join(notes["short"])
             if missed is not None:
                 missed[cell] = notes
-        except (Damaged, OSError, ValueError, KeyError, TypeError) as error:
+        except (Damaged, OSError, ValueError, KeyError, TypeError,
+                IndexError) as error:
             problems = [f"{type(error).__name__}: {error}"]
             detail = problems[0]
         rows.append({"cell": name, "pass": not problems,
                      "qualification": "failed" if problems else "qualified",
                      "detail": detail})
+    # Rows that are lacking in every cell where they may be are lacking
+    # always, whatever each report says about it.
+    may = [cell for cell in (missed or {})
+           if tables_may_be_missing(*cell[1:])]
+    never = [table for table in TABLES if len(may) > 1 and all(
+        any(row.startswith(table) for row in missed[cell]["R3"])
+        for cell in may)]
+    if never:
+        rows.append({"cell": "same-numbers-missing-rows", "pass": False,
+                     "qualification": "failed",
+                     "detail": f"{', '.join(never)} rows of the ended program "
+                               f"are missing in all {len(may)} cells where "
+                               "they may be"})
     if extra:
         rows.append({"cell": "same-numbers-list", "pass": False,
                      "qualification": "failed",

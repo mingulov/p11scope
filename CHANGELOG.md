@@ -74,6 +74,9 @@ versioned separately and are opaque, exact dispatch keys.
   counted: one step of a look at a library had a time limit of its own, and
   waiting for a processor could use it up. It now has the time of the whole look.
   A second look that gets no answer no longer takes away what the first proved.
+- When a look at a library still had no answer at the end of a capture, the
+  report said only "discovery unavailable". It now names the library and the
+  look that gave no answer.
 
 ### Changed
 

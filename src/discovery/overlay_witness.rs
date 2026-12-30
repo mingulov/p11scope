@@ -420,6 +420,18 @@ impl WitnessDiagnosis {
     }
 }
 
+/// Whether `reason` is a look that ran out of time: the file-descriptor
+/// census stalled while a file was being proven, so the mapping is
+/// unproven, never refused. The report names the library, so the
+/// operator sees which look at which file gave no answer. The strings
+/// stay the stages' own: no second list of them.
+pub(crate) fn names_census_timeout(reason: &str) -> bool {
+    use WitnessStage::*;
+    [FdCensusTimeout, AnchorOfferTimeout, AnchorReconcileTimeout]
+        .into_iter()
+        .any(|stage| WitnessDiagnosis { stage }.enriched_reason() == reason)
+}
+
 /// One witness query's verdict plus its failure diagnosis, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WitnessOutcome {

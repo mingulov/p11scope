@@ -157,6 +157,52 @@ fn a_found_library_without_a_table_or_a_probe_is_named() {
     );
 }
 
+/// A look that ran out of time while proving a library names the library
+/// beside the generic loss row: the operator sees which look at which file
+/// gave no answer, in the profile, metrics and trace reports alike. A
+/// refusal that is not a timeout, and a timeout without a path, name nothing.
+#[test]
+fn a_library_whose_proof_look_timed_out_is_named() {
+    use crate::discovery::overlay_witness::{WitnessDiagnosis, WitnessStage};
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<&str> = pkcs11_module::FUNCTION_LIST_FIELDS
+        .iter()
+        .map(|field| field.name)
+        .collect();
+    let whole = library(dir.path(), "whole.so", &names);
+    let mut engine = module_only_capture(std::slice::from_ref(&whole));
+    let stalled = dir.path().join("stalled.so");
+    let look = |stage: WitnessStage| WitnessDiagnosis { stage }.enriched_reason();
+    for stage in [
+        WitnessStage::FdCensusTimeout,
+        WitnessStage::AnchorOfferTimeout,
+        WitnessStage::AnchorReconcileTimeout,
+    ] {
+        engine.publish.plan.skipped.push(Skipped {
+            subject: stalled.to_str().unwrap().into(),
+            reason: look(stage),
+        });
+    }
+    assert_eq!(
+        rows_about(&engine, &stalled),
+        ["calls may be missing: the file-descriptor census timed out while proving this file"]
+    );
+    let exited = dir.path().join("exited.so");
+    engine.publish.plan.skipped.push(Skipped {
+        subject: exited.to_str().unwrap().into(),
+        reason: look(WitnessStage::TargetExited),
+    });
+    assert_eq!(rows_about(&engine, &exited), Vec::<String>::new());
+    engine.publish.plan.skipped.push(Skipped {
+        subject: "device 1:2 inode 3".into(),
+        reason: look(WitnessStage::FdCensusTimeout),
+    });
+    assert_eq!(
+        rows_about(&engine, std::path::Path::new("device 1:2 inode 3")),
+        Vec::<String>::new()
+    );
+}
+
 /// Two listed paths are one file, as in two containers of one image. A new
 /// library at one of them is not watched, and the report says so at its end.
 #[test]

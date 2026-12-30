@@ -16,6 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAY_BE_MISSING: &str = "calls may be missing: ";
 /// No scan of the capture found a function table in the file.
 const TABLE_UNKNOWN: &str = "calls may be missing: its function table was not identified";
+/// A look that ran out of time while proving the file: the census below
+/// names the library, so the operator sees which look at which file gave
+/// no answer.
+const CENSUS_TIMEOUT: &str =
+    "calls may be missing: the file-descriptor census timed out while proving this file";
 /// `--module-only` hooks what the file exports, and here that is no PKCS#11
 /// function at all, only the ones a program asks for the table with.
 const ONLY_TABLE_GETTERS: &str = "calls may be missing: --module-only does not read its function \
@@ -149,6 +154,11 @@ pub(crate) fn add_library_gaps<'a>(
     for skip in skips {
         if crate::discovery::scan::names_unknown_tables(&skip.reason) && !has_table(&skip.subject) {
             rows.insert((skip.subject.clone(), TABLE_UNKNOWN.into()));
+        }
+        if skip.subject.starts_with('/')
+            && crate::discovery::overlay_witness::names_census_timeout(&skip.reason)
+        {
+            rows.insert((skip.subject.clone(), CENSUS_TIMEOUT.into()));
         }
     }
     let mut hooked: BTreeMap<plan::ModuleId, BTreeSet<&str>> = BTreeMap::new();

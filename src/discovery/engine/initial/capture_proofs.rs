@@ -295,6 +295,7 @@ impl CaptureFacts {
         excludes: &[std::path::PathBuf],
     ) -> render::DiscoveryEvidence {
         let history = self.visible_history();
+        let covered = history.covered_by_a_table();
         let modules: Vec<render::DiscoveredModule> = history
             .modules
             .values()
@@ -310,6 +311,7 @@ impl CaptureFacts {
                     .skips
                     .iter()
                     .filter(|(occurrence, _)| occurrence.module() == module.id)
+                    .filter(|(occurrence, _)| !covered.contains(occurrence))
                     .map(|(_, skipped)| render::capture_skipped_out(skipped))
                     .collect();
                 module

@@ -250,6 +250,7 @@ fn a_function_found_elsewhere_is_not_skipped() {
         },
     );
     let mut facts = CaptureFacts::default();
+    facts.history.modules = (engine.publish.capture_facts.visible_history().modules).clone();
     // Found once, as every occurrence that was ever decoded is kept.
     let key = engine.publish.pinned.clone();
     let key = (key.pinned())
@@ -319,6 +320,15 @@ fn a_function_found_elsewhere_is_not_skipped() {
             exports_agreeing: None,
         },
     );
+    // The library's own list of the plan and the one of the report's
+    // `discovery[].skipped` are cleaned like the report's `skipped`.
+    let position = (plan.modules.iter())
+        .position(|module| module.id == library)
+        .expect("the hooked library");
+    plan.modules[position].skipped.push(Skipped {
+        subject: "C_NotHooked".into(),
+        reason: "row 2".into(),
+    });
     assert_eq!(
         left(&mut facts, &mut plan),
         [
@@ -326,6 +336,14 @@ fn a_function_found_elsewhere_is_not_skipped() {
             "row 3"
         ]
     );
+    assert_eq!(plan.modules[position].skipped, []);
+    let discovery = facts.discovery(&plan, &[], &[]);
+    let listed: Vec<&str> = (discovery.modules.iter())
+        .filter(|module| module.id == library)
+        .flat_map(|module| module.skipped.iter().map(|skip| skip.name.as_str()))
+        .collect();
+    // Of the three rows of this library only the unusable place is left.
+    assert_eq!(listed, [hooked.as_str()]);
     facts.history.tables.remove(&table);
     // Refused later, it has no hook any more: the gap is back.
     plan.slots.clear();

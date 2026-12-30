@@ -687,16 +687,16 @@ impl CaptureFacts {
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
         // A manifest with no place for a name is no gap when the function has a
-        // probe from something else, or when a table of the library was read:
-        // the table holds the function or the library does not have it.
-        let table_read: BTreeSet<plan::ModuleId> = (history.tables.keys())
-            .filter_map(|table| match table {
-                TableOccurrence::Scan {
-                    module, entries, ..
-                } if *entries > 0 => Some(*module),
-                _ => None,
-            })
-            .collect();
+        // probe from something else, or when a table covers it.
+        let covered = history.covered_by_a_table();
+        // The library's own list in the plan says the same as the report's.
+        for module in &mut plan.modules {
+            let rows: Vec<&Skipped> = (covered.iter())
+                .filter(|occurrence| occurrence.module() == module.id)
+                .filter_map(|occurrence| history.skips.get(*occurrence))
+                .collect();
+            module.skipped.retain(|skip| !rows.contains(&skip));
+        }
         let planned: BTreeSet<(plan::ModuleId, &str)> = plan
             .slots
             .iter()
@@ -710,15 +710,14 @@ impl CaptureFacts {
             .skips
             .iter()
             .filter_map(|(occurrence, skip)| {
-                let mut skip = skip.clone();
-                let nameless = history.nameless.contains(occurrence);
-                if nameless && table_read.contains(&occurrence.module()) {
+                if covered.contains(occurrence) {
                     return None;
                 }
+                let mut skip = skip.clone();
                 if matches!(occurrence, DecodedOccurrence::ManifestFunction { .. })
                     && planned.contains(&(occurrence.module(), skip.subject.as_str()))
                 {
-                    if nameless {
+                    if history.nameless.contains(occurrence) {
                         return None;
                     }
                     // Another place of the name has a hook, this one has none.

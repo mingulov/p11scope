@@ -247,6 +247,23 @@ pub(super) fn selection_tables_from_claims(
 }
 
 impl CaptureHistory {
+    /// The rows that are no gap: a manifest had no place for the name, and a
+    /// table of the library was read, so the table holds the function or the
+    /// library does not have it. Every list of skipped functions leaves them out.
+    pub(super) fn covered_by_a_table(&self) -> BTreeSet<&DecodedOccurrence> {
+        let table_read: BTreeSet<plan::ModuleId> = (self.tables.keys())
+            .filter_map(|table| match table {
+                TableOccurrence::Scan {
+                    module, entries, ..
+                } if *entries > 0 => Some(*module),
+                _ => None,
+            })
+            .collect();
+        (self.nameless.iter())
+            .filter(|occurrence| table_read.contains(&occurrence.module()))
+            .collect()
+    }
+
     /// Keeps the row of a function of a manifest that could not be hooked. Only
     /// its resolution says whether the manifest merely has no place for it.
     pub(super) fn note_manifest_skip(

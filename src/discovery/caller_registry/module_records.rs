@@ -310,9 +310,13 @@ impl EarlierCalls {
             }
             // A watch that began again after a loss.
             UseCoverage::WatchedNoUse { since_ns, .. } => (*since_ns, edge.seen_before_new_watch),
-            // Its own `since_ns` is only the first counted call.
-            UseCoverage::Counted { .. } => (probes_set_ns?, set_after_sight),
-            UseCoverage::Witnessed { .. } | UseCoverage::Unknown(_) => return None,
+            // Its own `since_ns` is only the first counted call. An unknown
+            // usage has no time of its own either. Whatever the reason, what
+            // the program could call before the hooks is in no row.
+            UseCoverage::Counted { .. } | UseCoverage::Unknown(_) => {
+                (probes_set_ns?, set_after_sight)
+            }
+            UseCoverage::Witnessed { .. } => return None,
         };
         let first_use = if seen_before && edge.mapping_first_seen_ns < before_ns {
             FirstUse::BeforeBeginning

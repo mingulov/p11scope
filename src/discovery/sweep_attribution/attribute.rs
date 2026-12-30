@@ -168,6 +168,14 @@ pub(super) fn prove_match(
                         .to_string(),
                 ));
             }
+            Some(RangeProof::WitnessDead) => {
+                unproven.get_or_insert((
+                    AttributionLoss::OverlayKernelUnavailable,
+                    "a mapping needs the kernel proof (overlayfs or an unproven filesystem) \
+                     and the kernel witness never answered"
+                        .to_string(),
+                ));
+            }
             Some(RangeProof::AnotherFile) => {
                 unproven.get_or_insert((
                     AttributionLoss::AnotherFile,

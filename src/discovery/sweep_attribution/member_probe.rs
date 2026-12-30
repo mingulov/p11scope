@@ -145,7 +145,7 @@ impl MemberProbe for WitnessedProbe<'_> {
         prove: &BTreeSet<ObjectKey>,
         budget: &mut CaptureWorkBudget,
     ) -> Confirmation {
-        use crate::discovery::overlay_witness::WitnessVerdict;
+        use crate::discovery::overlay_witness::{WitnessFailure, WitnessVerdict};
         let mut read = match self.inner.confirm(pid, prove, budget) {
             Confirmation::Confirmed(read) => read,
             other => return other,
@@ -175,6 +175,10 @@ impl MemberProbe for WitnessedProbe<'_> {
                         break;
                     }
                     WitnessVerdict::OtherFile => proof = RangeProof::AnotherFile,
+                    WitnessVerdict::Failed(WitnessFailure::Dead) => {
+                        proof = RangeProof::WitnessDead;
+                        break;
+                    }
                     WitnessVerdict::Failed(_) => {
                         proof = RangeProof::OverlayRefused;
                         break;

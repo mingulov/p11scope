@@ -119,7 +119,7 @@ pub(super) fn witness_overlay_refused(
     window_denominator: usize,
     refused_counter: &mut usize,
 ) {
-    use crate::discovery::overlay_witness::WitnessVerdict;
+    use crate::discovery::overlay_witness::{WitnessFailure, WitnessVerdict};
     use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
     use scopekit_identity::file::mapped::MappedFile;
 
@@ -169,10 +169,18 @@ pub(super) fn witness_overlay_refused(
         if ranges.is_empty() {
             continue;
         }
-        if witness.prove(pid, &file, &held, key, &ranges, budget) == WitnessVerdict::SameFile {
-            for range in ranges {
-                mapped.insert(range, RangeProof::Witnessed);
+        match witness.prove(pid, &file, &held, key, &ranges, budget) {
+            WitnessVerdict::SameFile => {
+                for range in ranges {
+                    mapped.insert(range, RangeProof::Witnessed);
+                }
             }
+            WitnessVerdict::Failed(WitnessFailure::Dead) => {
+                for range in ranges {
+                    mapped.insert(range, RangeProof::WitnessDead);
+                }
+            }
+            _ => {}
         }
     }
 }

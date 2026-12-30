@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 mod answers;
 pub(crate) use answers::{Answers, FileSeen};
 mod retry;
-pub(crate) use retry::counts_for_rotation;
+pub(crate) use retry::{counts_for_rotation, retry_next_pass, sweep_fate};
 
 /// Witness queries per deep scan. A provider group normally carries one
 /// or two caller ranges; eight covers double loads plus margin while
@@ -147,7 +147,8 @@ impl SweepWitness for KernelSweepWitness {
         // label: only the deep-scan gap carries the failed stage, and a
         // failed sweep query's stage is visible only in the gated
         // timings line the diagnosed prove step still emits below.
-        let verdict = prove_original_file(pid, file, held, key, ranges, budget);
+        let outcome = prove_original_file_diagnosed(pid, file, held, key, ranges, budget);
+        let verdict = sweep_fate(&outcome);
         self.answered += u32::from(counts_for_rotation(verdict));
         verdict
     }
@@ -204,6 +205,9 @@ pub(crate) enum WitnessFailure {
     BudgetExhausted,
     Unavailable,
     AnchorBindingFailed,
+    /// A final failure ([`sweep_fate`]): asking again cannot answer.
+    /// Counts for the rotation, reported as never-answered.
+    Dead,
 }
 
 /// What one witness query concluded about the trigger range.
@@ -226,6 +230,7 @@ impl WitnessVerdict {
             WitnessVerdict::Failed(WitnessFailure::AnchorBindingFailed) => {
                 Some(GAP_ANCHOR_BINDING_FAILED)
             }
+            WitnessVerdict::Failed(WitnessFailure::Dead) => Some(GAP_WITNESS_UNAVAILABLE),
         };
         if let Some(reason) = reason {
             debug_assert!(
@@ -243,6 +248,7 @@ impl WitnessVerdict {
             WitnessVerdict::Failed(WitnessFailure::BudgetExhausted) => "budget_exhausted",
             WitnessVerdict::Failed(WitnessFailure::Unavailable) => "unavailable",
             WitnessVerdict::Failed(WitnessFailure::AnchorBindingFailed) => "anchor_binding_failed",
+            WitnessVerdict::Failed(WitnessFailure::Dead) => "dead",
         }
     }
 }
@@ -692,17 +698,6 @@ pub(crate) fn preload_session() -> Option<WitnessDiagnosis> {
 /// including a lock, load, install, run or shape anomaly — is
 /// [`WitnessFailure::Unavailable`] or [`WitnessFailure::AnchorBindingFailed`],
 /// never a join.
-pub(crate) fn prove_original_file(
-    pid: u32,
-    file: &File,
-    held: &MappedFile,
-    key: ObjectKey,
-    ranges: &[(u64, u64)],
-    budget: &mut CaptureWorkBudget,
-) -> WitnessVerdict {
-    prove_original_file_diagnosed(pid, file, held, key, ranges, budget).verdict
-}
-
 /// The diagnosed prove step: the verdict plus the failure stage, if
 /// any. Every unavailable verdict carries its diagnosis; joins,
 /// other-file refusals and anchor failures carry none. The single

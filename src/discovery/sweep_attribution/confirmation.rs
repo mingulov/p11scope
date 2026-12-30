@@ -33,6 +33,11 @@ pub(crate) enum RangeProof {
     Witnessed,
     /// The kernel said that the range is another file than those held.
     AnotherFile,
+    /// The kernel witness never answered for this overlay range and will
+    /// not be asked again: a final failure (a dead session, nothing to
+    /// prove). Distinct from [`RangeProof::OverlayRefused`] (unanswered
+    /// for now, asked again next pass).
+    WitnessDead,
     /// The same as witnessed for the file of which the held one is a copy.
     WitnessedBelow,
 }

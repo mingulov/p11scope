@@ -198,6 +198,24 @@ fn k2_prove_match_overlay_refuses_userspace_joins_kernel() {
     assert_eq!(loss, AttributionLoss::MapFilesUnavailable);
 }
 
+/// R77: a dead witness refuses with the named loss and says it never
+/// answered, while an unanswered question keeps the asked-again detail.
+#[test]
+fn k1_prove_match_dead_witness_says_it_never_answered() {
+    let expected = StatFileId::from_word(42, 7);
+    let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
+    let range = (entry.start, entry.end);
+    let mapped = MappedIdentities::from([(range, RangeProof::WitnessDead)]);
+    let (loss, detail) = prove_match(expected, None, &[&entry], &mapped, true)
+        .expect_err("a dead witness refuses");
+    assert_eq!(loss, AttributionLoss::OverlayKernelUnavailable);
+    assert_eq!(
+        detail,
+        "a mapping needs the kernel proof (overlayfs or an unproven filesystem) \
+         and the kernel witness never answered"
+    );
+}
+
 /// K1-R2: the private witness session proves a watched overlay caller in
 /// the kernel (no attach-set exclusions); its verdict joins like a
 /// sweep kernel proof, never like userspace identity.

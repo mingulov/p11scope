@@ -192,6 +192,13 @@ fn witnessed(mapped: &MappedIdentities, key: ObjectKey, entries: &[MapEntry]) ->
         .all(|entry| mapped.get(&(entry.start, entry.end)) == Some(&RangeProof::Witnessed))
 }
 
+fn dead(mapped: &MappedIdentities, key: ObjectKey, entries: &[MapEntry]) -> bool {
+    entries
+        .iter()
+        .filter(|entry| ObjectKey::of(entry) == key)
+        .all(|entry| mapped.get(&(entry.start, entry.end)) == Some(&RangeProof::WitnessDead))
+}
+
 /// R77: the kernel gave no answer in this pass (load shed the run),
 /// so the same question is asked again in the next pass instead of
 /// waiting a whole rotation, and the pass after it resumes past it.
@@ -242,6 +249,43 @@ fn an_unanswered_witness_question_is_asked_again_in_the_next_pass() {
     );
     assert_eq!(witness.asked, [key(KEY_A), key(KEY_A), key(KEY_B)]);
     assert!(witnessed(&third, key(KEY_B), &world.entries));
+}
+
+/// R77: the witness is dead (a final failure), so the candidate is not
+/// asked again: the rotation advances past it, and the range keeps the
+/// dead proof instead of joining.
+#[test]
+fn a_dead_witness_is_not_asked_again() {
+    use WitnessVerdict::*;
+    let world = world();
+    let mut budget = CaptureWorkBudget::default();
+    let mut witness = Script::saying(vec![Failed(WitnessFailure::Dead), SameFile]);
+    let (mut start, mut denominator) = (0, 2);
+    let first = pass(
+        &world,
+        &mut witness,
+        &mut budget,
+        &mut start,
+        &mut denominator,
+    );
+    assert_eq!(witness.asked, [key(KEY_A)]);
+    assert!(
+        dead(&first, key(KEY_A), &world.entries),
+        "the dead answer marks the range"
+    );
+    let second = pass(
+        &world,
+        &mut witness,
+        &mut budget,
+        &mut start,
+        &mut denominator,
+    );
+    assert_eq!(
+        witness.asked,
+        [key(KEY_A), key(KEY_B)],
+        "a dead witness is not asked again"
+    );
+    assert!(witnessed(&second, key(KEY_B), &world.entries));
 }
 
 /// R77: the kernel answered no, so the candidate is never asked again

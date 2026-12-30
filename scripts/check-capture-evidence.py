@@ -2722,6 +2722,7 @@ _U64_CEILING_PATHS = (
     ('evidence', 'calls_behind_doubts', 'unread_calls'),
     ('evidence', 'calls_behind_doubts', 'aliased_calls'),
     ('evidence', 'calls_behind_doubts', 'shared_calls'),
+    ('evidence', 'calls_behind_doubts', 'unnamed_calls'),  # optional; calls without any name
     ('evidence', 'operation_state_imports'),
     ('evidence', 'orphan_ops'),
     ('evidence', 'pause_attempts'),

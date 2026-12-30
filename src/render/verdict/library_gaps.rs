@@ -221,6 +221,20 @@ pub(crate) fn add_library_gaps<'a>(
                 format!("{MAY_BE_MISSING}{what} {refused}"),
             ));
         }
+        // A table that leads into another library names it at the file,
+        // once per library set: the count above keeps no names. Only
+        // functions with no hook count, so a process that completes the
+        // table takes the row away again.
+        let foreign: BTreeSet<&str> = (module.skipped.iter())
+            .filter(|skip| !names.contains(skip.subject.as_str()))
+            .filter(|skip| {
+                crate::discovery::scan::is_another_library_reason(&skip.reason)
+            })
+            .map(|skip| skip.reason.as_str())
+            .collect();
+        for reason in foreign {
+            rows.insert((module.path.clone(), reason.to_string()));
+        }
         if module_only && module.source == "prearm" && module.tables.is_empty() {
             let not_exported = standard_functions(&exported)
                 .filter(|name| !exported.contains(name))

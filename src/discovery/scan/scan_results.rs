@@ -116,7 +116,7 @@ impl ScannedTable {
 
     /// The file named functions of other libraries, without their places.
     pub(crate) fn has_functions_elsewhere(&self) -> bool {
-        (self.unpinned.iter()).any(|missing| missing.reason == IN_ANOTHER_LIBRARY_REASON)
+        (self.unpinned.iter()).any(|missing| is_another_library_reason(&missing.reason))
     }
 }
 

@@ -12,6 +12,26 @@ use p11scope_file_functions::{Field, FoundBy, Stopped, Table, TableSource, Work,
 /// Why a table that was read from a file lacks a function.
 pub(crate) const IN_ANOTHER_LIBRARY_REASON: &str = "a function of another library; the file does not tell \
                                          where it is";
+
+/// The start of every such reason, with or without the library names.
+const IN_ANOTHER_LIBRARY_PREFIX: &str = "a function of another library";
+
+/// Whether the gap says the function is in another library.
+pub(crate) fn is_another_library_reason(reason: &str) -> bool {
+    reason.starts_with(IN_ANOTHER_LIBRARY_PREFIX)
+}
+
+/// Why a table entry that leads into another library is not hooked: the
+/// names the file gives for where it may be, or that nothing tells.
+fn another_library_reason(needed: &[String]) -> String {
+    if needed.is_empty() {
+        return IN_ANOTHER_LIBRARY_REASON.to_string();
+    }
+    format!(
+        "a function of another library; the file needs {}",
+        needed.join(", ")
+    )
+}
 /// Why an observed table lacks a function.
 const NOT_USABLE_REASON: &str =
     "observed function target is not a usable file-backed executable address";
@@ -326,12 +346,12 @@ pub(in crate::discovery::scan) fn scanned_table(
                 });
                 continue;
             }
-            Field::InAnotherLibrary => IN_ANOTHER_LIBRARY_REASON,
-            Field::Here(_) | Field::NotCode | Field::NotKnown => NOT_USABLE_REASON,
+            Field::InAnotherLibrary(needed) => another_library_reason(&needed),
+            Field::Here(_) | Field::NotCode | Field::NotKnown => NOT_USABLE_REASON.to_string(),
         };
         unpinned.push(Skipped {
             subject: name.to_string(),
-            reason: reason.to_string(),
+            reason,
         });
     }
     ScannedTable {

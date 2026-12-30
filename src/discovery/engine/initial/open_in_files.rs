@@ -93,7 +93,7 @@ impl CaptureHistory {
     }
 
     pub(super) fn note_missing(&mut self, key: &DecodedOccurrence, missing: &Skipped) {
-        if missing.reason == IN_ANOTHER_LIBRARY_REASON {
+        if crate::discovery::scan::is_another_library_reason(&missing.reason) {
             self.open_in_files.missing.push(key.clone());
         }
     }

@@ -14,8 +14,9 @@ pub enum Field<P> {
     Empty,
     /// A function at this place.
     Here(P),
-    /// A function of another library, and nothing here tells where it is.
-    InAnotherLibrary,
+    /// A function of another library. The names the file gives for where
+    /// it may be (`DT_NEEDED` sonames); empty when nothing tells.
+    InAnotherLibrary(Vec<String>),
     /// Something that cannot be a function.
     NotCode,
     /// Perhaps a function, but not one that can be found again in a file.
@@ -125,8 +126,8 @@ pub fn table_at<S: TableSource>(
         let field = source.field(at, number, value);
         let in_old_part = number < OLD_FIELDS;
         match field {
-            Field::Here(_) if in_old_part => functions += 1,
-            Field::Here(_) | Field::Empty | Field::InAnotherLibrary => {}
+            Field::Here(_) | Field::InAnotherLibrary(_) if in_old_part => functions += 1,
+            Field::Here(_) | Field::Empty | Field::InAnotherLibrary(_) => {}
             Field::NotCode | Field::NotKnown => {
                 let enough = match found_by {
                     FoundBy::Address => functions > 0,
@@ -144,7 +145,12 @@ pub fn table_at<S: TableSource>(
     if wrong.is_some() || !whole {
         fields.truncate(OLD_FIELDS);
     }
-    if !fields.iter().any(|field| matches!(field, Field::Here(_))) {
+    // A relocated function pointer proves the table like one in the file:
+    // a table that leads wholly into another library is still a table.
+    if !fields
+        .iter()
+        .any(|field| matches!(field, Field::Here(_) | Field::InAnotherLibrary(_)))
+    {
         return Ok(None);
     }
     Ok(Some(Table {

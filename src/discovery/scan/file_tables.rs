@@ -27,7 +27,7 @@ use p11scope_file_functions::{
 use pkcs11_module::{LinuxLayout, table_bytes};
 use scopekit_elf::{
     FileMapping, FilledBy, LoadSegment, LoaderFilledError, LoaderFilledSpan, is_program_file,
-    read_file_filled, read_loaded_segments,
+    read_file_filled, read_loaded_segments, read_needed_names,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -118,6 +118,9 @@ pub(crate) struct FileTableSearch {
     /// nowhere else. `None` while the search rests.
     data: Option<Vec<(Part, LoaderFilledSpan)>>,
     facts: ElfExportFacts,
+    /// The `DT_NEEDED` sonames of the file, for table entries that lead
+    /// into another library: a hint, never hooked. Empty when unreadable.
+    needed: Vec<String>,
     /// The numbers of the functions that the file exports, by address.
     own_names: BTreeMap<u64, Vec<usize>>,
     module: ScannedModule,
@@ -234,7 +237,7 @@ impl TableSource for FileTables<'_> {
                 if p11scope_file_functions::getter_kind(name).is_some() {
                     self.left_to_a_process.entry(table).or_insert(number);
                 }
-                Field::InAnotherLibrary
+                Field::InAnotherLibrary(self.search.needed.clone())
             }
             Some(FilledBy::DataOfAnotherFile) => Field::NotCode,
             // Without this word the table would be the shorter one, or none.
@@ -312,6 +315,23 @@ impl FileTableSearch {
         wanted.sort_unstable();
         wanted.dedup();
         let facts = provider_facts_for(file, key, &wanted, &mut step_budget()).map_err(|_| None)?;
+        // The sonames a forwarded table entry may live under. Silent on
+        // every failure: without them the entry is still told, only not
+        // by library name.
+        let mut budget = step_budget();
+        let needed = read_needed_names(
+            file,
+            crate::discovery::elf_needed::HINT_MAX_NEEDED_NAME_BYTES,
+            &mut |bytes| budget.charge(bytes),
+        )
+        .map(|names| {
+            names
+                .needed
+                .iter()
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
         let exports = (facts.exports.iter())
             .filter(|(name, _)| hooks.abi(name).is_some())
             .map(|(name, _)| name.clone())
@@ -354,6 +374,7 @@ impl FileTableSearch {
             parts,
             data: Some(data),
             facts,
+            needed,
             own_names,
             module,
             for_interfaces: false,
@@ -494,7 +515,14 @@ impl FileTableSearch {
             let last = part.start + (to - overlap) as u64;
             for table in tables {
                 let open = left_to_a_process.get(&table.address);
-                if open.is_some_and(|field| *field < table.decoded_slot_count()) {
+                // A table only a process can prove is left to one: keeping
+                // it would hook its functions for counting before their
+                // mechanisms are shown. A table with no function in this
+                // file hooks nothing, so it is kept and its foreign
+                // functions are told, with the libraries they lead into.
+                if open.is_some_and(|field| *field < table.decoded_slot_count())
+                    && !table.entries.is_empty()
+                {
                     continue;
                 }
                 let inside = |known: &ScannedTable| {

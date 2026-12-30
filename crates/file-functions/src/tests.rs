@@ -55,7 +55,7 @@ impl TableSource for Words {
         match value & 0xf000 {
             _ if value == 0 => Field::Empty,
             FUNCTION => Field::Here(value),
-            ELSEWHERE => Field::InAnotherLibrary,
+            ELSEWHERE => Field::InAnotherLibrary(Vec::new()),
             UNKNOWN => Field::NotKnown,
             _ => Field::NotCode,
         }
@@ -173,17 +173,27 @@ fn a_function_of_another_library_spoils_no_table() {
         for (number, it) in told.fields.iter().enumerate() {
             let here = Field::Here(FUNCTION + number as u64);
             let expected = if number == field {
-                Field::InAnotherLibrary
+                Field::InAnotherLibrary(Vec::new())
             } else {
                 here
             };
             assert_eq!(*it, expected);
         }
     }
-    // Nothing of it can be hooked here.
+    // A table that leads wholly into another library is still a table:
+    // every field is told, but nothing of it can be hooked here.
     let mut words = vec![ELSEWHERE; 69];
     words[0] = 0x2802;
-    assert_eq!(read(&words, FoundBy::Search), None);
+    let told = read(&words, FoundBy::Search).unwrap();
+    assert!(told.complete);
+    assert_eq!(told.fields.len(), 68);
+    assert!(
+        told.fields
+            .iter()
+            .all(|field| matches!(field, Field::InAnotherLibrary(_))),
+        "{:?}",
+        told.fields
+    );
 }
 
 #[test]

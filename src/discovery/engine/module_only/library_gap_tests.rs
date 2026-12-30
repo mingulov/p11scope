@@ -258,6 +258,68 @@ fn a_staged_file_that_appears_later_is_hooked_while_scanning() {
     }
 }
 
+/// A listed library whose static table lives in another library: the
+/// first (libsecond) holds the bodies, the second (libmade) holds the
+/// table that points at them, like `tests/fixtures/module-only`.
+fn forward_library(dir: &std::path::Path) -> (PathBuf, PathBuf) {
+    let fixture = std::path::Path::new("tests/fixtures/module-only/provider.c");
+    let second = dir.join("libsecond.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-DBACKEND", "-Wl,-soname,libsecond.so", "-o"])
+        .arg(&second)
+        .arg(fixture)
+        .status()
+        .expect("run cc");
+    assert!(built.success(), "cc failed for libsecond");
+    let made = dir.join("libmade.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-DEXPORT_GFL", "-DFORWARD", "-o"])
+        .arg(&made)
+        .arg(fixture)
+        .arg(format!("-L{}", dir.display()))
+        .arg("-lsecond")
+        .arg("-Wl,-rpath,$ORIGIN")
+        .status()
+        .expect("run cc");
+    assert!(built.success(), "cc failed for libmade");
+    (made, second)
+}
+
+/// When a listed file's table leads into a library that is not listed,
+/// only the listed file is hooked, and the report names that library.
+#[test]
+fn a_table_that_leads_into_another_library_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (made, _second) = forward_library(dir.path());
+    let engine = module_only_capture(std::slice::from_ref(&made));
+    let names: BTreeSet<&str> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .flat_map(|slot| slot.names.iter().map(String::as_str))
+        .collect();
+    assert!(
+        names.contains("C_GetFunctionList"),
+        "the getter in the listed file hooks: {names:?}"
+    );
+    let [profile, metrics, trace] =
+        crate::run::physical_gap_public_evidence_for_test(&engine).map(|evidence| {
+            evidence["modules_skipped"]
+                .as_array()
+                .expect("modules_skipped")
+                .iter()
+                .map(|row| row.to_string())
+                .collect::<Vec<_>>()
+        });
+    assert_eq!(profile, metrics);
+    assert_eq!(profile, trace);
+    assert!(
+        profile.iter().any(|row| row.contains("libsecond.so")),
+        "the report names the other library: {profile:?}"
+    );
+}
+
 /// The engine a `profile --system --module-only` of these files starts with.
 fn module_only_capture(files: &[PathBuf]) -> Engine {
     let args = crate::cli::CaptureArgs {

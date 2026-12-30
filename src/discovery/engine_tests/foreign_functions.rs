@@ -4,7 +4,7 @@
 //! without its place; a process shows all of the table.
 use super::file_read_tables::{hooks, learned, named_in_advance, rows, scan, system_engine};
 use super::*;
-use crate::discovery::scan::IN_ANOTHER_LIBRARY_REASON;
+use crate::discovery::scan::is_another_library_reason;
 use crate::test_support::half_loaded::HalfLoadable;
 use std::path::Path;
 
@@ -33,7 +33,7 @@ fn told(engine: &Engine, files: &HalfLoadable) -> Told {
     let listed = listed.filter(|(table, _)| ours(table.module()));
     let skips = history.skips.iter();
     let skips = skips.filter(|(skip, _)| ours(skip.module()));
-    let open = |it: &&Skipped| it.reason == IN_ANOTHER_LIBRARY_REASON;
+    let open = |it: &&Skipped| is_another_library_reason(&it.reason);
     let gaps = planned.flat_map(|module| &module.skipped).filter(open);
     Told {
         planned: tables.map(|table| table.entries).collect(),

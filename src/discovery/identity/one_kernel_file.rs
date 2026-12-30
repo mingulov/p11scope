@@ -908,9 +908,13 @@ fn name_objects(pinned: &mut PinnedObjects) -> Rows {
 
 /// With the rows that came up since the last pass.
 fn all_rows(rows: Rows) -> Vec<Skipped> {
+    with_untold(rows).into_values().collect()
+}
+
+fn with_untold(rows: Rows) -> Rows {
     let mut all = with_seen(|seen| std::mem::take(&mut seen.untold));
     all.extend(rows);
-    all.into_values().collect()
+    all
 }
 
 /// Makes one object of the files that are one for the kernel. The object that
@@ -928,6 +932,18 @@ pub fn fold_same_kernel_files(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped
 pub(crate) fn fold_newly_opened(pinned: &mut PinnedObjects) -> (usize, Vec<Skipped>) {
     let (folded, rows) = join(pinned);
     (folded, all_rows(rows))
+}
+
+/// The same, and each row has the digest of the files that it is about.
+pub(crate) fn fold_newly_opened_by_bytes(
+    pinned: &mut PinnedObjects,
+) -> (usize, Vec<(String, Skipped)>) {
+    let (folded, rows) = join(pinned);
+    let rows = with_untold(rows).into_iter();
+    (
+        folded,
+        rows.map(|((sha256, _), row)| (sha256, row)).collect(),
+    )
 }
 
 /// The same for a caller that reports nothing: the next pass has the rows.

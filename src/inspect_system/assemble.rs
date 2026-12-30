@@ -5,6 +5,7 @@
 use super::*;
 
 mod count_manifests;
+mod doubted_files;
 mod observations;
 mod sweep;
 pub(crate) use count_manifests::INVENTORY_GETTER_REFUSAL;
@@ -321,25 +322,20 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
     // equal raw keys with unequal full identity reject the group — the
     // same absorb semantics capture relies on.
     let mut aggregate = PinnedObjects::empty();
-    let mut aggregate_lost = false;
+    let mut programs = doubted_files::DoubtedPrograms::default();
     for member in &mut collection.members {
         let pins = std::mem::replace(&mut member.pins, PinnedObjects::empty());
-        let losses = aggregate.absorb(pins);
-        aggregate_lost |= !losses.is_empty();
-        if !losses.is_empty() {
-            member.complete_scan = None;
-        }
-        for skip in losses {
+        programs.note_files(member.pid, &pins);
+        for skip in aggregate.absorb(pins) {
+            programs.doubt(member.pid);
             member.gaps.push(PidGap::member(member.pid, skip));
         }
     }
-    let overlay_lost = fold_newly_opened(&mut aggregate).1;
-    if aggregate_lost || !overlay_lost.is_empty() {
-        for member in &mut collection.members {
-            member.complete_scan = None;
-        }
+    let mut bind_gaps: Vec<PidGap> = Vec::new();
+    for (sha256, skip) in fold_newly_opened_by_bytes(&mut aggregate).1 {
+        programs.doubt_files(&sha256);
+        bind_gaps.push(PidGap::scope(skip));
     }
-    let mut bind_gaps: Vec<PidGap> = overlay_lost.into_iter().map(PidGap::scope).collect();
 
     // Bind each module on its own so every loss attributes to the pid
     // whose scan produced it. Binding is per-module independent (the
@@ -355,6 +351,7 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
             let (mut bound, lost) =
                 bind_scanned_modules_strict(std::slice::from_ref(module), &mut aggregate);
             for skip in &lost {
+                programs.doubt(member.pid);
                 bind_gaps.push(PidGap::member(member.pid, skip.clone()));
             }
             match bound.pop() {
@@ -368,16 +365,12 @@ pub(super) fn bind_collection(collection: &mut Collection) -> Bound {
             }
         }
     }
-    let affected: BTreeSet<u32> = bind_gaps.iter().filter_map(|gap| gap.pid).collect();
-    let global_loss = collection.cap_hit
-        || collection.proc_list_failed
-        || !collection.scope_gaps.is_empty()
-        || bind_gaps.iter().any(|gap| gap.pid.is_none());
-    for member in &mut collection.members {
-        if global_loss || affected.contains(&member.pid) {
-            member.complete_scan = None;
+    if collection.cap_hit || collection.proc_list_failed || !collection.scope_gaps.is_empty() {
+        for member in &collection.members {
+            programs.doubt(member.pid);
         }
     }
+    programs.withdraw_scans(&mut collection.members);
     Bound {
         aggregate,
         reconciled,

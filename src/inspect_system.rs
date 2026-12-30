@@ -38,7 +38,7 @@ use crate::discovery::handle_table::{DeferredReason, HandleTable};
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::{
     ExaminedObject, PinnedObjectId, PinnedObjects, ReconciledModule, bind_scanned_modules_strict,
-    fold_newly_opened, pin_count_manifest_objects_in_views_with_prior_and_table,
+    fold_newly_opened_by_bytes, pin_count_manifest_objects_in_views_with_prior_and_table,
     pin_scanned_view_objects_with_table,
 };
 use crate::discovery::kernel_identity::{EXAMINED_ANCHOR_CAP, ExaminedCustody};

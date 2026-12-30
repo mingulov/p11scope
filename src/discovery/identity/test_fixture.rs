@@ -221,7 +221,11 @@ pub(crate) fn large_owned_object() -> &'static Path {
 /// mapped identity), keyed by the fixture's own maps key so pinning it
 /// exercises the real open/identity path.
 pub(crate) fn small_owned_module(view: &ProcessView) -> ScannedModule {
-    let path = small_owned_object();
+    owned_module_at(view, small_owned_object())
+}
+
+/// The library file at `path` as a scan of `view` finds it.
+pub(crate) fn owned_module_at(view: &ProcessView, path: &Path) -> ScannedModule {
     let file = open_object(path).unwrap();
     let mapping = mapping_file_key(&file).unwrap();
     let key = ObjectKey {

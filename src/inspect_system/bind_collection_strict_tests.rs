@@ -164,6 +164,83 @@ fn bind_collection_refuses_uncorroborated_non_entry_offsets() {
     );
 }
 
+/// Programs 1, 2 and 3, each with a library of its own in `folder`. The bytes of
+/// `libraries` make the files different ones or copies.
+fn three_programs(folder: &std::path::Path, libraries: [&str; 3]) -> Collection {
+    let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
+    let programs = (1..).zip(libraries).map(|(pid, bytes)| {
+        let path = folder.join(format!("{pid}.so"));
+        let mut library = std::fs::read(test_fixture::small_owned_object()).unwrap();
+        library.extend(bytes.bytes());
+        std::fs::write(&path, library).unwrap();
+        let module = test_fixture::owned_module_at(&view, &path);
+        let mut budget = CaptureWorkBudget::default();
+        let modules = std::slice::from_ref(&module);
+        let (pins, skipped) = pin_scanned_view_objects(&view, modules, &mut budget).unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        collection_with(pid, module.view, module, pins)
+    });
+    let join = |mut all: Collection, one: Collection| {
+        all.members.extend(one.members);
+        all
+    };
+    programs.reduce(join).unwrap()
+}
+
+/// The programs whose scans are still taken for complete.
+fn completely_read(collection: &Collection) -> Vec<u32> {
+    let members = collection.members.iter();
+    let whole = members.filter(|member| member.complete_scan.is_some());
+    whole.map(|member| member.pid).collect()
+}
+
+/// Somebody opens a library for writing after its program was read and before the
+/// files of all programs are put together. That says nothing about the other
+/// programs: their scans stay complete, or `inventory` could not tell any more
+/// whose calls it counts. In a process of its own, because leases are switched on
+/// for all of it.
+#[test]
+fn a_library_open_for_writing_costs_no_other_program_its_scan() {
+    const TEST: &str = "inspect_system::bind_collection_strict_tests::a_library_open_for_writing_costs_no_other_program_its_scan";
+    if !crate::test_support::isolation::enter(TEST, "a-writer-costs-no-other-program") {
+        return;
+    }
+    p11scope_providers::guard::set_up(true, |_| {});
+    let folder = tempfile::tempdir().unwrap();
+    let mut collection = three_programs(folder.path(), ["before", "written", "after"]);
+    let write = std::fs::OpenOptions::new().write(true).clone();
+    let _writer = write.open(folder.path().join("2.so")).unwrap();
+
+    let bound = bind_collection(&mut collection);
+
+    let named: BTreeSet<_> = bound.bind_gaps.iter().map(|gap| gap.pid).collect();
+    assert_eq!(named, [Some(2)].into(), "{:?}", bound.bind_gaps);
+    assert_eq!(completely_read(&collection), [1, 3]);
+}
+
+/// The kernel does not say whether two files with the same bytes are one. Only the
+/// programs that use one of the two lose their scans.
+#[test]
+fn two_files_that_may_be_one_cost_only_their_programs_the_scan() {
+    use crate::discovery::identity::{
+        ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let mut collection = three_programs(folder.path(), ["copy", "other", "copy"]);
+    for member in &mut collection.members {
+        let_files_be_on_an_overlay_for_test(&mut member.pins);
+    }
+    let copy = collection.members[0].pins.pinned().next().unwrap();
+    let copy = copy.sha256.to_string().leak();
+    let_kernel_say_for_test(ScriptedAnswer::Unavailable(copy));
+
+    let bound = bind_collection(&mut collection);
+
+    let gaps = &bound.bind_gaps;
+    assert!(gaps.len() == 1 && gaps[0].pid.is_none(), "{gaps:?}");
+    assert_eq!(completely_read(&collection), [2]);
+}
+
 #[test]
 fn bind_collection_binds_corroborated_tables_without_entry_proof() {
     let (mut module, pins, object, executable) = pinned_fixture();

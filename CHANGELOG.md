@@ -190,6 +190,11 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory` goes on counting the calls of a library that is a container's own
   copy after a `chmod` or `touch` of it. Before, they could be left out until
   the capture ended.
+- `inventory` keeps the calls of every other program in its row when one library
+  could not be looked at for a moment, such as one that is being written, or when
+  the kernel cannot say whether two files are one. Before, the later calls of all
+  programs could be left out of their rows ("the current physical owner is not
+  proven").
 - Kernel threads that end during a capture are never counted as programs that
   nobody read.
 - `profile` names the library whose changed copy a program used before the copy

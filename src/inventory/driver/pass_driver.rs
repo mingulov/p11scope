@@ -607,6 +607,11 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         self.coordinator.enter_terminal_phase();
         // The final commit publishes the programs that nobody read.
         self.coordinator.note_unseen_programs();
+        // With keys recorded, a program that was never confirmed may have
+        // some missing, so its row stays a gap.
+        if self.seat.lane().is_none() {
+            self.coordinator.note_counted_delays();
+        }
         // A scan seal that never seated would otherwise misread as
         // "needs --manifest": disclose the terminal state here for
         // native runs (the scan-only finish covers runs with no lane).

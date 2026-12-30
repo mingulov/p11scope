@@ -345,6 +345,7 @@ pub(super) enum Mutation {
     /// settle (the coordinator Finish arm); a repeat finds empty
     /// accumulators and retains nothing.
     DiscloseSettledAggregates,
+    NoteCountedDelays,
     RecordAggregatedShed {
         /// One stage's shed interests for an aggregated shed subject:
         /// summed into the (subject, class) accumulator at apply

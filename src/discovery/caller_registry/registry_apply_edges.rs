@@ -38,6 +38,11 @@ impl WitnessCounts {
     }
 
     /// A witness row named no module.
+    /// Whether every decided witness row went to a library.
+    pub(super) fn all_placed(&self) -> bool {
+        self.witness_placement.ambiguous == 0 && self.witness_placement.unresolved == 0
+    }
+
     pub(crate) fn note_unresolved(&mut self) {
         self.witness_placement.unresolved += 1;
     }

@@ -757,7 +757,7 @@ fn cgroup_native_owner_migration_during_provider_retention_refuses_activation() 
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a permitless member refuses by name: {:?}",
@@ -804,7 +804,7 @@ fn cgroup_native_owner_migration_during_provider_retention_refuses_activation() 
     );
     assert!(
         dying.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a dead member refuses by name: {:?}",

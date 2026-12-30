@@ -402,6 +402,12 @@ pub(crate) struct EdgeCoverage {
 }
 
 impl EdgeCoverage {
+    /// Whether the count is not a lower bound: nothing was lost, and no
+    /// call was seen before its program was admitted.
+    pub(super) fn counted_every_call(&self) -> bool {
+        !self.lossy && !self.use_before_admission
+    }
+
     pub(super) fn lossy(&self) -> bool {
         self.lossy
     }

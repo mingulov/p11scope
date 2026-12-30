@@ -65,14 +65,14 @@ impl NativeOwners {
 }
 
 /// The scoped native activation refusal subject.
-pub(crate) const ACTIVATION_REFUSED_SUBJECT: &str = "native owner activation refused";
+pub(crate) const ACTIVATION_REFUSED_SUBJECT: &str = "program not confirmed by the kernel";
 
 /// The retry-by-design scoped activation refusals: the caller stays
 /// scan-pinned (counts keep running) and stages again from fresh proof
 /// on a later pass. Each is a loss row while it is pending; once the
-/// same caller incarnation commits its native owner, the row becomes a
-/// typed note — a delay, nothing missed. A caller that never recovers
-/// keeps the loss row.
+/// same caller incarnation commits its native owner, or at the end of the
+/// capture when each of its libraries has counted calls, the row becomes a
+/// typed note — nothing missed. Otherwise the loss row stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActivationDelay {
     /// The one-commit-per-transaction gate deferred this member.
@@ -87,10 +87,10 @@ impl ActivationDelay {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::Deferred => {
-                "only one native owner activation per transaction; the staged owner is deferred to a later pass; scan-pinned fallback retained"
+                "p11scope asks the kernel to confirm one program per pass, so this one was deferred to a later pass; only calls matched to it are counted"
             }
             Self::Unsettled => {
-                "no settled expected native image for this caller in the acquisition domain; scan-pinned fallback retained"
+                "the kernel did not confirm which program this is, so only calls matched to it are counted"
             }
         }
     }

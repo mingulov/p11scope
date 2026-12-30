@@ -88,7 +88,7 @@ fn cgroup_native_owner_missed_rollback_after_failed_activation_retires_caller() 
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("staged owner activation failed")
         }),
         "the activation failure reports by name"
@@ -213,7 +213,7 @@ fn cgroup_native_owner_missed_rollback_after_failed_activation_retires_caller() 
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(caller)
                 && gap.pid == Some(pid)
                 && gap.reason.contains("rollback missed")
@@ -222,7 +222,7 @@ fn cgroup_native_owner_missed_rollback_after_failed_activation_retires_caller() 
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(caller)
                 && gap.reason.contains("retired with its evidence")
         }),

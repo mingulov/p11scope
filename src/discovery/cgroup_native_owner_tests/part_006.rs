@@ -191,7 +191,7 @@ fn cgroup_native_owner_gap_reasons_carry_no_ticket_or_image_values() {
         UNAVAILABLE_SUBJECT,
         REFRESH_REFUSED_SUBJECT,
         SUSPENDED_SUBJECT,
-        "native owner activation refused",
+        "program not confirmed by the kernel",
         "engine tail revision failed",
     ];
     let gaps = scene.coordinator.registry().gaps();

@@ -769,19 +769,20 @@ CG_AUTHORITY = declare("cgroup.authority", "each member caller ends native_exact
 CG_EDGE = declare("cgroup.owned-edge", "each member has exactly its one owned edge")
 CG_EXACT = declare("cgroup.exact-count", "each owned edge is counted exactly at what the member drove")
 
-ACTIVATION = "native owner activation refused"
+ACTIVATION = "program not confirmed by the kernel"
 UNPROVEN = "original_file_unproven: kernel witness unavailable"
 DEADLINE = "cgroup collection deadline reached"
 RETAINED = "the final-sample permit was not granted; prior owner facts retained"
-DEFERRED_REASON = ("only one native owner activation per transaction; the staged owner is deferred to a "
-                   "later pass; scan-pinned fallback retained")
-SETTLE_REASON = ("no settled expected native image for this caller in the acquisition domain; "
-                 "scan-pinned fallback retained")
+DEFERRED_REASON = ("p11scope asks the kernel to confirm one program per pass, so this one was deferred "
+                   "to a later pass; only calls matched to it are counted")
+SETTLE_REASON = ("the kernel did not confirm which program this is, so only calls matched to it "
+                 "are counted")
 ACTIVATION_REFUSALS = {DEFERRED_REASON: "deferred activation never recovered",
                        SETTLE_REASON: "native activation never recovered"}
 # The producer's typed resolution (src/discovery/inventory_coordinator.rs
 # ActivationDelay): once the same caller incarnation commits its native
-# owner, its delay row is a note of this kind with this exact reason.
+# owner, or its calls are counted all the same, its delay row is a note of
+# this kind with this exact reason.
 NOTE_REASONS = {"activation_deferred": DEFERRED_REASON, "activation_unsettled": SETTLE_REASON}
 PREP_SUBJECT = "cgroup provider preparation incomplete"
 # Only the observed reason qualifies: the interrupted provider-input

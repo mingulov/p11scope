@@ -427,6 +427,7 @@ impl CallerRegistry {
                 limit,
             } => self.push_aggregated_exhaustion(deferrals, max_attempted, limit),
             Mutation::DiscloseSettledAggregates => self.disclose_settled_aggregates(),
+            Mutation::NoteCountedDelays => self.apply_counted_delays(),
             Mutation::RecordAggregatedShed {
                 subject,
                 total,

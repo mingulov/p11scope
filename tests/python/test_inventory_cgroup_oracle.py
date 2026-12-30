@@ -46,13 +46,13 @@ PIN = {"dev": [0, 46], "ino": 153887,
        "sha256": "611254bf118e3c4ef0f3ef3dd25667d984202ef10055b7d6d5da20d60898c5a5"}
 UNPROVEN = ("original_file_unproven: kernel witness unavailable: "
             "scoped collection deactivates the kernel proof")
-NATIVE = ("no settled expected native image for this caller in the "
-          "acquisition domain; scan-pinned fallback retained")
+NATIVE = ("the kernel did not confirm which program this is, so only calls matched to "
+          "it are counted")
 REFRESH_RETAINED = ("the final-sample permit was not granted; "
                     "prior owner facts retained")
 REFRESH_MEMBER_LOST = "the final-sample permit was not granted"
-DEFERRED = ("only one native owner activation per transaction; the staged "
-            "owner is deferred to a later pass; scan-pinned fallback retained")
+DEFERRED = ("p11scope asks the kernel to confirm one program per pass, so this one was "
+            "deferred to a later pass; only calls matched to it are counted")
 DEADLINE = "cgroup collection deadline reached"
 PREP_INPUT_INTERRUPTED = "cgroup provider input comparison interrupted"
 # The other seven preparation reasons the producer files under the
@@ -86,7 +86,7 @@ DEADLINE_SUBJECT = "cgroup scope transaction incomplete"
 UNBOUND_SUBJECT = "used by an unidentified caller image"
 UNBOUND_FIRST = "no live caller incarnation held the tgid when the row was read"
 UNBOUND_FIRST_EXITED = "the pinned caller exited before its cookie could be queried"
-ACTIVATION = "native owner activation refused"
+ACTIVATION = "program not confirmed by the kernel"
 FUNCTIONS = ["C_GenerateRandom", "C_DigestInit", "C_Digest",
              "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"]
 ITERS = 250
@@ -178,7 +178,7 @@ def activation_note(caller, pid, *, kind="activation_unsettled", reason=None,
     if reason is None:
         reason = NATIVE if kind == "activation_unsettled" else DEFERRED
     return {"kind": kind, "caller": caller, "module": None, "pid": pid,
-            "reason": reason, "subject": "native owner activation refused",
+            "reason": reason, "subject": "program not confirmed by the kernel",
             "repeats": repeats}
 
 

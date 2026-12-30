@@ -41,8 +41,8 @@ fn cgroup_native_owner_same_binary_exec_refuses_activation() {
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
-                && gap.reason.contains("expected native image")
+            gap.subject == "program not confirmed by the kernel"
+                && gap.reason.contains("did not confirm which program")
         }),
         "an ended image refuses by name: {:?}",
         scene
@@ -211,8 +211,8 @@ fn cgroup_native_owner_finished_domain_refuses_activation() {
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
-                && gap.reason.contains("expected native image")
+            gap.subject == "program not confirmed by the kernel"
+                && gap.reason.contains("did not confirm which program")
         }),
         "a finished domain refuses by name: {:?}",
         scene
@@ -241,7 +241,7 @@ fn cgroup_native_owner_finished_domain_refuses_activation() {
     );
     assert!(
         failed.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("observation unavailable")
         }),
         "a failed observation refuses by name: {:?}",
@@ -397,7 +397,7 @@ fn cgroup_native_owner_reused_generation_never_inherits_native_image() {
     );
     assert!(
         scene.coordinator.registry().gaps().iter().all(|gap| {
-            gap.subject != "native owner activation refused" || gap.pid != Some(successor_pid)
+            gap.subject != "program not confirmed by the kernel" || gap.pid != Some(successor_pid)
         }),
         "a fresh pid is not a candidate: no refusal spam, silence is honest"
     );
@@ -411,9 +411,9 @@ fn cgroup_native_owner_reused_generation_never_inherits_native_image() {
     assert_eq!(scene.coordinator.owner_of(successor_caller), None);
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.pid == Some(successor_pid)
-                && gap.reason.contains("expected native image")
+                && gap.reason.contains("did not confirm which program")
         }),
         "the unsettled successor refuses by name: {:?}",
         scene

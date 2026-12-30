@@ -49,6 +49,11 @@ versioned separately and are opaque, exact dispatch keys.
   running program whose libraries cannot be read at the end is named too, in all
   commands. Because of this, `--system` and `--cgroup` reports are partial more
   often: a short helper program is enough.
+- `inventory --cgroup` was partial for healthy programs with the row "native
+  owner activation refused", although all their calls were counted. It is now a
+  note when no call can have been lost by it: every library of the program has
+  counted all its calls, none was matched to no program, and no keys are
+  recorded. Otherwise the row reads "program not confirmed by the kernel".
 - A manifest could put a hook in the middle of an instruction, which ended the
   watched program. A place from a manifest now gets a hook only where the file
   exports that name or a function starts, as the places that p11scope reads

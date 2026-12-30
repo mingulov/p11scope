@@ -219,6 +219,25 @@ impl GapLog {
         }
     }
 
+    fn note_delays(&mut self, counted: impl Fn(CallerId) -> bool) {
+        use crate::discovery::engine::inventory_coordinator::{
+            ACTIVATION_REFUSED_SUBJECT, ActivationDelay,
+        };
+        for (gap, class) in self.gaps.iter().zip(&mut self.gap_classes) {
+            if *class != GapClass::Loss || gap.subject != ACTIVATION_REFUSED_SUBJECT {
+                continue;
+            }
+            let delay = ActivationDelay::ALL
+                .into_iter()
+                .find(|delay| delay.reason() == gap.reason);
+            if let Some(delay) = delay
+                && gap.caller.is_some_and(&counted)
+            {
+                *class = GapClass::Note(delay.note());
+            }
+        }
+    }
+
     /// Why an edge without a watch or a feed is unknown.
     pub(crate) fn uncovered_reason(&self) -> UnknownReason {
         self.uncovered_reason.clone()
@@ -313,6 +332,38 @@ impl CallerRegistry {
             gap,
             kind,
             terminal,
+        });
+    }
+
+    /// Stage, at the end of a capture that records no keys, the notes for the
+    /// programs that the kernel never confirmed and that lost no call by it.
+    pub(crate) fn note_counted_delays(&mut self) {
+        self.intake.stage(Mutation::NoteCountedDelays);
+    }
+
+    /// A call that was not matched to its program stands in the report by its
+    /// own row: an unmatched witness row of a library as "unidentified use"
+    /// with its number, one that several or no libraries claim as a gap. The
+    /// delay is a note only when there is no such row: every library of the
+    /// program has counted calls that are all of its calls, none of them has
+    /// unmatched use, and no witness row of the run went without a library.
+    /// In every other case p11scope cannot tell, and the row stays a gap.
+    pub(super) fn apply_counted_delays(&mut self) {
+        let all_placed = self.witness.all_placed();
+        let records = &self.records;
+        self.gap_log.note_delays(|caller| {
+            let mut edges = records
+                .edges()
+                .filter(|edge| edge.caller == caller)
+                .peekable();
+            all_placed
+                && edges.peek().is_some()
+                && edges.all(|edge| {
+                    edge.entry_count > 0
+                        && edge.coverage.counted_every_call()
+                        && (records.module(edge.module))
+                            .is_some_and(|module| module.unbound_use.is_none())
+                })
         });
     }
 
@@ -453,6 +504,7 @@ impl CallerRegistry {
                     | Mutation::RecordAggregatedUnrouted { .. }
                     | Mutation::RecordAggregatedExhaustion { .. }
                     | Mutation::DiscloseSettledAggregates
+                    | Mutation::NoteCountedDelays
                     | Mutation::RecordAggregatedShed { .. } => false,
                 }
             })

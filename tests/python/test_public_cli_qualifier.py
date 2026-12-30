@@ -80,8 +80,8 @@ def stamp(tmp, cell):
 MODPATH = "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so"
 UNPROVEN = "original_file_unproven: kernel witness unavailable"
 UNPROVEN_DIAGNOSED = UNPROVEN + ": kernel identity self-test failed at stage 'scope-write'"
-NATIVE = ("no settled expected native image for this caller in the "
-          "acquisition domain; scan-pinned fallback retained")
+NATIVE = ("the kernel did not confirm which program this is, so only calls matched to "
+          "it are counted")
 
 
 PUBLISHED_PIN = {"dev": [8, 1], "ino": 42, "sha256": "ab" * 32}
@@ -148,12 +148,12 @@ def overlay_report():
             {"caller": "c0", "module": None, "pid": 100,
              "reason": UNPROVEN_DIAGNOSED, "subject": MODPATH, "repeats": 12},
             {"caller": "c0", "module": None, "pid": 100,
-             "reason": NATIVE, "subject": "native owner activation refused",
+             "reason": NATIVE, "subject": "program not confirmed by the kernel",
              "repeats": 11},
             {"caller": "c1", "module": None, "pid": 101,
              "reason": UNPROVEN, "subject": MODPATH, "repeats": 10},
             {"caller": "c1", "module": None, "pid": 101,
-             "reason": NATIVE, "subject": "native owner activation refused",
+             "reason": NATIVE, "subject": "program not confirmed by the kernel",
              "repeats": 9},
         ],
         **producer_counters(),
@@ -186,10 +186,10 @@ def overlay_published_report():
         "notes": [
             {"kind": "activation_unsettled", "caller": "c0", "module": None,
              "pid": 100, "reason": NATIVE,
-             "subject": "native owner activation refused", "repeats": 11},
+             "subject": "program not confirmed by the kernel", "repeats": 11},
             {"kind": "activation_unsettled", "caller": "c1", "module": None,
              "pid": 101, "reason": NATIVE,
-             "subject": "native owner activation refused", "repeats": 9},
+             "subject": "program not confirmed by the kernel", "repeats": 9},
         ],
         **producer_counters(notes=True),
     }

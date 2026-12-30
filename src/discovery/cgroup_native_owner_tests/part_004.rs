@@ -85,7 +85,7 @@ fn cgroup_native_owner_second_prepared_member_defers_with_first_intact() {
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(late_caller)
                 && gap.pid == Some(late_pid)
                 && gap.reason.contains("deferred to a later pass")
@@ -297,7 +297,7 @@ fn cgroup_native_owner_shared_provider_members_keep_consistent_claims() {
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(late_caller)
                 && gap.pid == Some(late_pid)
                 && gap.reason.contains("deferred to a later pass")
@@ -430,7 +430,7 @@ fn cgroup_native_owner_migration_refusal_publishes_engine_revisions() {
     scene.assert_conserved_physical_use();
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a permitless member refuses by name"
@@ -475,7 +475,7 @@ fn cgroup_native_owner_death_refusal_publishes_engine_revisions() {
     assert_eq!(scene.coordinator.owner_of(caller), None);
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a dead member refuses by name"
@@ -554,7 +554,7 @@ fn cgroup_native_owner_permitted_member_of_incomplete_transaction_releases_witho
     }
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(first_caller)
                 && gap.pid == Some(first_pid)
                 && gap.reason.contains("did not complete")
@@ -570,7 +570,7 @@ fn cgroup_native_owner_permitted_member_of_incomplete_transaction_releases_witho
     );
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.caller == Some(second_caller)
                 && gap.pid == Some(second_pid)
                 && gap.reason.contains("final-sample permit")
@@ -643,7 +643,7 @@ fn cgroup_native_owner_fresh_observation_mismatch_refuses_with_rollback() {
     scene.assert_conserved_physical_use();
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("staged owner scan failed")
                 && gap.reason.contains("Changed")
         }),
@@ -713,7 +713,7 @@ fn cgroup_native_owner_fresh_observation_mismatch_refuses_with_rollback() {
     scene.assert_conserved_physical_use();
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("staged owner activation failed")
                 && gap.reason.contains("Changed")
         }),

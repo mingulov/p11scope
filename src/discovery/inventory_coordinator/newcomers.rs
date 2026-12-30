@@ -348,6 +348,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// At the end of a capture that records no keys: the programs that lost
+    /// no call although the kernel never confirmed them.
+    pub(crate) fn note_counted_delays(&mut self) {
+        self.registry.note_counted_delays();
+    }
+
     /// The report at the end of the capture: lists the scope once more, for
     /// the programs that started after the last pass.
     pub(crate) fn note_unseen_programs(&mut self) -> bool {

@@ -683,7 +683,7 @@ fn cgroup_native_owner_refused_pass_reads_no_provider_metadata_after_final_sampl
     scene.assert_conserved_physical_use();
     assert!(
         scene.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a permitless member refuses by name"
@@ -718,7 +718,7 @@ fn cgroup_native_owner_refused_pass_reads_no_provider_metadata_after_final_sampl
     assert_eq!(dying.coordinator.owner_of(caller), None);
     assert!(
         dying.coordinator.registry().gaps().iter().any(|gap| {
-            gap.subject == "native owner activation refused"
+            gap.subject == "program not confirmed by the kernel"
                 && gap.reason.contains("final-sample permit")
         }),
         "a dead member refuses by name"

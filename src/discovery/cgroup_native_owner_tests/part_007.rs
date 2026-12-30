@@ -371,7 +371,7 @@ fn cgroup_native_owner_moved_sibling_does_not_stop_the_activation_of_the_other()
     assert!(scene.coordinator.owner_of(first_caller).is_some());
     assert_eq!(scene.coordinator.owner_of(second_caller), None);
     let refused: Vec<_> = (scene.coordinator.registry().gaps().iter())
-        .filter(|gap| gap.subject == "native owner activation refused")
+        .filter(|gap| gap.subject == "program not confirmed by the kernel")
         .map(|gap| gap.pid)
         .collect();
     assert_eq!(refused, [Some(second_pid)]);

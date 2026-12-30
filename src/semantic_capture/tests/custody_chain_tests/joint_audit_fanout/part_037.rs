@@ -539,6 +539,42 @@ fn joint_raw_disposition_quiet_and_pending_paths_are_finite() {
         });
 }
 
+/// A batch that was given up seals nothing. Calls of it that wait for their
+/// proof leave with a later batch, so it must not wait for them: it stood still
+/// until the watchdog took the stream away from every program.
+#[test]
+fn joint_raw_disposition_does_not_wait_for_waiting_calls() {
+    use crate::semantics_objects::journal::joint_driver::RawDisposeReason;
+    let mut fixture = CanonicalFanoutScene::prior_sealed();
+    let (target, _) = fixture.replay_target();
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let registry = coordinator.registry_mut();
+    registry.pose_waiting_call_for_test(target.id(), 1_000);
+    assert_eq!(registry.joint_staged_count(&target), Some(1));
+    let raw = fixture.scene.prepare(0);
+    let coordinator = &mut fixture.scene.real.scene.coordinator;
+    let disposed = raw
+        .dispose_without_ingest(
+            coordinator.joint_capture_mut(),
+            &fixture.scene.producers,
+            RawDisposeReason::Empty,
+        )
+        .unwrap_or_else(|(_, reason)| panic!("quiet batch: {reason:?}"));
+    coordinator.dispose_prepared_claims_s1();
+    assert!(coordinator.finish_prepared_semantic_batch(&fixture.scene.real.lane));
+    let frame = coordinator
+        .audit_disposed_quantum(
+            disposed,
+            &fixture.scene.producers,
+            &fixture.attached,
+            &BirthFault,
+        )
+        .unwrap_or_else(|(_, reason)| panic!("quiet batch: {reason:?}"));
+    finish_disposed_negative_frame(&mut fixture, frame, &BirthFault);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert_eq!(registry.joint_staged_count(&target), Some(1), "still waits");
+}
+
 #[test]
 fn joint_raw_disposition_reaches_retained_s1only_history() {
     use crate::semantics_key_use::SealFailureDisposition;

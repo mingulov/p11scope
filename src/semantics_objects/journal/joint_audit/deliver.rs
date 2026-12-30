@@ -137,15 +137,20 @@ impl IngestedJointQuantum {
                     return Ok(QuantumSealProgress::DeliveryReady);
                 }
                 let (registry, owner, _, _) = ports.read();
-                if registry.joint_staged_count(&target) != Some(0) {
+                let Some(waiting) = registry.joint_staged_count(&target) else {
                     diagnosis.note_other();
                     return Ok(QuantumSealProgress::LocalPending);
-                }
+                };
                 // The terminal check is the seal's paid scan (one unit per
                 // staged row and identity from the scan slice, resuming
                 // under an identical stamp); the advance below takes its
                 // own step after it.
+                // Calls that wait for their proof leave with the seal of a
+                // later frame: this one seals nothing.
                 let awaits = loop {
+                    if waiting != 0 {
+                        break true;
+                    }
                     if let Some(awaits) = owner.adapter().awaits_future_terminal_bounded(
                         &mut self.seal_barrier,
                         target.bootstrap(),

@@ -297,9 +297,13 @@ impl CallerRegistry {
     /// charge; disposal pends the release.
     #[cfg(test)]
     pub(crate) fn pose_staged_head_for_test(&mut self, key: &InstanceKey, position: u64) {
-        let Some(id) = self.instance_state.by_key.get(key).copied() else {
-            return;
-        };
+        if let Some(id) = self.instance_state.by_key.get(key).copied() {
+            self.pose_waiting_call_for_test(id, position);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pose_waiting_call_for_test(&mut self, id: RegistryInstanceId, position: u64) {
         let Some(record) = self.instance_state.semantics.get_mut(&id) else {
             return;
         };

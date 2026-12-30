@@ -18,8 +18,10 @@ const LIBRARY_START: &str = "C_Initialize";
 pub(super) struct WaitingCalls {
     calls: VecDeque<StagedCall>,
     doubt: Option<Doubt>,
-    /// This history has taken a call, so it may know a handle.
-    used: bool,
+    /// This history has seen a call, so it may know a handle.
+    seen: bool,
+    /// The first call of this history, if it waits and starts the library.
+    library_start: Option<u64>,
 }
 
 /// A history that ended for good and has no fence yet.
@@ -69,12 +71,15 @@ impl WaitingCalls {
     }
 
     pub(super) fn push_back(&mut self, call: StagedCall) {
+        if !self.seen && call.facts.function == LIBRARY_START {
+            self.library_start = Some(call.position);
+        }
+        self.seen = true;
         self.calls.push_back(call);
     }
 
     /// A seal has this call: what it did to the handles is known.
     pub(super) fn take_proved(&mut self) -> Option<StagedCall> {
-        self.used = true;
         self.calls.pop_front()
     }
 
@@ -95,25 +100,23 @@ impl WaitingCalls {
 
     fn left(&mut self, call: &StagedCall, has_beginning: bool) {
         if !has_beginning {
-            self.judge_lost_beginning(&call.facts, !self.used);
+            let first = self.library_start == Some(call.position);
+            self.judge_lost_beginning(&call.facts, first);
         }
-        self.used = true;
         if let Some(doubt) = &mut self.doubt {
             doubt.calls += 1;
         }
     }
 
-    /// A call without its beginning that did not wait. The waiting ones came
-    /// before it.
+    /// A call without its beginning that did not wait.
     pub(super) fn note_lost_beginning(&mut self, call: &SemanticCall) {
-        let first = !self.used && self.calls.is_empty();
-        self.judge_lost_beginning(call, first);
-        self.used = true;
+        self.judge_lost_beginning(call, !self.seen);
+        self.seen = true;
     }
 
     /// A call of this history was read that does not wait here.
     pub(super) fn note_passed(&mut self, function: &str) {
-        self.used |= function != LIBRARY_START;
+        self.seen |= function != LIBRARY_START;
     }
 
     /// The start of the library ends every handle from before it. That is no
@@ -139,6 +142,7 @@ impl WaitingCalls {
     /// Another history begins: none of its handles is an old one.
     pub(super) fn begin_history(&mut self) {
         self.doubt = None;
-        self.used = false;
+        self.seen = !self.calls.is_empty();
+        self.library_start = None;
     }
 }

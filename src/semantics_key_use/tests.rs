@@ -418,4 +418,28 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
     // begins with it knows none; one that has seen a call may.
     assert!(!in_doubt("C_Initialize", OK));
     assert!(doubt_after(Some("C_OpenSession"), "C_Initialize", OK));
+    // The order of arrival counts, not the order in which they leave.
+    let waited = |arrivals: [&str; 2]| {
+        let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));
+        for (position, function) in (5..).zip(arrivals) {
+            if function != "C_Initialize" {
+                feed.note_direct_reduction(function);
+                continue;
+            }
+            let facts = SemanticCall {
+                function: function.into(),
+                ..SemanticCall::default()
+            };
+            let origin = EffectOrigin {
+                function: function.into(),
+                session: 0,
+                ts_ns: 0,
+            };
+            feed.push_staged_head_for_test(facts, origin, position);
+        }
+        assert!(feed.staged.take_unnamed().is_some());
+        feed.staged.doubt().is_some()
+    };
+    assert!(!waited(["C_Initialize", "C_OpenSession"]));
+    assert!(waited(["C_OpenSession", "C_Initialize"]));
 }

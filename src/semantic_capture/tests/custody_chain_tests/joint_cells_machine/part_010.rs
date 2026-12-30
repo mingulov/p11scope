@@ -61,6 +61,8 @@ fn a_call_in_flight_at_the_start_costs_only_the_key_history_of_its_program() {
 enum EndRead {
     /// Before the first call that starts after the closed batch.
     First,
+    /// Like `First`, and published before the next call starts.
+    Alone,
     /// In the batch of the next calls, behind them.
     Behind,
     /// After the next calls were published.
@@ -197,8 +199,11 @@ impl EarlyCallScene {
     fn course(scope: crate::attach::Scope, in_flight: &[&str], read: EndRead) -> Self {
         let mut scene = Self::new(scope);
         let ends = scene.start_during(in_flight);
-        if read == EndRead::First {
+        if matches!(read, EndRead::First | EndRead::Alone) {
             scene.read(&ends);
+        }
+        if read == EndRead::Alone {
+            scene.publish();
         }
         scene.work();
         if read == EndRead::Behind {
@@ -248,9 +253,16 @@ fn a_call_in_flight_at_the_start_hides_only_what_it_makes() {
             &["C_OpenSession", "C_CreateObject", "C_SignInit"],
             &["C_Initialize"],
         ] {
-            for read in [EndRead::First, EndRead::Behind, EndRead::Later, EndRead::Never] {
+            for read in [
+                EndRead::First,
+                EndRead::Alone,
+                EndRead::Behind,
+                EndRead::Later,
+                EndRead::Never,
+            ] {
                 // Nothing else succeeds before the library has started.
-                if in_flight == ["C_Initialize"] && read != EndRead::First {
+                let before_work = matches!(read, EndRead::First | EndRead::Alone);
+                if in_flight == ["C_Initialize"] && !before_work {
                     continue;
                 }
                 let course = || EarlyCallScene::course(scope.clone(), in_flight, read);
@@ -288,7 +300,12 @@ fn a_call_in_flight_at_the_start_that_frees_handles_ends_the_history_once() {
             "C_Logout",
             "C_DestroyObject",
         ] {
-            for read in [EndRead::First, EndRead::Behind, EndRead::Later] {
+            for read in [
+                EndRead::First,
+                EndRead::Alone,
+                EndRead::Behind,
+                EndRead::Later,
+            ] {
                 let course = || EarlyCallScene::course(scope.clone(), &[name], read);
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(course));
                 let Ok(mut scene) = ran else {

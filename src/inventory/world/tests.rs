@@ -756,34 +756,33 @@ fn a_doubted_program_costs_no_other_program_its_row() {
 }
 
 /// The fifteen courses for one file change: three program shapes times five
-/// moments. `setup` comes first (the scene), `change` is the event.
+/// moments. `setup` comes first (the scene), `change` is the event. Programs
+/// run at the end: ended ones fold their rows away, which would hide whether
+/// each call is in its row or in a gap with its number.
 fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
     const PUBLISH: &str = "p11scope has published";
-    fn fragments(shape: &str) -> (&str, &str, &str, &str) {
+    fn fragments(shape: &str) -> (&str, &str, &str) {
         match shape {
             "one" => (
                 "A starts\nA loads x",
                 "A calls x 3 times",
                 "A calls x 2 times",
-                "A ends",
             ),
             "two" => (
                 "A starts\nA loads x\nB starts\nB loads x",
                 "A calls x 3 times\nB calls x 3 times",
                 "A calls x 2 times\nB calls x 2 times",
-                "A ends\nB ends",
             ),
             _ => (
                 "A starts\nA loads x\nA loads y",
                 "A calls x 3 times\nA calls y 3 times",
                 "A calls x 2 times\nA calls y 2 times",
-                "A ends",
             ),
         }
     }
     let mut courses = Vec::new();
     for shape in ["one", "two", "second-lib"] {
-        let (starts, calls1, calls2, ends) = fragments(shape);
+        let (starts, calls1, calls2) = fragments(shape);
         let line = |words: &[&str]| words.join("\n");
         courses.push((
             format!("{shape}-before-first"),
@@ -798,7 +797,6 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 calls2,
                 PUBLISH,
                 PUBLISH,
-                ends,
             ]),
         ));
         courses.push((
@@ -815,7 +813,6 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 calls2,
                 PUBLISH,
                 PUBLISH,
-                ends,
             ]),
         ));
         courses.push((
@@ -833,7 +830,6 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 calls2,
                 PUBLISH,
                 PUBLISH,
-                ends,
             ]),
         ));
         courses.push((
@@ -851,7 +847,6 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 calls2,
                 PUBLISH,
                 PUBLISH,
-                ends,
             ]),
         ));
         courses.push((

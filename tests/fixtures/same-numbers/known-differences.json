@@ -195,6 +195,8 @@
    "calls at another library": 133}},
   {"provider": "nss", "scene": "plain", "command": "run", "issue": "R75", "reason": "says partial - function list not fully identified although calls and names are right", "numbers": {"complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "shell", "command": "run", "issue": "R75", "reason": "says partial - function list not fully identified although calls and names are right", "numbers": {"complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "fork", "command": "trace-pid", "issue": "R43", "reason": "a child that ends within the 100 ms between two looks is not mentioned", "numbers": {"child programs left out": "no"}, "may": true},
+  {"provider": "softhsm", "scene": "shell", "command": "trace-pid", "issue": "R43", "reason": "a child that ends within the 100 ms between two looks is not mentioned", "numbers": {"child programs left out": "no"}, "may": true},
   {"provider": "softhsm", "scene": "fork", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "threads", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},
   {"provider": "nssfips", "scene": "plain", "command": "inventory-pid", "issue": "R49", "reason": "a program that simply ended leaves the inventory report partial", "numbers": {"complete": "PARTIAL"}},

@@ -395,7 +395,11 @@ fn churn_anchor_and_churners_settle_through_real_binary() {
     };
     let (output, peak) = spawn_with_peak_pumping(&mut cmd, &stderr_log, &mut || {
         condition.pump();
-        let stop = condition.settled_for_stop();
+        // A pass tells its events first and folds ended programs after
+        // that, and a stop ends the folding: only the next pass shows
+        // that the pass which saw the exits has folded them.
+        let stop =
+            condition.settled_for_stop() && condition.last_pass > condition.exit_observing_pass;
         if stop {
             condition.stop_requested = true;
         }

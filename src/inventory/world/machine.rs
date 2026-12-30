@@ -56,6 +56,11 @@ struct Run {
     /// Passes published while it ran, after a look had shown the library in it
     /// and after its last call.
     passes_since: [u32; LIBS as usize],
+    looked_after: [bool; LIBS as usize],
+    /// The start of this program is not recorded yet, and so many looks have
+    /// seen it.
+    unrecorded: bool,
+    looks_unrecorded: u32,
 }
 
 struct Row {
@@ -263,7 +268,11 @@ impl World {
                 known: run.passes_since.map(|passes| passes >= ENOUGH_PASSES),
                 ended: !running.contains(&at),
                 replaced: machine.replaced(at),
-                shown: run.seen,
+                looked_after: run.looked_after,
+                recorded_late: run.looks_unrecorded >= 2,
+                number_reused: machine.runs[..at]
+                    .iter()
+                    .any(|one| one.pid == run.pid && one.start_time != run.start_time),
                 facts: std::array::from_fn(|lib| Facts::of(image, lib)),
             }
         });
@@ -399,9 +408,11 @@ impl Machine {
         };
         let mapped = self.programs.images[self.runs[now].image].mapped;
         let run = &mut self.runs[now];
+        run.looks_unrecorded += u32::from(run.unrecorded && now == before);
         let complete = now == before && !self.cut_short.contains(&who);
         for lib in 0..LIBS as usize {
             run.seen[lib] |= mapped[lib] && now == before;
+            run.looked_after[lib] |= mapped[lib] && now == before;
         }
         Found::Maps {
             mapped,
@@ -443,9 +454,12 @@ impl Machine {
                 }
                 Change::Loading { old, new } => {
                     self.runs_a_program(self.run_of_image[old], new);
+                    self.runs.last_mut().expect("just made").unrecorded = true;
                 }
                 Change::Announced(image) => {
-                    self.announces(self.run_of_image[image]);
+                    let run = self.run_of_image[image];
+                    self.runs[run].unrecorded = false;
+                    self.announces(run);
                 }
                 Change::Ended(image) => {
                     let run = self.runs[self.run_of_image[image]].clone();
@@ -545,6 +559,7 @@ impl Machine {
         self.calls_made += 1;
         let hook = self.hooked[lib];
         self.runs[run].passes_since[lib] = 0;
+        self.runs[run].looked_after[lib] = false;
         self.runs[run].calls[lib].push(Calls {
             at_ns: now_ns(),
             times,

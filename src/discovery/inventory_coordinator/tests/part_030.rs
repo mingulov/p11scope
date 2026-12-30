@@ -490,9 +490,8 @@ fn turnover_during_reconciliation_stamps_each_admission_after_its_validation() {
     scene.scene.source.exec(8, 200, "/bin/driver2");
     let observed: BTreeSet<u32> = [7, 8].into_iter().collect();
     // The detection clock advances mid-sweep: pid 7's successor
-    // stamps 2100, pid 8's 2200. It is read once more after each last look at
-    // the program file.
-    let mut stamps = [2_100, 2_150, 2_200, 2_250].into_iter();
+    // stamps 2100, pid 8's 2200.
+    let mut stamps = [2_100, 2_200].into_iter();
     let events = scene.scene.coordinator.adapter.reconcile_detected(
         &observed,
         &mut |_| ImageAuthority::ScanPinned,

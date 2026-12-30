@@ -7,7 +7,7 @@
 
 use crate::course::LIBS;
 use crate::said::{Calls, Counting, Name, Ran, Row, Said};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,10 +82,12 @@ struct Pair<'a> {
     rows: Vec<&'a Row>,
     /// How often the process started this program.
     starts: usize,
-    /// A look showed the library in a run of it that called.
-    shown: bool,
+    /// A look showed the library in a run of it after its last call.
+    looked_after: bool,
     /// The process went on as another program after a run of it that called.
     replaced: bool,
+    /// The number of its process was that of another one before.
+    number_reused: bool,
 }
 
 impl Pair<'_> {
@@ -106,6 +108,8 @@ struct Judge<'a> {
     /// Each thing that called has its own power of two, so a number told says
     /// which calls it holds.
     numbered: bool,
+    /// The programs that two looks saw before their start was recorded.
+    late: BTreeSet<Name>,
     faults: Vec<Fault>,
 }
 
@@ -116,6 +120,11 @@ pub fn judge(runs: &[Ran], complete: bool, said: &Said) -> Vec<Fault> {
         said,
         pairs: BTreeMap::new(),
         numbered: numbered(runs),
+        late: runs
+            .iter()
+            .filter(|run| run.recorded_late)
+            .filter_map(|run| run.name)
+            .collect(),
         faults: Vec::new(),
     };
     judge.what_was(runs);
@@ -182,6 +191,16 @@ pub fn same(one: &Said, other: &Said) -> Vec<Fault> {
 }
 
 impl<'a> Judge<'a> {
+    /// The cause of calls at `name` that it did not make, when it is a known
+    /// one.
+    fn cause(&self, name: Name) -> &'static str {
+        if self.late.contains(&name) {
+            "; two looks saw it before its start was recorded"
+        } else {
+            ""
+        }
+    }
+
     fn fault(&mut self, kind: Kind, text: String) {
         self.faults.push(Fault { kind, text });
     }
@@ -204,7 +223,8 @@ impl<'a> Judge<'a> {
                 pair.read += run.read[lib];
                 pair.running |= !run.ended;
                 pair.of_ended += if run.ended { run.read[lib] } else { 0 };
-                pair.shown |= run.shown[lib];
+                pair.looked_after |= run.looked_after[lib];
+                pair.number_reused |= run.number_reused;
                 pair.replaced |= run.replaced;
             }
         }
@@ -337,8 +357,11 @@ impl<'a> Judge<'a> {
                 if row.calls & !pair.made() != 0 {
                     faults.push(format!(
                         "program {} (number {}), library {lib}: its row says {}, which holds \
-                         calls that it did not make",
-                        name.program, name.process, row.calls
+                         calls that it did not make{}",
+                        name.program,
+                        name.process,
+                        row.calls,
+                        self.cause(*name)
                     ));
                 }
             }
@@ -434,7 +457,8 @@ impl<'a> Judge<'a> {
                 faults.push((Kind::NotRead, text));
             }
             if told > read {
-                let text = format!("{whose}: made {read} calls, its row says {told}");
+                let cause = self.cause(*name);
+                let text = format!("{whose}: made {read} calls, its row says {told}{cause}");
                 faults.push((Kind::SomeoneElses, text));
             }
             // The row of a program that has ended may be in the sum of those.
@@ -477,17 +501,24 @@ impl<'a> Judge<'a> {
                 format!("its row says {told}")
             };
             // What happened to the program, for the faults that are known.
-            let looked = if pair.shown {
-                "a look showed the library"
+            let looked = if pair.looked_after {
+                "a look showed the library after the calls"
             } else {
-                "no look showed the library"
+                "no look showed the library after the calls"
             };
             let after = if pair.replaced {
                 "the process ran another program after"
             } else {
                 "no other program came after"
             };
-            let text = format!("{whose}: made {read} calls, {says}; {looked}, {after}; {instead}");
+            let number = if pair.number_reused {
+                "the process number was used before"
+            } else {
+                "the process number was new"
+            };
+            let text = format!(
+                "{whose}: made {read} calls, {says}; {looked}, {after}, {number}; {instead}"
+            );
             faults.push((kind, text));
         }
         for (kind, text) in faults {
@@ -513,7 +544,9 @@ impl<'a> Judge<'a> {
                 let (told, made) = (pair.told(), between(0, ended_ns));
                 if told > made {
                     faults.push(format!(
-                        "{whose}: made {made} calls until the counting ended, its row says {told}"
+                        "{whose}: made {made} calls until the counting ended, its row says \
+                         {told}{}",
+                        self.cause(*name)
                     ));
                 }
             }

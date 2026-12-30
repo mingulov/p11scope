@@ -80,8 +80,12 @@ pub struct Ran {
     pub ended: bool,
     /// The process went on as another program.
     pub replaced: bool,
-    /// A look at the programs showed the library in this one while it ran.
-    pub shown: [bool; LIBRARIES],
+    /// A look showed the library in this one after its last call.
+    pub looked_after: [bool; LIBRARIES],
+    /// Two looks saw this program before its start was recorded.
+    pub recorded_late: bool,
+    /// The number of its process was that of another one before.
+    pub number_reused: bool,
     pub facts: [Facts; LIBRARIES],
 }
 

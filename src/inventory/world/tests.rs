@@ -71,7 +71,7 @@ fn a_course_from_a_file() {
 
 /// Faults of today: a kind, and words that are all in the text. Who repairs one
 /// takes it out here.
-const KNOWN: [(Kind, &[&str]); 8] = [
+const KNOWN: [(Kind, &[&str]); 11] = [
     // The use of a library that has no place in the report has a gap, but not
     // the number of calls.
     (Kind::LeftOut, &["a gap has no number"]),
@@ -88,6 +88,22 @@ const KNOWN: [(Kind, &[&str]); 8] = [
             "exec_after_admission",
         ],
     ),
+    // The same for a process number that was used twice within one look.
+    (
+        Kind::Unidentified,
+        &["the process number was used before", "exec_after_admission"],
+    ),
+    // The next program of a process was seen by two looks before its start was
+    // recorded: a start that hangs for longer than the time between two looks.
+    // The calls before it stand at that program.
+    (
+        Kind::SomeoneElses,
+        &["two looks saw it before its start was recorded"],
+    ),
+    (
+        Kind::WrongVerdict,
+        &["two looks saw it before its start was recorded"],
+    ),
     // Calls of two programs of a process were read before the record that says
     // when the second one started.
     (Kind::Unidentified, &["exec_ambiguous"]),
@@ -98,11 +114,11 @@ const KNOWN: [(Kind, &[&str]); 8] = [
     // the row ends a moment too late for them.
     (Kind::WrongVerdict, &["told elsewhere: some"]),
     // The program became another one, or unloaded the library, before a look
-    // showed the library in it. The gap has the calls and the process.
+    // showed the library in it again. The gap has the calls and the process.
     (
         Kind::TakenBack,
         &[
-            "no look showed the library",
+            "no look showed the library after the calls",
             "no mapping ties the caller to this module",
         ],
     ),

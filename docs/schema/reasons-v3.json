@@ -1,0 +1,1129 @@
+{
+  "reasons": [
+    {
+      "name": "NULL_POINTER_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "function name",
+        "unknown"
+      ],
+      "text": "null pointer"
+    },
+    {
+      "name": "ENTRY_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "function name"
+      ],
+      "text": "function entry unavailable"
+    },
+    {
+      "name": "DISCOVERY_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "discovery unavailable"
+    },
+    {
+      "name": "TABLE_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "function table unavailable in file-backed data"
+    },
+    {
+      "name": "SHARED_OVERLAY_UNCERTAINTY",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing"
+    },
+    {
+      "name": "FILE_NOT_PROVEN",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "the kernel could not say whether this is the file that is watched under the same number already; that one stays, and if they are two, calls through this one are missing until that is known"
+    },
+    {
+      "name": "FILE_OTHER_FILE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "another file is watched under the same number already; that one stays, and calls through this one are not counted"
+    },
+    {
+      "name": "FILE_THIRD_FILE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a library and its changed copy are watched under the same number already; calls through a third file are not counted"
+    },
+    {
+      "name": "FILE_FORGED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "two different files with the same bytes have one number; which one a program uses is not known"
+    },
+    {
+      "name": "FILE_OPEN_FOR_WRITING",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a library file is open for writing; calls into it are not counted until it is closed"
+    },
+    {
+      "name": "FILE_STILL_CHANGING",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a library file is changing; it is hooked again once it is read"
+    },
+    {
+      "name": "PHYSICAL_IDENTITY_AMBIGUITY",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "physical identity is ambiguous; the collision group was not attached"
+    },
+    {
+      "name": "STATIC_GAP_INCOMPLETE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "static probe coverage gap incomplete"
+    },
+    {
+      "name": "STATIC_GAP_RECOVERED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "static probes detached and exact pairs reattached"
+    },
+    {
+      "name": "PROCESS_VIEW_CAPACITY_EXHAUSTED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "capture process-view capacity was exhausted; remaining generations were not scanned"
+    },
+    {
+      "name": "DEEP_SCAN_SELECTION_CAPPED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers"
+    },
+    {
+      "name": "LOADER_CONTEXT_CAPACITY_EXHAUSTED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "loader context capacity 256 is exhausted"
+    },
+    {
+      "name": "LOADER_CONTEXT_CHILD_RESERVE",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "loader contexts 249-256 are reserved for the run's own command; a descendant arm past 248 was refused"
+    },
+    {
+      "name": "LOADER_SCAN_LEDGER_EXCEEDED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a deferred loader memory scan exceeded the bounded loader-context ledger"
+    },
+    {
+      "name": "LOADER_ARM_LEDGER_FULL",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "the bounded loader-arm catch-up ledger was full"
+    },
+    {
+      "name": "DISCOVERY_WORK_CEILING_DEFERRED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval"
+    },
+    {
+      "name": "TICK_QUANTUM_DEFERRED",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick"
+    },
+    {
+      "name": "ADMISSION_WINDOW_PENDING",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "tick admission window exhausted; pending new processes were deferred to the next tick"
+    },
+    {
+      "name": "MANIFEST_OBJECT_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "manifest object unavailable"
+    },
+    {
+      "name": "PREARM_OBJECT_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "prearm object unavailable"
+    },
+    {
+      "name": "DISCOVERY_TRANSPORT_UNAVAILABLE",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "discovery transport unavailable"
+    },
+    {
+      "name": "MID_FLIGHT_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "process exited mid-flight"
+    },
+    {
+      "name": "EXIT_RESCAN_PUBLIC_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "process exited during its memory re-scan"
+    },
+    {
+      "name": "EXIT_RESCAN_UNPROVEN_PUBLIC_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "exit not proven at capture end"
+    },
+    {
+      "name": "SCAN_BUDGET_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "scan budget exhausted"
+    },
+    {
+      "name": "LOADER_CONTEXT_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "no unique attached loader context"
+    },
+    {
+      "name": "MAPPINGS_KEPT_CHANGING",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing"
+    },
+    {
+      "name": "LOADER_HOOK_UNSET_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "the hook that finds libraries opened later could not be set"
+    },
+    {
+      "name": "LOADER_ON_OVERLAY_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found"
+    },
+    {
+      "name": "LIST_NOT_SEEN_REASON",
+      "reports": [
+        "metrics"
+      ],
+      "subjects": [
+        "discovery subject"
+      ],
+      "text": "a program got a function list that p11scope did not see; calls of functions that only this list has may be missing"
+    },
+    {
+      "name": "RUN_TREE_SURVIVORS",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "run process tree"
+      ],
+      "text": "process-tree members were still present when the command exited; their calls after the run end are out of scope"
+    },
+    {
+      "name": "RUN_TREE_DEGRADED",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "run process tree"
+      ],
+      "text": "only the started command is observed"
+    },
+    {
+      "name": "RUN_TREE_MEMBERSHIP_UNKNOWN",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "run process tree"
+      ],
+      "text": "handed-back descendants are unknown"
+    },
+    {
+      "name": "LEARNED_FIRST_RUN_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file was learned after its first use; its earlier calls were not observed"
+    },
+    {
+      "name": "LEARNED_OVERFLOW_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "file-learning events were lost; some provider files may not have been learned"
+    },
+    {
+      "name": "LEARNED_CAP_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "file learning reached its 32-file per-capture cap; further provider files were not learned"
+    },
+    {
+      "name": "LEARNED_TABLE_CAP_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "table learning reached its 32-module per-capture cap; further provider tables were not learned"
+    },
+    {
+      "name": "LEARNED_TABLE_UNBOUND_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a learned provider's tables lost their pinned identity; its calls were not observed"
+    },
+    {
+      "name": "LEARNED_TABLE_LATE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported may be missing before that"
+    },
+    {
+      "name": "LEARNED_TABLE_FILE_ONLY_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "no program was seen receiving the function table of a learned provider file; calls through another table than the ones in the file may be missing"
+    },
+    {
+      "name": "LEARNED_TABLE_SEARCH_ENDED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing"
+    },
+    {
+      "name": "LEARNED_TABLE_TOO_MANY_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing"
+    },
+    {
+      "name": "LEARNED_TABLE_CUT_SHORT_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a learned provider file became shorter or unreadable while p11scope searched it for function tables; calls through a table it did not reach may be missing"
+    },
+    {
+      "name": "LEARNED_UNAVAILABLE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "file learning was unavailable; short-lived first loads of new provider files were not learned"
+    },
+    {
+      "name": "LEARNED_REPLACED_DELETED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file was replaced or deleted before staging; it was not learned"
+    },
+    {
+      "name": "LEARNED_UNNAMED_FILE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "the kernel did not say which file a learned provider in a container is; it got no hooks, so its calls are missing"
+    },
+    {
+      "name": "LEARNED_DISABLED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "file learning was disabled by the operator; short-lived first loads of new provider files were not learned"
+    },
+    {
+      "name": "LEARNED_MOUNT_NAMESPACE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "file learning cannot see filesystems outside the observer's mount namespace; provider files opened only there were not learned"
+    },
+    {
+      "name": "LEARNED_UNMARKED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "some filesystems were not marked for file learning, or a re-mark pass was still pending or could not start; short-lived first loads of new provider files opened only there were not learned"
+    },
+    {
+      "name": "LEARNED_UNJOINED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a learned loader note never joined a planned row; its file is listed unattached"
+    },
+    {
+      "name": "LEARNED_NOTE_AMBIGUOUS_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a learned note key names more than one live file; the note is listed without file details"
+    },
+    {
+      "name": "LEARNED_NOTE_UNPINNED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "no live pin remains for a learned note key; the note is listed without file details"
+    },
+    {
+      "name": "LEARNED_PROOF_PAST_RETENTION_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned"
+    },
+    {
+      "name": "LEARNED_PROOF_SCATTERED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned"
+    },
+    {
+      "name": "LEARNED_PROOF_WITNESS_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned"
+    },
+    {
+      "name": "LEARNED_PROOF_REFUSED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file refused examination, so its exports could not be established; it was not learned"
+    },
+    {
+      "name": "LEARNED_PROOF_BUDGET_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace"
+      ],
+      "subjects": [
+        "learned provider file"
+      ],
+      "text": "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned"
+    },
+    {
+      "name": "METRICS_SHORT_LIVED_REASON",
+      "reports": [
+        "metrics"
+      ],
+      "subjects": [
+        "metrics short-lived scope"
+      ],
+      "text": "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)"
+    },
+    {
+      "name": "COVERAGE_RETIRED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "counting probes were retired mid-capture; calls in the retire window were not observed"
+    },
+    {
+      "name": "REWRITTEN_FILE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "a provider file was rewritten during the capture; calls just after the change can be counted under the old file, and calls after its hooks were taken off were not counted until its new bytes were hooked"
+    },
+    {
+      "name": "REWRITTEN_FILE_PAUSE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted"
+    },
+    {
+      "name": "REWRITTEN_FILE_LEFT_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted"
+    },
+    {
+      "name": "UNREAD_FILE_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes"
+    },
+    {
+      "name": "SECOND_COPY_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "counting coverage"
+      ],
+      "text": "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them are missing until it was hooked as well"
+    },
+    {
+      "name": "PAUSE_ARM_FAILED_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the pause arm failed before the first epoch; the owned child ran without pause protection"
+    },
+    {
+      "name": "PAUSE_RELEASE_UNPROVEN_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the release after a failed pause arm could not be proven; the owned child may have waited stopped"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_SEEN_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (a stop was seen on the child); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_UNREAD_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (the state of the child could not be read); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_HOOKS_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (running hooks could not be waited for); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_REMOVAL_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (the key could not be removed); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_KEY_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (the key was missing or unreadable); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "PAUSE_STOP_DOUBT_ARM_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "owned pause"
+      ],
+      "text": "the owned pause was withdrawn without proof that no hook had used it (the result of the arm is not known); the owned child may have been stopped and was resumed"
+    },
+    {
+      "name": "MEMBER_STOP_UNAVAILABLE_REASON",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "run first-map stop"
+      ],
+      "text": "the run first-map stop was unavailable; descendants ran without first-map protection"
+    },
+    {
+      "name": "HANDOFF_REASON_STEP_PROFILE",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "pause arm",
+        "exec handoff",
+        "post-release pause revalidation"
+      ],
+      "text": "the owned startup step failed before the capture loop; the report holds what was captured up to the failure"
+    },
+    {
+      "name": "HANDOFF_REASON_STEP_TRACE",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "pause arm",
+        "exec handoff",
+        "post-release pause revalidation"
+      ],
+      "text": "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure"
+    },
+    {
+      "name": "HANDOFF_REASON_IDENTITY",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "provider identity"
+      ],
+      "text": "the terminal identity recheck failed; provider sameness is unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_TAIL_RETIRE",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "original root tail"
+      ],
+      "text": "the reaped child's tail could not be retired; its events may be missing or double-counted"
+    },
+    {
+      "name": "HANDOFF_REASON_TAIL_CANCELLED",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "original root tail"
+      ],
+      "text": "the reaped child's tail drain was cancelled; its events are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_TAIL_DEADLINE",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "original root tail"
+      ],
+      "text": "the reaped child's tail drain reached its deadline; its events are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_TAIL_DRAIN",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "original root tail"
+      ],
+      "text": "the reaped child's tail drain failed; its events are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_EVENTS_DRAIN",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "events drain"
+      ],
+      "text": "the terminal event drain failed; calls past the failure are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_EVENTS_OPEN",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "events drain"
+      ],
+      "text": "the EVENTS reader could not be opened; calls are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_COUNTER",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "counter collection"
+      ],
+      "text": "the terminal counter read failed; counts are unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_RING_LOSS",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "ring loss report"
+      ],
+      "text": "the ring-loss line could not be emitted; loss is unproven"
+    },
+    {
+      "name": "HANDOFF_REASON_KERNEL",
+      "reports": [
+        "run"
+      ],
+      "subjects": [
+        "kernel evidence"
+      ],
+      "text": "the terminal kernel evidence read failed; loss is unproven"
+    },
+    {
+      "name": "STOPPED_BEFORE_ATTACH_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics"
+      ],
+      "subjects": [
+        "capture start"
+      ],
+      "text": "stopped before the probes were attached; no call was counted"
+    },
+    {
+      "name": "LAST_LOOK_ENDED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics",
+        "inventory"
+      ],
+      "subjects": [
+        "programs that ended, libraries loaded last may be missing"
+      ],
+      "text": "a program ended; a library that it loaded after p11scope's last look is not listed"
+    },
+    {
+      "name": "LAST_LOOK_LOADED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics",
+        "inventory"
+      ],
+      "subjects": [
+        "libraries loaded after the last look"
+      ],
+      "text": "a program loaded a library after p11scope's last look; it is not listed"
+    },
+    {
+      "name": "LAST_LOOK_UNCHECKED_REASON",
+      "reports": [
+        "run",
+        "profile",
+        "trace",
+        "metrics",
+        "inventory"
+      ],
+      "subjects": [
+        "libraries not checked after the last look"
+      ],
+      "text": "p11scope could not check what a running program loaded after its last look"
+    }
+  ]
+}

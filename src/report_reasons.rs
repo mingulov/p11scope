@@ -330,6 +330,20 @@ pub(crate) enum ReportKind {
     Inventory,
 }
 
+#[cfg(test)]
+impl ReportKind {
+    /// The file's word for the kind.
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            ReportKind::Run => "run",
+            ReportKind::Profile => "profile",
+            ReportKind::Trace => "trace",
+            ReportKind::Metrics => "metrics",
+            ReportKind::Inventory => "inventory",
+        }
+    }
+}
+
 /// One reported loss sentence. The variant is the closed identity every
 /// consumer matches on; the sentence itself stays a constant above so filing
 /// sites keep naming it without going through the fold.

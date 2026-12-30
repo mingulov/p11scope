@@ -1,4 +1,3 @@
-
 /// The C5.2 review scenario up to the clean health read: the ring was
 /// last proven drained at 60; a nonleader exec at 150 left a malformed
 /// record that is still in the ring when health reads clean at 200.
@@ -576,6 +575,9 @@ fn a_cheap_measured_link_grows_the_next_links_of_that_object() {
     let mut fixture = SetFixture::new(n);
     let delta = fixture.pass("a.so", n);
     let mut harness = Harness::multi(n, None);
+    // The posed clock, like the neighbours: the measured per-site cost must
+    // not depend on how fast this machine links (red on a slow guest).
+    let _clock = crate::clock::posed::pose();
     let source = Mapped {
         set: &fixture.set,
         mappers: MapperEstimate::System(500),

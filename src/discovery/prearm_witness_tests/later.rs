@@ -338,3 +338,57 @@ fn non_module_only_unproved_module_files_no_gap() {
     finish(&mut engine, &session, false);
     assert_eq!(module_only_unproven_gaps(&engine), vec![]);
 }
+
+/// A program that maps a listed library in a module-only run, where no child
+/// is ever stopped: the run counts as held, so the row names no early use,
+/// but the word is partial unless a proof covers the pre-attach time.
+#[test]
+fn a_program_that_maps_a_listed_library_in_a_module_only_run() {
+    use crate::render::EarlyUse;
+
+    for proven in [false, true] {
+        let (fixture, mut engine, session, _declared) =
+            prearm_mapped_engine_with_declared_stamps(900);
+        engine.inputs.module_only = vec![fixture.provider_path().to_path_buf()];
+        as_pure_prearm(&mut engine);
+        carved_uncorroborated(&mut engine);
+        if proven {
+            // An owned run proves by its pause hold, never by an ordering
+            // verdict: the child stood still across the whole window.
+            let hold = crate::discovery::pause::PauseGateHold {
+                start_ns: Some(50),
+                end_ns: Some(900),
+                continuous: true,
+            };
+            engine.finish_prearm_capture(
+                &session,
+                crate::render::PrearmWatchEnd::ScopeEnd,
+                Some(&std::collections::BTreeSet::new()),
+                &[],
+                Some(5000),
+                &crate::metrics::KernelEvidence::default(),
+                0,
+                Some(hold),
+                true,
+                Some(1000),
+            );
+        } else {
+            finish(&mut engine, &session, true);
+        }
+        let record = watched_prearm_record(&engine);
+        assert_eq!(
+            record.early_use,
+            EarlyUse::Nothing,
+            "proven {proven}: held, so no early-use sentence"
+        );
+        let gaps = module_only_unproven_gaps(&engine);
+        assert_eq!(gaps.is_empty(), proven, "proven {proven}");
+        let mut told = crate::render::tests::evidence();
+        told.discovery = engine.publish.discovery.clone();
+        told.verdict();
+        let word = if proven { "COMPLETE" } else { "PARTIAL" };
+        assert_eq!(told.completeness, word, "proven {proven}");
+        let line = crate::render::early_calls_line(&told);
+        assert!(line.is_none(), "proven {proven}: no early-use sentence");
+    }
+}

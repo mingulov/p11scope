@@ -94,6 +94,7 @@ mod seen_file;
 
 use self::below_overlay::OUT_OF_REACH;
 pub(crate) use self::below_overlay::{LinkCheck, hold_covered_layers};
+pub(crate) use self::covered_layers::prune_covered_layers;
 pub(crate) use self::file_proofs_identity::*;
 pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;

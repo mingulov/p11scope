@@ -21,7 +21,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// So many overlays on one place are looked below.
 const MOST_COVERS: usize = 4;
@@ -36,24 +36,90 @@ pub(super) struct Layer {
     /// The table of mounts with that one alone, at `/`. No other table has it as it is
     /// here, and it can be an overlay with layers of its own.
     pub(super) mount: String,
+    /// The mountpoint of the overlay this layer was taken off from.
+    pub(super) cover: PathBuf,
 }
 
 impl Layer {
-    /// `table` has the mount `on` that the folder was `opened` on, `path` is where.
-    fn new(table: &[u8], on: &[u8], folder: &Path, path: &Path, opened: File) -> Option<Self> {
+    /// `table` has the mount `on` that the folder was `opened` on, `path` is where,
+    /// `cover` is the mountpoint of the overlay taken off.
+    fn new(
+        table: &[u8],
+        on: &[u8],
+        folder: &Path,
+        cover: &Path,
+        path: &Path,
+        opened: File,
+    ) -> Option<Self> {
         let on = rows(table).find(|row| row.mount_id == on)?;
         Some(Self {
             folder: folder.to_owned(),
             opened,
             place: Path::new("/").join(path.strip_prefix(mount_point(&on)).ok()?),
             mount: table_of_one(&on, "/"),
+            cover: cover.to_owned(),
+        })
+    }
+
+    /// The same layer on its own open file, for one search: the shared
+    /// layers can be closed under it. `None` when the file cannot be
+    /// duplicated; that viewpoint is skipped for this search.
+    fn dup(&self) -> Option<Self> {
+        Some(Self {
+            folder: self.folder.clone(),
+            opened: self.opened.try_clone().ok()?,
+            place: self.place.clone(),
+            mount: self.mount.clone(),
+            cover: self.cover.clone(),
         })
     }
 }
 
-pub(super) fn covered_layers() -> &'static [Layer] {
-    static LAYERS: OnceLock<Vec<Layer>> = OnceLock::new();
-    LAYERS.get_or_init(|| open_covered_layers(|| ()))
+static LAYERS: OnceLock<Mutex<Vec<Layer>>> = OnceLock::new();
+
+/// The layers, each on its own open file for one search.
+pub(super) fn covered_layers() -> Vec<Layer> {
+    let layers = LAYERS.get_or_init(|| Mutex::new(open_covered_layers(|| ())));
+    layers
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(Layer::dup)
+        .collect()
+}
+
+/// Close every layer whose overlay is gone: no overlay is mounted where its
+/// cover was. Runs once per pass from the capture loops; reads no mount table.
+pub(crate) fn prune_covered_layers() {
+    let Some(layers) = LAYERS.get() else {
+        return;
+    };
+    let mut layers = layers.lock().unwrap_or_else(PoisonError::into_inner);
+    prune_layers(&mut layers, cover_is_mounted);
+}
+
+fn prune_layers(layers: &mut Vec<Layer>, is_live: impl Fn(&Path) -> bool) {
+    layers.retain(|layer| is_live(&layer.cover));
+}
+
+/// Whether an overlay is still mounted at `cover`: its file system answers as
+/// one. A path that is gone, or another file system there, says its overlay
+/// left; any other error keeps the layer, as before.
+fn cover_is_mounted(cover: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(path) = std::ffi::CString::new(cover.as_os_str().as_bytes()) else {
+        return true;
+    };
+    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: a NUL-terminated path that lives through the call; statfs only reads.
+    if unsafe { libc::statfs(path.as_ptr(), fs.as_mut_ptr()) } != 0 {
+        return !matches!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENOENT | libc::ENOTDIR)
+        );
+    }
+    // SAFETY: statfs answered zero, so it filled the structure.
+    unsafe { fs.assume_init() }.f_type as u64 == OVERLAYFS_SUPER_MAGIC
 }
 
 /// `in_the_copy` runs while a copy without the overlays is there.
@@ -147,7 +213,14 @@ fn open_in_a_clone(table: &[u8], cover: &MountRow<'_>, folder: &Path) -> Option<
     // SAFETY: a fresh descriptor that nobody else owns.
     let clone = unsafe { File::from_raw_fd(clone as i32) };
     let opened = open_folder(&below_overlay::fd_path(&clone).join(inside)).ok()?;
-    Layer::new(table, below.mount_id, folder, &path, opened)
+    Layer::new(
+        table,
+        below.mount_id,
+        folder,
+        &mount_point(cover),
+        &path,
+        opened,
+    )
 }
 
 /// Whether nobody else loses the mount `row` of `table` when it is taken off.
@@ -221,7 +294,14 @@ fn open_in_a_copy(folders: &[PathBuf], in_the_copy: fn()) -> io::Result<Vec<Laye
             let Ok(path) = folder.canonicalize() else {
                 break;
             };
-            opened.extend(Layer::new(&table, row.parent_id, folder, &path, below));
+            opened.extend(Layer::new(
+                &table,
+                row.parent_id,
+                folder,
+                &mount_point(&row),
+                &path,
+                below,
+            ));
         }
     }
     in_the_copy();

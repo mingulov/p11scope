@@ -317,6 +317,7 @@ pub(super) fn close_tick(
     ticks: u64,
     tick_start: Instant,
 ) {
+    crate::discovery::identity::prune_covered_layers();
     collect_sink_drops(stdout, scheduling, last_sink_note, crate::clock::now());
     scheduling.note_longrun_tick(ticks, crate::clock::elapsed(&tick_start));
     scheduling.maybe_sample_resource_periodic();

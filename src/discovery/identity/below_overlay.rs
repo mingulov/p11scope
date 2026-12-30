@@ -160,7 +160,7 @@ fn links_can_be_unsafe() -> bool {
 struct Viewpoint {
     root: PathBuf,
     /// The root is this layer, and nothing else can be found.
-    only: Option<&'static Layer>,
+    only: Option<Layer>,
     table: PathBuf,
     mounts: OnceCell<String>,
 }
@@ -194,9 +194,12 @@ impl Viewpoint {
                 all.push(Self::new(process.join("root"), process.join("mountinfo")));
             }
         }
-        all.extend(covered_layers().iter().map(|layer| Self {
-            only: Some(layer),
-            ..Self::new(fd_path(&layer.opened), own.clone())
+        all.extend(covered_layers().into_iter().map(|layer| {
+            let root = fd_path(&layer.opened);
+            Self {
+                only: Some(layer),
+                ..Self::new(root, own.clone())
+            }
         }));
         all
     }
@@ -209,7 +212,7 @@ impl Viewpoint {
     }
 
     fn path(&self, path: &Path) -> Option<PathBuf> {
-        match self.only {
+        match &self.only {
             Some(layer) => (path == layer.folder).then(|| self.root.clone()),
             None => Some(self.root.join(path.strip_prefix("/").unwrap_or(path))),
         }
@@ -217,7 +220,7 @@ impl Viewpoint {
 
     /// The layers of the overlay that `file` is on, which was found here as `inside`.
     fn layers_of(&self, file: &File, inside: &Path) -> Option<Layers> {
-        match self.only {
+        match &self.only {
             Some(layer) => {
                 let mount = rows(layer.mount.as_bytes()).next();
                 Layers::named(&layer.mount, mount, &layer.place.join(inside))

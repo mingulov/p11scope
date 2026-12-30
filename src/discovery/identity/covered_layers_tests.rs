@@ -282,6 +282,43 @@ fn privileged_a_folder_that_is_gone_in_the_copy_keeps_the_other_layers() {
     drop(opened);
 }
 
+/// A layer whose overlay is gone is closed; the others stay open on the
+/// same file.
+#[test]
+fn prune_layers_closes_only_the_layers_whose_overlay_is_gone() {
+    use std::os::fd::AsRawFd as _;
+    let live = tempfile::tempdir().unwrap();
+    let gone = tempfile::tempdir().unwrap();
+    let mut layers = vec![
+        Layer {
+            folder: live.path().into(),
+            opened: open_folder(live.path()).unwrap(),
+            place: live.path().into(),
+            mount: String::new(),
+            cover: live.path().into(),
+        },
+        Layer {
+            folder: gone.path().into(),
+            opened: open_folder(gone.path()).unwrap(),
+            place: gone.path().into(),
+            mount: String::new(),
+            cover: gone.path().into(),
+        },
+    ];
+    let live_fd = layers[0].opened.as_raw_fd();
+    let gone_fd = layers[1].opened.as_raw_fd();
+    let gone_identity = crate::discovery::identity::test_fixture::record_open_fd(gone_fd);
+    prune_layers(&mut layers, |cover| cover == live.path());
+    assert_eq!(layers.len(), 1, "only the gone layer is closed");
+    assert_eq!(layers[0].folder, live.path());
+    assert_eq!(
+        layers[0].opened.as_raw_fd(),
+        live_fd,
+        "the live layer kept its file",
+    );
+    crate::discovery::identity::test_fixture::assert_fd_closed(gone_fd, gone_identity);
+}
+
 /// The kernel shows these only together, so each one is told here.
 #[test]
 fn an_overlay_is_taken_off_only_where_all_that_it_lies_on_is_seen_to_be_private() {

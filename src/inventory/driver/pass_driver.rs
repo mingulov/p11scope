@@ -361,6 +361,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     }
 
     fn on_tick_with_acquisition(&mut self, mut acquisition: Option<&mut dyn ImageAcquisition>) {
+        crate::discovery::identity::prune_covered_layers();
         if let Some(display) = self.display.as_mut() {
             display.tick();
         }

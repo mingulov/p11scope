@@ -215,6 +215,7 @@ RUN = [
     ("test_qualifier_guard_blocks.py", []),
     ("test_p11kit_transparency_oracle.py", []),
     ("test_real_provider_oracle.py", []),
+    ("test_reason_decisions.py", []),
     ("test_python_suite_registry.py", []),
     ("test_qualify_records.py", []),
     ("test_release_matrix_contract.py", []),

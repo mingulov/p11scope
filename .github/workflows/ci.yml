@@ -389,6 +389,9 @@ jobs:
             shellcheck -S error "$dir"/*.sh
           done
       - run: ruff check scripts/ tests/python/
+      # Every filed skip reason needs an accept/refuse decision by name
+      # in each judging script; fail fast here, not after the full suite.
+      - run: python3 -I tests/python/test_reason_decisions.py
       # Licence, ban and source gates. Advisories are the advisories job.
       - if: ${{ !cancelled() }}
         id: cargo-deny

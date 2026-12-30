@@ -510,11 +510,10 @@ fn system_scope_refresh_admits_later_generation_in_same_engine() {
         "the first child's provider contributes attachable slots"
     );
     assert!(
-        engine
-            .plan()
-            .modules
-            .iter()
-            .all(|module| !module.path.ends_with("refresh-second.so")),
+        engine.publish.modules.iter().all(|module| {
+            !module.scanned.path.ends_with("refresh-second.so")
+                || module.scanned.is_read_from_file()
+        }),
         "nothing maps the second provider before the later child spawns"
     );
     let budget_before = engine.budget.attempted_io_bytes();

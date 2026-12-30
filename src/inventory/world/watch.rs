@@ -487,6 +487,7 @@ fn object<'a>(
         path: path.to_string(),
         exports: Vec::new(),
         tables: Vec::new(),
+        walks: Vec::new(),
         interfaces: Vec::new(),
         double_loaded: false,
         evidence: ObservationEvidence::DeepScan,

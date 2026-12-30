@@ -643,15 +643,16 @@ fn b3_sigkill_freezes_evidence_with_exit_state() {
         &["--json", "--duration", "10s", "-o", file.to_str().unwrap()],
     );
     assert_eq!(dance.doc["schema"], "p11scope/inventory/v1");
-    // The run survived its target's mid-observation death: exit 0 above
-    // plus the empty-pass gap below.
+    // The run survived its target's mid-observation death: exit 0 above. The
+    // report says what that end can cost, wherever between two looks it falls.
     assert!(
         dance.doc["gaps"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|gap| gap["subject"] == "one look at the programs failed"),
-        "death passes must gap: {}",
+            .any(|gap| gap["subject"]
+                == "programs that ended, libraries loaded last may be missing"),
+        "the end of the program is named: {}",
         dance.doc["gaps"]
     );
     // The suicided caller retires and folds: no live row, one folded

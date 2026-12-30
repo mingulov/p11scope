@@ -107,7 +107,8 @@ ISSUE_HEADING = "## Known limitations in 0.7.2"
 ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
 # Every later release section registers its KI entries in the same block.
 ISSUE_LATER_HEADINGS = (ISSUE_NEXT_HEADING, "## Known limitations in 0.8.1",
-                        "## Known limitations in 0.8.2", "## Known limitations in 0.8.3")
+                        "## Known limitations in 0.8.2", "## Known limitations in 0.8.3",
+                        "## Known limitations in 0.8.4")
 # Release sections older than the registry: they carry no KI entries.
 ISSUE_PRE_REGISTRY_HEADINGS = ("## Known limitations in 0.7.0", "## Known limitations in 0.6.0")
 # Any other release section fails closed until it is named above.

@@ -469,6 +469,14 @@ pub(super) fn gaps(report: &serde_json::Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
+/// How often the report tells the gap with this reason.
+pub(super) fn repeats_of(report: &serde_json::Value, reason: &str) -> u64 {
+    let gaps = list(report, "gaps").iter();
+    gaps.filter(|gap| gap["reason"] == reason)
+        .map(|gap| number(&gap["repeats"], "repeats"))
+        .sum()
+}
+
 /// The number in the text of a gap that refuses calls: "N unattributed calls",
 /// or "up to N calls made" after a library file changed.
 fn refused_calls(gap: &serde_json::Value) -> Option<u64> {

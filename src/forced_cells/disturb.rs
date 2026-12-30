@@ -84,10 +84,10 @@ pub(super) fn change(path: &Path, change: Change) {
     match change {
         Change::HardLink => std::fs::hard_link(path, &second),
         Change::Chmod => std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)),
-        Change::Touch => std::fs::File::options()
-            .append(true)
-            .open(path)
-            .and_then(|file| file.set_modified(std::time::SystemTime::now())),
+        // The program itself: it opens the file for writing, but does not wait.
+        Change::Touch => Command::new("touch").arg(path).status().map(|status| {
+            assert!(status.success(), "touch: {status}");
+        }),
         Change::ReplaceSame => replace(|_| {}),
         Change::ReplaceOther => replace(other_build),
         Change::Rewrite => std::fs::read(path).and_then(|mut bytes| {

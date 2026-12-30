@@ -269,6 +269,9 @@ pub(crate) const LOADER_HOOK_UNSET_REASON: &str =
     "the hook that finds libraries opened later could not be set";
 /// The same, where a link on the loader is not safe on this kernel.
 pub(crate) const LOADER_ON_OVERLAY_REASON: &str = "the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found";
+/// A getter handed out a list more often than its hook saw one: the hook was set
+/// later, or a forked child has none.
+pub(crate) const LIST_NOT_SEEN_REASON: &str = "a program got a function list that p11scope did not see; calls of functions that only this list has may be missing";
 pub(crate) const RUN_TREE_SUBJECT: &str = "run process tree";
 pub(crate) const RUN_TREE_SURVIVORS: &str = "process-tree members were still present when the command exited; their calls after the run end are out of scope";
 pub(crate) const RUN_TREE_DEGRADED: &str = "only the started command is observed";

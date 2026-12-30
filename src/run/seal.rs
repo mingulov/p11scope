@@ -600,9 +600,12 @@ pub(crate) fn evidence_for(
             },
         ));
     }
-    // These reports have no word of their own for it.
+    // The others say it in `interface_selection`.
     if !include_selection && !unseen_answers.is_empty() {
-        push_discovery_unavailable(&mut ev);
+        ev.skipped.push(render::SkippedOut {
+            name: render::DISCOVERY_SUBJECT.into(),
+            reason: render::LIST_NOT_SEEN_REASON.into(),
+        });
     }
     ev.watched_late = render::watched_late(&ev, reports);
     ev.facts.counts_only = !include_selection;

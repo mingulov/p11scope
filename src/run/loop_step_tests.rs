@@ -44,11 +44,25 @@ fn arm(
     interrupted: &SignalState,
     duration: Option<Duration>,
 ) -> Armed {
+    arm_slowly(scope, owned_run, interrupted, duration, Duration::ZERO)
+}
+
+/// The first hook takes so long.
+fn arm_slowly(
+    scope: &Scope,
+    owned_run: bool,
+    interrupted: &SignalState,
+    duration: Option<Duration>,
+    first_hook: Duration,
+) -> Armed {
+    let _clock = crate::clock::posed::pose();
     let empty = crate::plan::AttachPlan::from_slots(Vec::new());
     let mut state = semantics::State::new(&empty);
     let mut tracer = trace::Tracer::new(&empty);
     let mut engine = Engine::arming_pending_for_test(VIEWS, one_slot_plan());
     let mut session = ScriptedSession::default();
+    session.before_dynamic_loader_attach =
+        Some(Box::new(move || crate::clock::posed::advance(first_hook)));
     let order = RefCell::new(Vec::new());
     arm_around_ready(
         &mut engine,
@@ -60,11 +74,8 @@ fn arm(
         interrupted,
         duration,
         crate::clock::now(),
-        |session| {
-            order
-                .borrow_mut()
-                .push(("ready", session.dynamic_loader_attach_calls));
-        },
+        |session| session.dynamic_loader_attach_calls,
+        |hooks| order.borrow_mut().push(("ready", hooks)),
         |_, session| {
             order
                 .borrow_mut()
@@ -80,25 +91,47 @@ fn arm(
     }
 }
 
-/// A workload released by the `capturing:` line under `--pid` is counted from
-/// its first call: every view is armed before the line. Wide scopes print the
-/// line first and arm after it.
-#[test]
-fn a_pid_capture_is_armed_before_its_ready_line_and_a_wide_one_after() {
-    let all = VIEWS as usize;
-    let own = Scope::Pid(std::process::id());
-    let pid = arm(&own, false, &SignalState::new(), None);
-    assert_eq!(pid.order, [("armed", all), ("ready", all)]);
-    let wide = arm(&Scope::System, false, &SignalState::new(), None);
-    assert_eq!(wide.order, [("ready", 0), ("armed", all)]);
-    // An owned run's scope is its run cgroup, and its command starts at once.
-    let run_cgroup = Scope::Cgroup {
+fn a_cgroup() -> Scope {
+    Scope::Cgroup {
         id: 1,
         path: "/run-cgroup".into(),
         dir: std::sync::Arc::new(std::fs::File::open("/").unwrap()),
+    }
+}
+
+/// A workload released by the `capturing:` line is counted from its first call,
+/// and the function list it asks for is seen: every program that runs already has
+/// its hooks before the line, in every scope.
+#[test]
+fn every_capture_is_armed_before_its_ready_line() {
+    let all = VIEWS as usize;
+    for (scope, owned_run) in [
+        (Scope::Pid(std::process::id()), false),
+        (a_cgroup(), false),
+        (Scope::System, false),
+        // An owned run's scope is its run cgroup, and its command starts at once.
+        (a_cgroup(), true),
+    ] {
+        let run = arm(&scope, owned_run, &SignalState::new(), None);
+        assert_eq!(run.order, [("armed", all), ("ready", all)], "{scope:?}");
+    }
+}
+
+/// Many programs do not hold the line up: it comes once, before the rest is
+/// armed. The one program of `--pid` is waited for.
+#[test]
+fn the_ready_line_of_a_wide_capture_waits_for_half_a_second_at_most() {
+    let all = VIEWS as usize;
+    let slowly = |scope: &Scope, first_hook| {
+        let first_hook = Duration::from_millis(first_hook);
+        arm_slowly(scope, false, &SignalState::new(), None, first_hook).order
     };
-    let owned = arm(&run_cgroup, true, &SignalState::new(), None);
-    assert_eq!(owned.order, [("armed", all), ("ready", all)]);
+    for scope in [a_cgroup(), Scope::System] {
+        assert_eq!(slowly(&scope, 500), [("ready", 0), ("armed", all)]);
+        assert_eq!(slowly(&scope, 499), [("armed", all), ("ready", all)]);
+    }
+    let own = Scope::Pid(std::process::id());
+    assert_eq!(slowly(&own, 500), [("armed", all), ("ready", all)]);
 }
 
 /// Ctrl-C or a `--duration` that has run out ends the arming: a short capture
@@ -155,6 +188,7 @@ fn the_trace_header_covers_what_the_arming_found() {
         None,
         crate::clock::now(),
         CapturePolicy::Allowlisted,
+        |_| 0,
         |_| {},
         str::to_string,
     )

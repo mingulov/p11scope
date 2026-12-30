@@ -1574,6 +1574,11 @@ LOADER_ON_OVERLAY_REASON = (
     f"{LOADER_HOOK_UNSET_REASON}: the loader is on an overlay "
     "and its file below was not found"
 )
+# A getter handed out a list more often than its hook saw one.
+LIST_NOT_SEEN_REASON = (
+    "a program got a function list that p11scope did not see; calls of "
+    "functions that only this list has may be missing"
+)
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons
 # (render.rs `capture_skipped_out` run-tree arm). The survivor count
@@ -1960,6 +1965,7 @@ DISCOVERY_REASONS = {
     MAPPINGS_KEPT_CHANGING_REASON,
     LOADER_HOOK_UNSET_REASON,
     LOADER_ON_OVERLAY_REASON,
+    LIST_NOT_SEEN_REASON,
     LOADER_CONTEXT_REASON,
 }
 ENTRY_REASONS = {"null pointer", ENTRY_UNAVAILABLE}

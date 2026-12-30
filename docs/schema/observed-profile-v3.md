@@ -1901,6 +1901,11 @@ one of:
 - `the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found`:
   the same, where this kernel could crash if a hook on the loader's overlay were
   removed.
+- `a program got a function list that p11scope did not see; calls of functions that only this list has may be missing`:
+  only in metrics reports; the others say it in `interface_selection`. A getter
+  handed out a list more often than its hook saw one: the hook was set later than
+  the call, or the program is a forked child without hooks of its own. One row per
+  capture.
 
 One more discovery-subject reason names processes that exited while
 discovery re-scanned their memory:

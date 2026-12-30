@@ -867,6 +867,9 @@ fn a_getter_call_without_a_seen_answer_leaves_no_report_exact() {
             let cause = if profile { "interface_selection" } else { "skipped" };
             let causes = &evidence.gap_classes.observation.causes;
             assert_eq!(causes.contains(&cause), missing, "{profile} {calls}: {causes:?}");
+            let is_named = |it: &render::SkippedOut| it.reason == render::LIST_NOT_SEEN_REASON;
+            let named = evidence.skipped.iter().filter(|it| is_named(it)).count();
+            assert_eq!(named, usize::from(missing && !profile), "metrics names it here");
             if missing {
                 assert_eq!(evidence.completeness, "PARTIAL");
             }

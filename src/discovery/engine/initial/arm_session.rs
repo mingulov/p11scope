@@ -122,7 +122,7 @@ impl Engine {
     /// The part of the start after the session is there. The program that `run`
     /// holds gets its hooks here, before anything can release it. Programs that
     /// run already wait for [`Self::complete_initial_arming`], so that the
-    /// `capturing:` line of a wide scope does not wait for hundreds of them.
+    /// `capturing:` line of a wide scope can come before hundreds of them.
     pub(in crate::discovery::engine) fn finish_start(
         &mut self,
         session: &mut dyn EngineSession,
@@ -148,8 +148,8 @@ impl Engine {
         }
     }
 
-    /// Finishes the start of a capture of programs that run already: wide
-    /// scopes after the `capturing:` line, `--pid` before it. Does nothing for
+    /// Finishes the start of a capture of programs that run already. Asks
+    /// `stop_requested` before each program. Does nothing for
     /// `run`, whose program is armed in the start, and nothing when called
     /// again. The callers then read the plan anew: the arming can change it
     /// without a tick that says so.
@@ -178,7 +178,7 @@ impl Engine {
         programs: FirstPrograms<'_>,
     ) -> Result<()> {
         let held = programs.held();
-        // Only a wide scope says `capturing:` before this. A hook set from now
+        // Only a wide scope can say `capturing:` before this ends. A hook set from now
         // on was not counting the calls made since then.
         let slots_before = (held.is_none() && !matches!(self.inputs.scope(), Scope::Pid(_)))
             .then(|| self.plan_slot_keys());

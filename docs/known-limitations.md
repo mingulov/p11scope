@@ -1473,15 +1473,15 @@ with `pid_descendant_gaps` and `{discovery subject, discovery
 unavailable}` skips: that verdict is true (newcomers the observer
 never admitted, or discovery deferred by racing exits), not noise.
 Owned-provider counts stay exact with zero loss counters; the PARTIAL
-names the unadmitted newcomers. Initial loader arming also
-finishes after the `capturing:` line on `--system` and `--cgroup`
-captures the observer does not own; the report carries that window as
-a counted gap only when the post-ready completion added counting
+names the unadmitted newcomers. The `capturing:` line comes when the
+programs that run already have all their hooks. With many programs
+(`--system`, `--cgroup`) it comes after half a second at the latest,
+and the rest follows. The report carries that window as
+a counted gap when the rest added counting
 coverage (a new plan slot), whose calls before it attached were not
-counted. A completion that only attached dynamic export hooks files
-no gap: those hooks detect provider publication, they count no calls.
-`--pid` captures arm before the `capturing:` line and have no such
-window.
+counted. The hooks that only see which function list a program gets count no
+calls; a program that asks for its list before they are set makes the report
+partial, with that reason.
 
 Every call the counters recorded for a process is in its count, also the
 first one, which usually fetches the function table (`C_GetFunctionList`,

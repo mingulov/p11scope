@@ -188,12 +188,8 @@ pub(super) fn capture_profile(
         interrupted,
         duration,
         clock,
-        |session| {
-            emit_capture_diagnostic(&capture_ready_line(
-                session.attached_probes(),
-                owned.is_some(),
-            ));
-        },
+        Session::attached_probes,
+        |probes| emit_capture_diagnostic(&capture_ready_line(probes, owned.is_some())),
         |engine, session| {
             if session.stopped_before_attach() {
                 return;

@@ -94,12 +94,17 @@ pub(super) fn report_target_caller(
     }
 }
 
-/// The deferred initial arming around the `capturing:` line (`ready`).
+/// With hundreds of programs, the `capturing:` line does not wait for the hooks of
+/// each one longer than this.
+const READY_AT_THE_LATEST: Duration = Duration::from_millis(500);
+
+/// The deferred initial arming around the `capturing:` line (`ready`, which gets
+/// the number of probes).
 ///
-/// Under `--pid`, and for an owned run whatever its scope, the arming, the
-/// plan re-sync and `armed` all come before the line, so a workload gated on it
-/// is counted from its first call. Wide scopes print the line first (the
-/// desktop startup win). An owned run has nothing left to arm here.
+/// The arming, the plan re-sync and `armed` all come before the line, so a workload
+/// gated on it is counted from its first call, and what its first call asks for is
+/// seen. In a wide scope the arming can last: then the line comes after
+/// [`READY_AT_THE_LATEST`]. An owned run has nothing left to arm here.
 /// A stop signal or the `--duration` deadline ends the arming early and the
 /// loop's own stop path still writes the report. The arming's cleanup pass can
 /// change the plan without a plan-changed tick, so the semantic state and the
@@ -115,30 +120,33 @@ pub(super) fn arm_around_ready<S: EngineSession>(
     interrupted: &SignalState,
     duration: Option<Duration>,
     clock: Instant,
-    ready: impl Fn(&S),
+    probes: impl Fn(&S) -> usize,
+    ready: impl Fn(usize),
     armed: impl FnOnce(&mut Engine, &mut S),
 ) -> Result<()> {
-    let ready_after = owned_run || matches!(scope, Scope::Pid(_));
+    let is_wide = !owned_run && !matches!(scope, Scope::Pid(_));
+    let is_said = std::cell::Cell::new(false);
     // Nobody is asked to stop a capture that is stopped already.
-    let ready = |session: &S| {
-        if !interrupted.interrupted() {
-            ready(session);
+    let say_ready = |probes: usize| {
+        if !interrupted.interrupted() && !is_said.replace(true) {
+            ready(probes);
         }
     };
-    if !ready_after {
-        ready(session);
-    }
+    let probes_before = probes(session);
+    let arming_since = crate::clock::now();
     engine
         .capture_ends_in(duration.map(|limit| limit.saturating_sub(crate::clock::elapsed(&clock))));
+    // Asked before each program.
     engine.complete_initial_arming(session, &|| {
+        if is_wide && crate::clock::elapsed(&arming_since) >= READY_AT_THE_LATEST {
+            say_ready(probes_before);
+        }
         interrupted.interrupted()
             || duration.is_some_and(|limit| crate::clock::elapsed(&clock) >= limit)
     })?;
     readers_follow(state, tracer, engine.plan());
     armed(engine, session);
-    if ready_after {
-        ready(session);
-    }
+    say_ready(probes(session));
     Ok(())
 }
 
@@ -157,7 +165,8 @@ pub(super) fn arm_then_print_header<S: EngineSession, T>(
     duration: Option<Duration>,
     clock: Instant,
     policy: CapturePolicy,
-    ready: impl Fn(&S),
+    probes: impl Fn(&S) -> usize,
+    ready: impl Fn(usize),
     print: impl FnOnce(&str) -> T,
 ) -> Result<T> {
     arm_around_ready(
@@ -170,6 +179,7 @@ pub(super) fn arm_then_print_header<S: EngineSession, T>(
         interrupted,
         duration,
         clock,
+        probes,
         ready,
         |_, _| {},
     )?;

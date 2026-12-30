@@ -28,6 +28,12 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `--cgroup` and `--system` said `capturing:` before the programs that ran already
+  had all their hooks. A script that started its work at that line could get a
+  partial report, in a container nearly always. The line now comes when the hooks
+  are set, or after half a second when there are many programs. The reason had no
+  name in metrics mode; it now says that a program got a function list that
+  p11scope did not see.
 - `profile --pid` could say nothing about the child programs of the process,
   where `trace` and `inventory` said that they are not in the report. A child
   that ends before the process does is now noticed too. One that lives for

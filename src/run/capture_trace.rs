@@ -140,12 +140,8 @@ pub(super) fn capture_trace(
                 duration,
                 clock,
                 policy,
-                |session| {
-                    emit_capture_diagnostic(&capture_ready_line(
-                        session.attached_probes(),
-                        owned.is_some(),
-                    ));
-                },
+                Session::attached_probes,
+                |probes| emit_capture_diagnostic(&capture_ready_line(probes, owned.is_some())),
                 |header| emit_trace_line(header, stdout, &mut stdout_open, out_file),
             )?;
             if let Err(error) = printed {

@@ -388,7 +388,7 @@ pub(in crate::inspect_system) fn attribute_pass_with_kernel(
                             window_start,
                             window_denominator,
                         );
-                    capture_excluded_window = (witness.used(), refused);
+                    capture_excluded_window = (witness.answered(), refused);
                     out
                 },
             );
@@ -470,7 +470,7 @@ where
         );
     let changed = retain_unchanged(&mut attribution, &bound.aggregate);
     let observed = observing.observed();
-    let spent = witness.used();
+    let spent = witness.answered();
     (
         Some(Attributed {
             attribution,

@@ -729,7 +729,7 @@ pub(crate) fn collect_system_with_identity(
                             window_start,
                             window_denominator,
                         );
-                    witness_window = (witness.used(), Some(refused));
+                    witness_window = (witness.answered(), Some(refused));
                     out
                 },
             ),

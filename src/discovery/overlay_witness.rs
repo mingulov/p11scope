@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 
 mod answers;
 pub(crate) use answers::{Answers, FileSeen};
+mod retry;
+pub(crate) use retry::counts_for_rotation;
 
 /// Witness queries per deep scan. A provider group normally carries one
 /// or two caller ranges; eight covers double loads plus margin while
@@ -92,6 +94,7 @@ pub(crate) trait SweepWitness {
 /// no-route bound where no kernel run exists at all).
 pub(crate) struct KernelSweepWitness {
     used: u32,
+    answered: u32,
     cap: u32,
 }
 
@@ -99,6 +102,7 @@ impl KernelSweepWitness {
     pub(crate) fn new() -> Self {
         Self {
             used: 0,
+            answered: 0,
             cap: OVERLAY_SWEEP_WITNESS_QUERIES_PER_PASS,
         }
     }
@@ -106,6 +110,7 @@ impl KernelSweepWitness {
     pub(crate) fn with_budget(queries_per_pass: u32) -> Self {
         Self {
             used: 0,
+            answered: 0,
             cap: queries_per_pass,
         }
     }
@@ -115,6 +120,12 @@ impl KernelSweepWitness {
     /// this pass already proved.
     pub(crate) fn used(&self) -> u32 {
         self.used
+    }
+
+    /// Answers that move the rotation ([`counts_for_rotation`]): every
+    /// real question counts, a capped pass none.
+    pub(crate) fn answered(&self) -> u32 {
+        self.answered
     }
 }
 
@@ -136,7 +147,9 @@ impl SweepWitness for KernelSweepWitness {
         // label: only the deep-scan gap carries the failed stage, and a
         // failed sweep query's stage is visible only in the gated
         // timings line the diagnosed prove step still emits below.
-        prove_original_file(pid, file, held, key, ranges, budget)
+        let verdict = prove_original_file(pid, file, held, key, ranges, budget);
+        self.answered += u32::from(counts_for_rotation(verdict));
+        verdict
     }
 
     fn queries_per_pass(&self) -> u32 {

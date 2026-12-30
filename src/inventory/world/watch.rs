@@ -23,7 +23,7 @@ use crate::inventory_diagnostics::{
 };
 use crate::plan::AdmissionPolicy;
 use p11scope_made_up_world::said::{Counting, Facts, Gap, Module, Name, Row, Said, Unnamed};
-use p11scope_made_up_world::{LIBS, Lib, Moment};
+use p11scope_made_up_world::{LIBS, Moment};
 use scopekit_procfs::maps::{Device, ObjectKey};
 use std::sync::Arc;
 

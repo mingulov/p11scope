@@ -759,7 +759,7 @@ fn a_doubted_program_costs_no_other_program_its_row() {
 /// moments. `setup` comes first (the scene), `change` is the event.
 fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
     const PUBLISH: &str = "p11scope has published";
-    fn shape(shape: &str) -> (&str, &str, &str, &str) {
+    fn fragments(shape: &str) -> (&str, &str, &str, &str) {
         match shape {
             "one" => (
                 "A starts\nA loads x",
@@ -783,7 +783,7 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
     }
     let mut courses = Vec::new();
     for shape in ["one", "two", "second-lib"] {
-        let (starts, calls1, calls2, ends) = shape(shape);
+        let (starts, calls1, calls2, ends) = fragments(shape);
         let line = |words: &[&str]| words.join("\n");
         courses.push((
             format!("{shape}-before-first"),

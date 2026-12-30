@@ -300,9 +300,9 @@ impl World {
             room,
             ..Machine::default()
         };
-        for lib in 0..LIBS as usize {
+        for (lib, file) in machine.files.iter_mut().enumerate() {
             let id = u8::try_from(lib).expect("a library");
-            machine.files[lib] = LibFile::initial(id);
+            *file = LibFile::initial(id);
         }
         let initial: Vec<Vec<u8>> = machine
             .files
@@ -885,7 +885,7 @@ impl Machine {
                 return (lib, version.parse().expect("a version"));
             }
             if rest == ".alias" {
-                let version = self.files[usize::from(lib)].alias_version;
+                let version = self.files[usize::from(lib)].alias_version();
                 return (lib, version.expect("a linked version"));
             }
         }

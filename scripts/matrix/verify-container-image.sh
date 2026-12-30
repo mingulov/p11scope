@@ -734,8 +734,7 @@ leg_recovery_image() {
         docker rm -f "$name" >/dev/null 2>&1 || true
         return 1
     fi
-    rm -rf "$OUT/recovered-image" || return 1
-    docker cp "$name:/var/tmp/p11scope-recovered-0" "$OUT/recovered-image" >/dev/null 2>&1 || {
+    matrix_copy_folder "$name" /var/tmp/p11scope-recovered-0 "$OUT/recovered-image" || {
         echo "no recovery dir in the image's /var/tmp" >&2
         docker rm -f "$name" >/dev/null 2>&1 || true
         return 1

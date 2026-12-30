@@ -198,6 +198,15 @@ class ContainerCellsTests(unittest.TestCase):
                 (self.outdir / "results.jsonl").read_text().splitlines()}
         self.assertEqual(rows["d1"]["qualification"], "failed")
 
+    def test_d1_harness_error_leaves_a_folder_that_the_next_run_replaces(self):
+        self.stub_cells(d1_rc=2)
+        result = self.run_entry(str(self.observer), str(self.outdir))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.stub_cells()
+        result = self.run_entry(str(self.observer), str(self.outdir))
+        self.assertNotIn("refusing to remove", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_pidns_subcell_failure_fails(self):
         self.stub_cells(pidns_rc=1, pidns_fail=("nested-pid",))
         result = self.run_entry(str(self.observer), str(self.outdir))

@@ -212,7 +212,11 @@ def check_topology(directory):
 
 def build(directory, cc='cc'):
     sources = {str(path.relative_to(ROOT)): digest(path) for path in (SOURCE, BASE_SOURCE)}
-    directory.mkdir(mode=0o700)
+    # An empty folder may be there already; one with a file in it is refused.
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if any(directory.iterdir()):
+        raise ValueError(f'{directory} is not empty')
+    directory.chmod(0o700)
     base = [cc, '-std=c11', '-O2', '-fno-ipa-icf', '-Wall', '-Wextra', '-Werror']
     for index, name in enumerate(COMMON_NAMES):
         command = base + ['-shared', '-fPIC', '-DDEMOTION_COMMON',

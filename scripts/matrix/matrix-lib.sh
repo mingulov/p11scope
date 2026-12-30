@@ -111,3 +111,12 @@ matrix_select_timeout() {
 # pseudo-terminal, copies its output to stdout, forwards SIGINT/SIGTERM/SIGHUP
 # exactly once and returns the command's status.
 MATRIX_PTY=$(pwd -P)/scripts/matrix/pty-run.py
+
+# matrix_copy_folder CONTAINER DIR DEST: what DIR of the container holds, in
+# DEST, which is ours from the moment it is made. A DEST that holds files and
+# that these scripts did not make is refused.
+matrix_copy_folder() {
+    command -v own_dir_new >/dev/null || . scripts/own-dir.sh || return 1
+    own_dir_new "$3" || return 1
+    docker cp "$1:$2/." "$3" >/dev/null 2>&1
+}

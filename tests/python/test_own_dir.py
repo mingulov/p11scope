@@ -65,9 +65,46 @@ class OwnDirTests(Fixture):
         self.assertEqual(sorted(os.listdir(self.base)), [])
 
 
+    # A file system gives the inode of a removed folder to a new one: `stat`
+    # here says both folders are "1:2", with the creation time in BORN.
+    SAME_INODE = ('stat() { case $2 in *%w*) echo "1:2:$BORN" ;; *) echo 1:2 ;; esac; }\n'
+                  'BORN=morning; own_dir_new "$1/ours" && '
+                  'echo "a user\'s file" > "$1/ours/keep"\n')
+
+    def test_a_new_folder_with_the_same_inode_is_kept(self):
+        proc = self.lib(self.SAME_INODE + 'BORN=noon; own_dir_remove "$1/ours"')
+        self.assert_refused(proc, self.base / "ours")
+        # The control: with the time it was made with, it is ours and goes.
+        proc = self.lib(self.SAME_INODE.replace('own_dir_new "$1/ours"', 'true') +
+                        'own_dir_remove "$1/ours"')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(os.listdir(self.base), [])
+
+    def test_without_a_creation_time_nothing_that_holds_a_file_is_removed(self):
+        proc = self.lib(self.SAME_INODE.replace("BORN=morning", "BORN=-") +
+                        'own_dir_remove "$1/ours"')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("records no creation time", proc.stderr)
+        self.assertEqual((self.base / "ours" / "keep").read_text(), "a user's file\n")
+
+    def test_a_folder_that_appears_before_ours_is_made_is_not_marked(self):
+        proc = self.lib('own_dir_remove() { mkdir "$1"; }\nown_dir_new "$1/ours"')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(os.listdir(self.base), ["ours"])
+
+    def test_a_file_put_into_an_empty_folder_just_now_is_kept(self):
+        folder = self.base / "empty"
+        folder.mkdir()
+        # `ls` sees the folder before the file is there.
+        proc = self.lib('ls() { echo "a user\'s file" > "$3/keep"; }\nown_dir_remove "$1/empty"')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual((folder / "keep").read_text(), "a user's file\n")
+
+
 class ScriptTests(Fixture):
-    def run_script(self, *args):
-        return subprocess.run(list(args), cwd=ROOT, capture_output=True, text=True, timeout=60)
+    def run_script(self, *args, env=None):
+        return subprocess.run(list(args), cwd=ROOT, capture_output=True, text=True, timeout=60,
+                              env=env)
 
     def test_spy_forwarding_keeps_a_given_work_folder(self):
         folder = self.foreign("work")
@@ -79,6 +116,38 @@ class ScriptTests(Fixture):
         folder = self.foreign("out")
         proc = self.run_script("sh", "scripts/ci/build-wrap-fixtures.sh", str(folder))
         self.assert_refused(proc, folder)
+
+    def test_wrap_fixtures_can_be_built_again_after_a_failed_build(self):
+        tools = self.base / "tools"
+        tools.mkdir()
+        cc = tools / "cc"
+        cc.write_text('#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n: > "$2"\nexit 1\n')
+        cc.chmod(0o755)
+        env = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"}
+        for _ in range(2):
+            proc = self.run_script("sh", "scripts/ci/build-wrap-fixtures.sh",
+                                   str(self.base / "out"), env=env)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("fixture build failed", proc.stderr)
+
+    def copy_folder(self, destination):
+        tools = self.base / "tools"
+        tools.mkdir(exist_ok=True)
+        docker = tools / "docker"
+        docker.write_text('#!/bin/sh\necho report > "$3/report.json"\n')
+        docker.chmod(0o755)
+        return self.lib(f'PATH="$1/tools:$PATH"\n. scripts/matrix/matrix-lib.sh\n'
+                        f'matrix_copy_folder box /var/tmp/x "$1/{destination}"')
+
+    def test_a_copy_out_of_a_container_keeps_a_folder_of_someone_else(self):
+        folder = self.foreign("recovered-image")
+        self.assert_refused(self.copy_folder("recovered-image"), folder)
+
+    def test_a_copy_out_of_a_container_replaces_an_earlier_one(self):
+        for _ in range(2):
+            proc = self.copy_folder("copy")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(os.listdir(self.base / "copy"), ["report.json"])
 
     def test_a_softhsm_token_folder_of_someone_else_is_kept(self):
         folder = self.foreign("tokens")

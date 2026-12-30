@@ -79,8 +79,8 @@ cleanup() {
   # Keep the detailed row logs beside the results for failed-run
   # debugging (CELLTMP itself lives under /var/tmp or /tmp and is removed).
   if [ -n "${CELLTMP:-}" ] && [ -d "$CELLTMP/out" ]; then
-    if own_dir_remove "$OUT/logs"; then
-      cp -r "$CELLTMP/out" "$OUT/logs" 2>/dev/null && own_dir_mark "$OUT/logs" || true
+    if own_dir_new "$OUT/logs"; then
+      cp -r "$CELLTMP/out/." "$OUT/logs" 2>/dev/null || true
     fi
     rm -rf "$CELLTMP"
   fi

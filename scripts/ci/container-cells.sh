@@ -216,6 +216,7 @@ else
     elif [ "$rc" -eq 2 ]; then
         record d1 0 failed "harness error (see d1.log)"
         echo "harness error in d1 cell" >&2
+        [ ! -d "$OUTDIR/d1" ] || own_dir_mark "$OUTDIR/d1"
         exit 2
     else
         record d1 0 failed "exit $rc (see d1.log)"

@@ -84,14 +84,13 @@ fi
 
 parent=$(dirname "$outdir")
 mkdir -p "$parent" || exit 1
-own_dir_remove "$outdir" || exit 2
+own_dir_new "$outdir" || exit 2
 echo "build: $outdir (97 prebuilt32-object inputs)"
 if ! python3 -I "$REPO_ROOT/tests/fixtures/operator-output/prepare-diagnostics-wrap.py" \
     --out "$outdir" >"$parent/wrap-fixtures-build.log" 2>&1; then
     echo "$PROG: fixture build failed, see $parent/wrap-fixtures-build.log" >&2
     exit 1
 fi
-own_dir_mark "$outdir" || exit 1
 count=$(find "$outdir" -maxdepth 1 -type f | wc -l)
 if [ "$count" -ne 97 ]; then
     echo "$PROG: build left $count regular files, want 97" >&2

@@ -112,10 +112,11 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
     let (report, done) = result?;
     drop(app);
     // Named, not lost: a dlopen in a running process has no pause to prove
-    // it ran before the library's constructor (`loader_discovery`). The
-    // getter hooks attach before the program calls a getter, so its
-    // interface selection is observed; the ended process retires its
-    // probes with no physical gap.
+    // it ran before the library's constructor (`loader_discovery`), and
+    // nothing holds the program until all its functions have hooks
+    // (`used_before_hooks`). The getter hooks attach before the program calls
+    // a getter, so its interface selection is observed; the ended process
+    // retires its probes with no physical gap.
     let judged = JudgedCell {
         tag,
         report: &report,
@@ -124,7 +125,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
         log: &log,
         keep_dir: &keep,
     };
-    check_evidence(&judged, &["loader_discovery"], &[])
+    check_evidence(&judged, &["loader_discovery", "used_before_hooks"], &[])
 }
 
 #[test]

@@ -136,3 +136,66 @@ fn a_library_that_left_the_plan_keeps_what_was_seen_of_it() {
         assert_eq!(early, wanted, "held {held}");
     }
 }
+
+/// A program that uses a library late, then unloads it before the end: its row
+/// left the plan but stays in the report. The word is partial, never complete
+/// while its calls are missing.
+#[test]
+fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
+    use crate::render::{EarlyUse, UnobservedReason, UnobservedWindow};
+
+    // A scan found it late: the row itself says partial with the sentence.
+    let mut engine = Engine::empty();
+    let mut row = merged_module(vec!["scan"]);
+    row.unobserved_windows = Some(vec![UnobservedWindow {
+        start_ns: 100,
+        end_ns: 200,
+        reason: UnobservedReason::LateDiscovery,
+    }]);
+    engine.publish.discovery.modules.push(row);
+    let seen = crate::discovery::engine::publish::SeenUse {
+        begins_ns: Some(100),
+        went_on: engine.learn.used_early(),
+        never_hooked: engine.learn.never_hooked(),
+        programs_are_held: false,
+    };
+    (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);
+    let mut told = crate::render::tests::evidence();
+    told.discovery = engine.publish.discovery.clone();
+    told.verdict();
+    assert_eq!(
+        engine.publish.discovery.modules[0].early_use,
+        EarlyUse::BeforeHooks
+    );
+    assert_eq!(told.completeness, "PARTIAL");
+    assert!(crate::render::early_calls_line(&told).is_some());
+
+    // The program went on with a learned file that left no late-scan trace:
+    // the row keeps no sentence (known loss), but the learned-file gap that a
+    // real capture files beside it keeps the word partial.
+    let mut engine = Engine::empty();
+    let mut row = merged_module(vec!["scan"]);
+    row.unobserved_windows = None;
+    engine.publish.discovery.modules.push(row);
+    let seen = crate::discovery::engine::publish::SeenUse {
+        begins_ns: Some(100),
+        went_on: engine.learn.used_early(),
+        never_hooked: engine.learn.never_hooked(),
+        programs_are_held: false,
+    };
+    (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);
+    assert_eq!(
+        engine.publish.discovery.modules[0].early_use,
+        EarlyUse::Nothing,
+        "the sentence is lost"
+    );
+    let mut told = crate::render::tests::evidence();
+    told.discovery = engine.publish.discovery.clone();
+    told.skipped.push(crate::render::SkippedOut {
+        name: crate::render::LEARNED_SKIP_SUBJECT.into(),
+        reason: crate::render::LEARNED_FIRST_RUN_REASON.into(),
+    });
+    told.verdict();
+    assert_eq!(told.completeness, "PARTIAL");
+    assert!(crate::render::early_calls_line(&told).is_none());
+}

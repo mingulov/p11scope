@@ -313,7 +313,7 @@ fn discovery_evidence_refuses_an_exact_note_with_a_divergent_claimant() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_NOTE_AMBIGUOUS_REASON
+                && skip.reason == crate::report_reasons::LEARNED_NOTE_AMBIGUOUS_REASON
         }),
         "the record names its ambiguity gap: {:?}",
         ghost.skipped

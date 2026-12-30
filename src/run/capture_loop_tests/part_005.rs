@@ -516,7 +516,7 @@ fn settlement_unknown_maps_to_absent_child_with_gap_and_partial() {
     assert_eq!(unknown.run_tree_handed_back, None);
     unknown.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     });
     unknown.run_tree_handed_back = Some(engine.run_tree_handed_back());
     unknown.apply_stop_quiescence(crate::render::StopQuiescence::default());
@@ -595,7 +595,7 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     });
     ev.apply_stop_quiescence(crate::render::StopQuiescence::default());
     ev.settle_terminal();

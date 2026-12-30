@@ -596,7 +596,7 @@ pub(crate) fn evidence_for(
         ev.skipped.push(render::capture_skipped_out(
             &crate::discovery::scan::Skipped {
                 subject: render::METRICS_SHORT_LIVED_SUBJECT.into(),
-                reason: render::METRICS_SHORT_LIVED_REASON.into(),
+                reason: crate::report_reasons::METRICS_SHORT_LIVED_REASON.into(),
             },
         ));
     }
@@ -605,7 +605,7 @@ pub(crate) fn evidence_for(
         ev.skipped.push(render::capture_skipped_out(
             &crate::discovery::scan::Skipped {
                 subject: "getter hook".into(),
-                reason: render::LIST_NOT_SEEN_REASON.into(),
+                reason: crate::report_reasons::LIST_NOT_SEEN_REASON.into(),
             },
         ));
     }

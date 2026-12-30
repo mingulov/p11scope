@@ -116,7 +116,7 @@ fn async_global_retire_of_later_slot_snapshots_that_slot_by_index() {
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips
@@ -259,7 +259,7 @@ fn async_global_running_owned_pure_retire_opens_a_counted_coverage_window() {
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips
@@ -618,7 +618,7 @@ fn async_global_owned_with_true_descendant_pure_retire_opens_a_counted_coverage_
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips
@@ -732,7 +732,7 @@ fn async_global_same_module_mixed_retire_discloses_the_dark_endpoint() {
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips
@@ -823,7 +823,7 @@ fn async_global_precheck_failed_replacement_discloses_the_stranded_endpoint() {
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips

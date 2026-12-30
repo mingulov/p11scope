@@ -442,7 +442,7 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
         reason:
-            "a learned provider's tables lost their pinned identity; its calls were not observed"
+            LEARNED_TABLE_UNBOUND_REASON
                 .into(),
     };
     assert!(
@@ -459,7 +459,7 @@ fn learned_table_bind_loss_files_the_dedicated_counted_row() {
     assert_eq!(projected.name, "learned provider file");
     assert_eq!(
         projected.reason,
-        "a learned provider's tables lost their pinned identity; its calls were not observed"
+        LEARNED_TABLE_UNBOUND_REASON
     );
     sleeper.close();
 }
@@ -504,7 +504,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
         reason:
-            "a learned provider's tables lost their pinned identity; its calls were not observed"
+            LEARNED_TABLE_UNBOUND_REASON
                 .into(),
     };
     assert!(
@@ -521,7 +521,7 @@ fn learned_table_abi_mismatch_files_the_dedicated_counted_row() {
     assert_eq!(projected.name, "learned provider file");
     assert_eq!(
         projected.reason,
-        "a learned provider's tables lost their pinned identity; its calls were not observed"
+        LEARNED_TABLE_UNBOUND_REASON
     );
     sleeper.close();
 }
@@ -608,7 +608,7 @@ fn run_learned_table_harvest_cap_refusal_is_counted_and_named() {
     );
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
-        reason: "table learning reached its 32-module per-capture cap; further provider tables were not learned"
+        reason: LEARNED_TABLE_CAP_REASON
             .into(),
     };
     assert!(
@@ -729,7 +729,7 @@ fn live_candidate_refuses_unproven_learned_entries_before_attach_in_host_wide_sc
             skips
                 .iter()
                 .any(|skip| skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                    && skip.reason == crate::render::LEARNED_TABLE_UNBOUND_REASON),
+                    && skip.reason == crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON),
             "the unproven learned entries name the learned input in {label} scope: {skips:?}"
         );
         let unpinned = &candidate.modules[0].scanned.tables[0].unpinned;
@@ -845,7 +845,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     );
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
-        reason: "a provider file was replaced or deleted before staging; it was not learned".into(),
+        reason: LEARNED_REPLACED_DELETED_REASON.into(),
     };
     assert!(
         engine.publish.counters.object_skips.contains(&row),
@@ -856,7 +856,7 @@ fn run_learned_harvest_refuses_tables_from_a_new_file_generation() {
     assert_eq!(projected.name, "learned provider file");
     assert_eq!(
         projected.reason,
-        "a provider file was replaced or deleted before staging; it was not learned",
+        LEARNED_REPLACED_DELETED_REASON,
         "the refusal keeps the closed learned vocabulary (no schema change)"
     );
     assert_eq!(

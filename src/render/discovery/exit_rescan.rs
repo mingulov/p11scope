@@ -59,12 +59,6 @@ pub(crate) const EXIT_RESCAN_EXECUTABLE_NOT_RETAINED: &str = "not_retained";
 /// `executable_unknown`: every sample of `/proc/<pid>/exe` while the
 /// group was live failed or lost its generation.
 pub(crate) const EXIT_RESCAN_EXECUTABLE_UNREADABLE: &str = "unreadable";
-/// The public reason of an exit-rescan record.
-pub(crate) const EXIT_RESCAN_PUBLIC_REASON: &str = "process exited during its memory re-scan";
-/// The public reason of a held process never proven exited by capture
-/// end: it keeps the capture-wide memory latch, named.
-pub(crate) const EXIT_RESCAN_UNPROVEN_PUBLIC_REASON: &str = "exit not proven at capture end";
-
 /// Inserts the exit-rescan counts into an evidence object, only when a
 /// record is owed (absent otherwise, so documents without one keep their
 /// exact key set).

@@ -16,8 +16,8 @@ mod last_look;
 pub use helpers::{child_collected, helper_forked, is_helper};
 use hold::Hold;
 pub use last_look::{
-    ENDED_PROGRAMS_SUBJECT, LOADED_LAST_SUBJECT, UNCHECKED_SUBJECT, last_look_rows,
-    read_last_look_row,
+    ENDED_PROGRAMS_SUBJECT, ENDED_REASON, LOADED_LAST_SUBJECT, LOADED_REASON, UNCHECKED_REASON,
+    UNCHECKED_SUBJECT, last_look_rows, read_last_look_row,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

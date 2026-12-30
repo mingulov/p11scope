@@ -280,12 +280,12 @@ pub(crate) enum StopDoubt {
 impl StopDoubt {
     pub(super) fn reason(self) -> &'static str {
         match self {
-            Self::StopSeen => crate::render::PAUSE_STOP_DOUBT_SEEN_REASON,
-            Self::ChildUnread => crate::render::PAUSE_STOP_DOUBT_UNREAD_REASON,
-            Self::HooksRunning => crate::render::PAUSE_STOP_DOUBT_HOOKS_REASON,
-            Self::RemovalFailed => crate::render::PAUSE_STOP_DOUBT_REMOVAL_REASON,
-            Self::KeyUnknown => crate::render::PAUSE_STOP_DOUBT_KEY_REASON,
-            Self::ArmUnknown => crate::render::PAUSE_STOP_DOUBT_ARM_REASON,
+            Self::StopSeen => crate::report_reasons::PAUSE_STOP_DOUBT_SEEN_REASON,
+            Self::ChildUnread => crate::report_reasons::PAUSE_STOP_DOUBT_UNREAD_REASON,
+            Self::HooksRunning => crate::report_reasons::PAUSE_STOP_DOUBT_HOOKS_REASON,
+            Self::RemovalFailed => crate::report_reasons::PAUSE_STOP_DOUBT_REMOVAL_REASON,
+            Self::KeyUnknown => crate::report_reasons::PAUSE_STOP_DOUBT_KEY_REASON,
+            Self::ArmUnknown => crate::report_reasons::PAUSE_STOP_DOUBT_ARM_REASON,
         }
     }
 }

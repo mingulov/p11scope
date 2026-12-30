@@ -628,7 +628,7 @@
         let public = crate::render::capture_skipped_out(ambiguity[0]);
         assert_eq!(
             public.reason,
-            "physical identity is ambiguous; the collision group was not attached"
+            PHYSICAL_IDENTITY_AMBIGUITY
         );
         let rendered = serde_json::to_string(&public).unwrap();
         // Restoration (controller ruling 18:58, B): the leak checks

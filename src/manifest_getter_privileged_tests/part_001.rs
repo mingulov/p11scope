@@ -750,8 +750,8 @@ fn privileged_getter_manifest_counts_a_dynamic_program_under_cgroup_exactly() ->
         false,
         &["skipped", "multi_rebuild_gaps"],
         &[
-            "discovery unavailable",
-            "static probes detached and exact pairs reattached",
+            DISCOVERY_UNAVAILABLE,
+            STATIC_GAP_RECOVERED,
         ],
     )
 }

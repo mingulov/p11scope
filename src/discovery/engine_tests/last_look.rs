@@ -99,7 +99,7 @@ fn the_rows_of_the_last_look_are_published_as_they_are() {
         let written = serde_json::to_value(&out).unwrap();
         let programs = written["programs"].as_u64().unwrap();
         assert!(reason.contains(&format!("{programs} ")), "{written}");
-        assert_eq!(skip("something else").reason, "discovery unavailable");
+        assert_eq!(skip("something else").reason, DISCOVERY_UNAVAILABLE);
     }
 }
 

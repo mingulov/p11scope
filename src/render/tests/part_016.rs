@@ -127,11 +127,11 @@ fn coverage_line_names_retry_total_in_concise_breakdown_in_verbose() {
     ev.skipped = vec![
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
     ];
     ev.discovery_retry_classes = BTreeMap::from([
@@ -191,7 +191,7 @@ fn concise_retry_total_matches_json_breakdown_sum() {
     let mut ev = evidence();
     ev.skipped = vec![SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     }];
     ev.discovery_retry_classes = BTreeMap::from([
         ("process-view".to_string(), 72),
@@ -227,11 +227,11 @@ fn retry_breakdown_lists_classes_alphabetically_and_skips_zeros() {
     ev.skipped = vec![
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
     ];
     ev.discovery_retry_classes = BTreeMap::from([
@@ -379,7 +379,7 @@ fn coverage_line_counts_identity_refusal_attempts() {
 fn identity_refusals_survive_the_missed_provider_summary() {
     let subject = || SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     };
     let mut ev = evidence();
     ev.discovery.modules.clear();
@@ -435,22 +435,19 @@ fn view_capacity_skip_names_the_limit_in_text_and_json() {
             document["evidence"]["skipped"],
             serde_json::json!([{
                 "name": "discovery subject",
-                "reason": "capture process-view capacity was exhausted; remaining generations were not scanned",
+                "reason": PROCESS_VIEW_CAPACITY_EXHAUSTED,
             }])
         );
     }
     let text = scope_summary("pid", &reports_fixture(), &ev);
     assert!(text.contains("1 discovery step unavailable"), "{text}");
     assert!(
-        text.contains(
-            "capture process-view capacity was exhausted; remaining generations were not scanned: 1"
-        ),
+        text.contains(&format!("{PROCESS_VIEW_CAPACITY_EXHAUSTED}: 1")),
         "{text}"
     );
     assert!(
-        verdict_reasons(&ev, false).contains(
-            "capture process-view capacity was exhausted; remaining generations were not scanned: 1"
-        ),
+        verdict_reasons(&ev, false)
+            .contains(&format!("{PROCESS_VIEW_CAPACITY_EXHAUSTED}: 1")),
         "{text}"
     );
 }
@@ -460,10 +457,11 @@ fn view_capacity_skip_names_the_limit_in_text_and_json() {
 /// passes through the closed vocabulary unredacted.
 #[test]
 fn loader_child_reserve_refusal_projects_its_own_reason() {
+    use crate::report_reasons::ReportReason;
     let reason = crate::discovery::loader::LOADER_CHILD_RESERVE_REASON;
     let live = format!("{:#}", anyhow::anyhow!(reason));
     assert_eq!(
-        limit_skip_reason("live loader arming", &live),
+        ReportReason::from_internal_row("live loader arming", &live).map(ReportReason::text),
         Some(LOADER_CONTEXT_CHILD_RESERVE)
     );
     assert_eq!(LOADER_CONTEXT_CHILD_RESERVE, reason);
@@ -471,7 +469,10 @@ fn loader_child_reserve_refusal_projects_its_own_reason() {
         LOADER_CONTEXT_CHILD_RESERVE,
         LOADER_CONTEXT_CAPACITY_EXHAUSTED
     );
-    assert_eq!(limit_skip_reason("some other subject", &live), None);
+    assert_eq!(
+        ReportReason::from_internal_row("some other subject", &live),
+        None
+    );
 }
 
 /// The fixed loader-limit skips name their limit too: both 256-context
@@ -485,28 +486,28 @@ fn loader_limit_skips_name_the_limit_for_every_arm_path() {
     // arm path); a single-message error renders verbatim.
     let live_reason = format!(
         "{:#}",
-        anyhow::anyhow!("loader context capacity 256 is exhausted")
+        anyhow::anyhow!(LOADER_CONTEXT_CAPACITY_EXHAUSTED)
     );
     let internals: [(&str, &str, &str); 4] = [
         (
             "live loader arming",
             &live_reason,
-            "loader context capacity 256 is exhausted",
+            LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         ),
         (
             "owned initial-set discovery",
-            "loader context capacity 256 is exhausted",
-            "loader context capacity 256 is exhausted",
+            LOADER_CONTEXT_CAPACITY_EXHAUSTED,
+            LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         ),
         (
             "live loader memory discovery",
-            "a deferred loader memory scan exceeded the bounded loader-context ledger",
-            "a deferred loader memory scan exceeded the bounded loader-context ledger",
+            LOADER_SCAN_LEDGER_EXCEEDED,
+            LOADER_SCAN_LEDGER_EXCEEDED,
         ),
         (
             "post-arm provider discovery",
-            "the bounded loader-arm catch-up ledger was full",
-            "the bounded loader-arm catch-up ledger was full",
+            LOADER_ARM_LEDGER_FULL,
+            LOADER_ARM_LEDGER_FULL,
         ),
     ];
     for (subject, reason, public) in &internals {
@@ -540,20 +541,20 @@ fn loader_limit_skips_name_the_limit_for_every_arm_path() {
     assert_eq!(
         document["evidence"]["skipped"],
         serde_json::json!([
-            {"name": "discovery subject", "reason": "loader context capacity 256 is exhausted"},
-            {"name": "discovery subject", "reason": "loader context capacity 256 is exhausted"},
-            {"name": "discovery subject", "reason": "a deferred loader memory scan exceeded the bounded loader-context ledger"},
-            {"name": "discovery subject", "reason": "the bounded loader-arm catch-up ledger was full"},
+            {"name": "discovery subject", "reason": LOADER_CONTEXT_CAPACITY_EXHAUSTED},
+            {"name": "discovery subject", "reason": LOADER_CONTEXT_CAPACITY_EXHAUSTED},
+            {"name": "discovery subject", "reason": LOADER_SCAN_LEDGER_EXCEEDED},
+            {"name": "discovery subject", "reason": LOADER_ARM_LEDGER_FULL},
         ])
     );
     let text = scope_summary("pid", &reports_fixture(), &ev);
     assert!(text.contains("4 discovery steps unavailable"), "{text}");
     for fragment in [
-        "loader context capacity 256 is exhausted: 2",
-        "a deferred loader memory scan exceeded the bounded loader-context ledger: 1",
-        "the bounded loader-arm catch-up ledger was full: 1",
+        format!("{LOADER_CONTEXT_CAPACITY_EXHAUSTED}: 2"),
+        format!("{LOADER_SCAN_LEDGER_EXCEEDED}: 1"),
+        format!("{LOADER_ARM_LEDGER_FULL}: 1"),
     ] {
-        assert!(text.contains(fragment), "{text}");
+        assert!(text.contains(fragment.as_str()), "{text}");
     }
 }
 
@@ -640,7 +641,7 @@ fn work_ceiling_lookalikes_stay_redacted() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "discovery unavailable",
+            projected.reason, DISCOVERY_UNAVAILABLE,
             "{subject} {reason}"
         );
     }
@@ -705,7 +706,7 @@ fn path_carrying_skip_reasons_stay_redacted() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "discovery unavailable",
+            projected.reason, DISCOVERY_UNAVAILABLE,
             "{subject} {reason}"
         );
     }
@@ -758,7 +759,7 @@ fn allowlisted_prefix_plus_detail_stays_redacted() {
         ),
         (
             "process view",
-            "capture process-view capacity was exhausted; remaining generations were not scanned",
+            PROCESS_VIEW_CAPACITY_EXHAUSTED,
         ),
         (
             "process view",
@@ -796,7 +797,7 @@ fn allowlisted_prefix_plus_detail_stays_redacted() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "discovery unavailable",
+            projected.reason, DISCOVERY_UNAVAILABLE,
             "{subject} {reason}"
         );
     }
@@ -866,7 +867,7 @@ fn mid_flight_generation_pairs_project_to_one_public_reason() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "process exited mid-flight",
+            projected.reason, MID_FLIGHT_REASON,
             "{subject} {reason}"
         );
     }
@@ -892,7 +893,10 @@ fn mid_flight_generation_pairs_project_to_one_public_reason() {
     );
     assert_eq!(document["evidence"]["skipped"].as_array().unwrap().len(), 6);
     let text = scope_summary("pid", &reports_fixture(), &ev);
-    assert!(text.contains("process exited mid-flight: 6"), "{text}");
+    assert!(
+        text.contains(&format!("{MID_FLIGHT_REASON}: 6")),
+        "{text}"
+    );
     assert!(!text.contains("discovery steps unavailable"), "{text}");
     assert!(!text.contains("discovery step unavailable"), "{text}");
 }

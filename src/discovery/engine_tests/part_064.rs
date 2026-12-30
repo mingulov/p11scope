@@ -212,7 +212,7 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
             document["evidence"]["skipped"][0],
             serde_json::json!({
                 "name": "discovery subject",
-                "reason": "discovery unavailable",
+                "reason": DISCOVERY_UNAVAILABLE,
             })
         );
     }
@@ -318,8 +318,8 @@ fn p2_refusal_occurrences_survive_history_and_sanitized_duplicates() {
     assert_eq!(
         serde_json::to_value(public).unwrap(),
         serde_json::json!([
-            {"name":"discovery subject","reason":"discovery unavailable"},
-            {"name":"discovery subject","reason":"discovery unavailable"}
+            {"name":"discovery subject","reason":DISCOVERY_UNAVAILABLE},
+            {"name":"discovery subject","reason":DISCOVERY_UNAVAILABLE}
         ])
     );
 }
@@ -391,7 +391,7 @@ fn p2_retained_scan_error_keeps_counters_and_survives_attachment() {
         let public = render::capture_skipped_out(&plan.skipped[0]);
         assert_eq!(
             serde_json::to_value(public).unwrap(),
-            serde_json::json!({"name":"discovery subject","reason":"discovery unavailable"})
+            serde_json::json!({"name":"discovery subject","reason":DISCOVERY_UNAVAILABLE})
         );
     }
 }

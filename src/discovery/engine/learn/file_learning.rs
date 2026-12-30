@@ -30,7 +30,7 @@ impl Engine {
         if crate::fanotify::file_learning_disabled_from_env() {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_DISABLED_REASON,
+                crate::report_reasons::LEARNED_DISABLED_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
@@ -48,7 +48,7 @@ impl Engine {
         if crate::fanotify::observer_mount_namespace_differs_from_init() {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_MOUNT_NAMESPACE_REASON,
+                crate::report_reasons::LEARNED_MOUNT_NAMESPACE_REASON,
             );
         }
         match crate::fanotify::FileLearner::start() {
@@ -61,7 +61,7 @@ impl Engine {
                 // silent and never fatal: ordinary discovery continues.
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
-                    crate::render::LEARNED_UNAVAILABLE_REASON,
+                    crate::report_reasons::LEARNED_UNAVAILABLE_REASON,
                 );
                 if crate::run::capture_diagnostics_on() {
                     eprintln!(
@@ -92,7 +92,7 @@ impl Engine {
             self.learn.learned_rx = None;
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_UNAVAILABLE_REASON,
+                crate::report_reasons::LEARNED_UNAVAILABLE_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
@@ -212,19 +212,19 @@ impl Engine {
                         pin.path.to_string(),
                         Some(pin.sha256.to_string()),
                         pin.build_id.map(str::to_string),
-                        crate::render::LEARNED_UNJOINED_REASON,
+                        crate::report_reasons::LEARNED_UNJOINED_REASON,
                     ),
                     NoteRepresentation::Ambiguous => (
                         crate::render::UNKNOWN_MODULE_PATH.to_string(),
                         None,
                         None,
-                        crate::render::LEARNED_NOTE_AMBIGUOUS_REASON,
+                        crate::report_reasons::LEARNED_NOTE_AMBIGUOUS_REASON,
                     ),
                     NoteRepresentation::Unpinned => (
                         crate::render::UNKNOWN_MODULE_PATH.to_string(),
                         None,
                         None,
-                        crate::render::LEARNED_NOTE_UNPINNED_REASON,
+                        crate::report_reasons::LEARNED_NOTE_UNPINNED_REASON,
                     ),
                 };
             let gap = Skipped {
@@ -331,7 +331,7 @@ impl Engine {
             self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_OVERFLOW_REASON,
+                crate::report_reasons::LEARNED_OVERFLOW_REASON,
             );
         }
         self.name_unread_tables();
@@ -442,7 +442,7 @@ impl Engine {
                     self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
-                        crate::render::LEARNED_OVERFLOW_REASON,
+                        crate::report_reasons::LEARNED_OVERFLOW_REASON,
                     );
                     return;
                 }
@@ -479,14 +479,14 @@ impl Engine {
                     // never-started shapes file the unavailable row.
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
-                        crate::render::LEARNED_UNMARKED_REASON,
+                        crate::report_reasons::LEARNED_UNMARKED_REASON,
                     );
                 }
                 crate::fanotify::LearnMsg::QueueOverflow => {
                     self.learn.learned_event_loss = self.learn.learned_event_loss.saturating_add(1);
                     self.mark_partial(
                         crate::render::LEARNED_SKIP_SUBJECT,
-                        crate::render::LEARNED_OVERFLOW_REASON,
+                        crate::report_reasons::LEARNED_OVERFLOW_REASON,
                     );
                 }
                 crate::fanotify::LearnMsg::ProofGap { reason } => {
@@ -496,19 +496,19 @@ impl Engine {
                     self.learn.learned_proof_gaps = self.learn.learned_proof_gaps.saturating_add(1);
                     let cause = match reason {
                         p11scope_manifest::identity::ProofGapReason::PastRetention => {
-                            crate::render::LEARNED_PROOF_PAST_RETENTION_REASON
+                            crate::report_reasons::LEARNED_PROOF_PAST_RETENTION_REASON
                         }
                         p11scope_manifest::identity::ProofGapReason::ScatteredDoubt => {
-                            crate::render::LEARNED_PROOF_SCATTERED_REASON
+                            crate::report_reasons::LEARNED_PROOF_SCATTERED_REASON
                         }
                         p11scope_manifest::identity::ProofGapReason::WitnessFault => {
-                            crate::render::LEARNED_PROOF_WITNESS_REASON
+                            crate::report_reasons::LEARNED_PROOF_WITNESS_REASON
                         }
                         p11scope_manifest::identity::ProofGapReason::Refused(_) => {
-                            crate::render::LEARNED_PROOF_REFUSED_REASON
+                            crate::report_reasons::LEARNED_PROOF_REFUSED_REASON
                         }
                         p11scope_manifest::identity::ProofGapReason::HashBudgetExhausted => {
-                            crate::render::LEARNED_PROOF_BUDGET_REASON
+                            crate::report_reasons::LEARNED_PROOF_BUDGET_REASON
                         }
                     };
                     self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, cause);

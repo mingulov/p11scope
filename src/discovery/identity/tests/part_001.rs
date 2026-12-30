@@ -84,7 +84,7 @@
             &format!("prearm object unavailable: {CHANGED_AT_EVERY_READ}")
         ));
         assert!(!super::is_prearm_unavailable_reason(
-            "prearm object unavailable"
+            PREARM_OBJECT_UNAVAILABLE
         ));
     }
 

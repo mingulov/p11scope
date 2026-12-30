@@ -124,7 +124,7 @@ impl Engine {
         else {
             self.mark_partial(
                 LOADER_ARMING_SUBJECT,
-                crate::render::LOADER_HOOK_UNSET_REASON,
+                crate::report_reasons::LOADER_HOOK_UNSET_REASON,
             );
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         };

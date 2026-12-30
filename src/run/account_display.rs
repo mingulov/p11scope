@@ -27,10 +27,14 @@ pub(super) fn run_tree_gap_reason(step: &str, error: &anyhow::Error) -> String {
         .map(std::io::Error::kind)
     {
         Some(kind) => format!(
-            "{step} ({}); only the started command is observed",
-            io_kind_word(kind)
+            "{step} ({}); {}",
+            io_kind_word(kind),
+            crate::report_reasons::RUN_TREE_DEGRADED
         ),
-        None => format!("{step}; only the started command is observed"),
+        None => format!(
+            "{step}; {}",
+            crate::report_reasons::RUN_TREE_DEGRADED
+        ),
     }
 }
 
@@ -61,7 +65,7 @@ pub(super) fn run_tree_scope_or_exact(
                 Scope::Pid(child_pid),
                 None,
                 Some(group),
-                Some(crate::render::RUN_TREE_DEGRADED.to_string()),
+                Some(crate::report_reasons::RUN_TREE_DEGRADED.to_string()),
             )
         }
     }
@@ -75,7 +79,7 @@ pub(super) fn run_tree_scope_or_exact(
 /// re-discovers the exact child, and files the finite gap.
 pub(super) fn run_tree_unretained_gap(scope: &Scope, retained: bool) -> Option<&'static str> {
     if matches!(scope, Scope::Cgroup { .. }) && !retained {
-        Some(crate::render::RUN_TREE_DEGRADED)
+        Some(crate::report_reasons::RUN_TREE_DEGRADED)
     } else {
         None
     }
@@ -90,11 +94,11 @@ pub(super) fn run_tree_survivors_gap(read: std::io::Result<u64>) -> (Option<u64>
         Ok(0) => (Some(0), None),
         Ok(survivors) => (
             Some(survivors),
-            Some(crate::render::RUN_TREE_SURVIVORS.to_string()),
+            Some(crate::report_reasons::RUN_TREE_SURVIVORS.to_string()),
         ),
         Err(_) => (
             None,
-            Some(crate::render::RUN_TREE_MEMBERSHIP_UNKNOWN.to_string()),
+            Some(crate::report_reasons::RUN_TREE_MEMBERSHIP_UNKNOWN.to_string()),
         ),
     }
 }

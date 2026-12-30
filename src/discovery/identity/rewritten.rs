@@ -10,7 +10,7 @@ use super::*;
 pub(super) fn rewritten_file_skip() -> Skipped {
     Skipped {
         subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
-        reason: crate::render::REWRITTEN_FILE_REASON.into(),
+        reason: crate::report_reasons::REWRITTEN_FILE_REASON.into(),
     }
 }
 

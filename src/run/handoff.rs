@@ -7,19 +7,13 @@ mod watch_close;
 pub(super) use watch_close::prearm_stop_ns;
 
 mod handoff_error;
-#[cfg(test)]
-pub(crate) use handoff_error::HANDOFF_REASONS;
-mod settle;
-pub(in crate::run) use handoff_error::{
+pub(crate) use handoff_error::{
     HANDOFF_GAP_COUNTER_COLLECTION, HANDOFF_GAP_EVENTS_DRAIN, HANDOFF_GAP_KERNEL_EVIDENCE,
     HANDOFF_GAP_ORIGINAL_ROOT_TAIL, HANDOFF_GAP_PROVIDER_IDENTITY, HANDOFF_GAP_RING_LOSS,
-    HANDOFF_REASON_COUNTER, HANDOFF_REASON_EVENTS_DRAIN, HANDOFF_REASON_EVENTS_OPEN,
-    HANDOFF_REASON_IDENTITY, HANDOFF_REASON_KERNEL, HANDOFF_REASON_RING_LOSS,
-    HANDOFF_REASON_STEP_PROFILE, HANDOFF_REASON_STEP_TRACE, HANDOFF_REASON_TAIL_CANCELLED,
-    HANDOFF_REASON_TAIL_DEADLINE, HANDOFF_REASON_TAIL_DRAIN, HANDOFF_REASON_TAIL_RETIRE,
-    HANDOFF_STEP_EXEC, HANDOFF_STEP_PAUSE_ARM, HANDOFF_STEP_POST_RELEASE, HandoffReportContext,
-    finish_owned_handoff_error,
+    HANDOFF_STEP_EXEC, HANDOFF_STEP_PAUSE_ARM, HANDOFF_STEP_POST_RELEASE,
 };
+mod settle;
+pub(in crate::run) use handoff_error::{HandoffReportContext, finish_owned_handoff_error};
 pub(in crate::run) use settle::{
     commit_handoff, commit_staged_duration_handoff, format_observer_end_handoff_note,
     record_settlement_result, settle_observer_end_without_kill, stage_handoff,

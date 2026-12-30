@@ -770,7 +770,7 @@ fn carried_fix4_shutdown_drains_owned_backlog() {
             .publish.counters
             .object_skips
             .iter()
-            .any(|skip| { skip.reason == crate::render::LEARNED_FIRST_RUN_REASON }),
+            .any(|skip| { skip.reason == crate::report_reasons::LEARNED_FIRST_RUN_REASON }),
         "the transient prover's staging files its honest first-use row: {:?}",
         engine.publish.counters.object_skips,
     );

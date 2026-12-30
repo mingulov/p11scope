@@ -493,7 +493,7 @@ fn mid_flight_rows(engine: &Engine) -> Vec<&Skipped> {
         .counters
         .object_skips
         .iter()
-        .filter(|skip| crate::render::capture_skipped_out(skip).reason == "process exited mid-flight")
+        .filter(|skip| crate::render::capture_skipped_out(skip).reason == MID_FLIGHT_REASON)
         .collect()
 }
 

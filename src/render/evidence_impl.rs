@@ -7,11 +7,12 @@
 use serde::Serialize;
 
 use super::{
-    Evidence, GapClass, GapClasses, NULL_POINTER_REASON, StopQuiescence, VERDICT_ATTRIBUTION_ONLY,
+    Evidence, GapClass, GapClasses, StopQuiescence, VERDICT_ATTRIBUTION_ONLY,
     VERDICT_CLEAN_BUT_UNPROVEN, VERDICT_CLEAN_PROVEN, VERDICT_CONCRETE_GAP, ring_unexplained,
 };
 use crate::manifest_input::walk_read_the_table;
 use crate::render::completeness::{Cause, RowDoubts, report_is_partial};
+use crate::report_reasons::NULL_POINTER_REASON;
 
 /// A word of the verdict: `completeness` or `verdict_detail`. Only
 /// [`Evidence::verdict`] chooses one, because nothing outside this file can

@@ -519,11 +519,11 @@ fn untracked_nesting_gaps_but_suppressed_never_does() {
 fn skipped_discovery_subjects_render_as_unavailable_steps() {
     let subject = || SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     };
     let function = || SkippedOut {
         name: "C_Sign".into(),
-        reason: "function entry unavailable".into(),
+        reason: ENTRY_UNAVAILABLE.into(),
     };
     // Subjects alone: no "functions skipped" at all.
     let mut ev = evidence();
@@ -557,9 +557,12 @@ fn skipped_discovery_subjects_render_as_unavailable_steps() {
         &ev,
         crate::cli::TextVerbosity::Verbose,
     );
-    assert!(out.contains("C_Sign (function entry unavailable)"), "{out}");
     assert!(
-        out.contains("discovery subject (discovery unavailable)"),
+        out.contains(&format!("C_Sign ({ENTRY_UNAVAILABLE})")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("discovery subject ({DISCOVERY_UNAVAILABLE})")),
         "{out}"
     );
 }
@@ -575,27 +578,27 @@ fn folded_rows_leave_the_generic_bucket_with_named_lines() {
         // Two truly generic rows stay in the bucket.
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         },
         // One named product-limit row: still bucket-counted (kept).
         SkippedOut {
             name: "discovery subject".into(),
-            reason: "loader context capacity 256 is exhausted".into(),
+            reason: LOADER_CONTEXT_CAPACITY_EXHAUSTED.into(),
         },
     ];
     for reason in [
-        "process exited mid-flight",
-        "process exited mid-flight",
-        "process exited mid-flight",
-        "process exited mid-flight",
-        "process exited mid-flight",
-        "scan budget exhausted",
-        "scan budget exhausted",
-        "no unique attached loader context",
+        MID_FLIGHT_REASON,
+        MID_FLIGHT_REASON,
+        MID_FLIGHT_REASON,
+        MID_FLIGHT_REASON,
+        MID_FLIGHT_REASON,
+        SCAN_BUDGET_REASON,
+        SCAN_BUDGET_REASON,
+        LOADER_CONTEXT_REASON,
     ] {
         ev.skipped.push(SkippedOut {
             name: "discovery subject".into(),
@@ -613,12 +616,12 @@ fn folded_rows_leave_the_generic_bucket_with_named_lines() {
             "{verbosity:?}: {out}"
         );
         for fragment in [
-            "loader context capacity 256 is exhausted: 1",
-            "process exited mid-flight: 5",
-            "scan budget exhausted: 2",
-            "no unique attached loader context: 1",
+            format!("{LOADER_CONTEXT_CAPACITY_EXHAUSTED}: 1"),
+            format!("{MID_FLIGHT_REASON}: 5"),
+            format!("{SCAN_BUDGET_REASON}: 2"),
+            format!("{LOADER_CONTEXT_REASON}: 1"),
         ] {
-            assert!(out.contains(fragment), "{verbosity:?}: {out}");
+            assert!(out.contains(fragment.as_str()), "{verbosity:?}: {out}");
         }
     }
 }

@@ -407,8 +407,7 @@ fn files_the_first_use_row(engine: &Engine) -> bool {
         .any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was learned after its first use; \
-                         its earlier calls were not observed"
+                    == LEARNED_FIRST_RUN_REASON
         })
 }
 
@@ -699,7 +698,7 @@ fn member_stop_hold_counts_from_the_kernel_stop() {
         public
             .iter()
             .any(|skip| skip.name == "learned provider file"
-                && skip.reason == render::LEARNED_FIRST_RUN_REASON),
+                && skip.reason == crate::report_reasons::LEARNED_FIRST_RUN_REASON),
         "{public:?}"
     );
 }
@@ -783,7 +782,7 @@ fn member_stop_refused_provider_is_no_attached_resume() {
         .iter()
         .map(render::capture_skipped_out)
         .collect();
-    for reason in [render::LEARNED_CAP_REASON, render::LEARNED_FIRST_RUN_REASON] {
+    for reason in [crate::report_reasons::LEARNED_CAP_REASON, crate::report_reasons::LEARNED_FIRST_RUN_REASON] {
         assert!(
             public
                 .iter()

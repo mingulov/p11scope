@@ -474,11 +474,11 @@ impl PauseIo for SessionPauseIo<'_> {
 
     fn note_arm_failed(&mut self) {
         self.engine
-            .note_owned_pause_gap(crate::render::PAUSE_ARM_FAILED_REASON);
+            .note_owned_pause_gap(crate::report_reasons::PAUSE_ARM_FAILED_REASON);
     }
 
     fn note_release_unproven(&mut self) {
         self.engine
-            .note_owned_pause_gap(crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
+            .note_owned_pause_gap(crate::report_reasons::PAUSE_RELEASE_UNPROVEN_REASON);
     }
 }

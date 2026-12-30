@@ -315,7 +315,7 @@ fn live_table_merge_gap_folds_to_the_generic_discovery_row() {
         reason: merge_live_overflow_reason(),
     });
     assert_eq!(projected.name, "discovery subject");
-    assert_eq!(projected.reason, "discovery unavailable");
+    assert_eq!(projected.reason, DISCOVERY_UNAVAILABLE);
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use super::*;
 use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
 use crate::observer_fatal::ObserverFatal;
+use crate::report_reasons::DISCOVERY_UNAVAILABLE;
 use p11scope_ebpf_common::{Event, capture, event_type};
 #[path = "capture_loop_tests_terminal_seal.rs"]
 mod terminal_seal;

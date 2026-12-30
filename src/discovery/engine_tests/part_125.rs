@@ -552,7 +552,7 @@ fn handle_table_learned_push_back_holds_the_pending_bound() {
     assert!(
         public.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_CAP_REASON
+                && skip.reason == crate::report_reasons::LEARNED_CAP_REASON
         }),
         "the excess names itself through the cap row: {public:?}"
     );
@@ -625,7 +625,7 @@ fn handle_table_learned_flush_under_full_table_holds_the_pending_bound() {
     assert!(
         public.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_CAP_REASON
+                && skip.reason == crate::report_reasons::LEARNED_CAP_REASON
         }),
         "the excess names itself through the cap row: {public:?}"
     );

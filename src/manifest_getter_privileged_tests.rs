@@ -31,5 +31,6 @@
 //! binary). Prints GETTER_CELL lines.
 
 use crate::fixture_guard::DieWithParent as _;
+use crate::report_reasons::{DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED};
 include!("manifest_getter_privileged_tests/part_001.rs");
 include!("manifest_getter_privileged_tests/part_002.rs");

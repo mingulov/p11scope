@@ -137,7 +137,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
             .publish.counters
             .object_skips
             .iter()
-            .all(|skip| skip.reason != crate::render::LEARNED_TABLE_UNBOUND_REASON),
+            .all(|skip| skip.reason != crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON),
         "baseline: no unbound row before retirement: {:?}",
         engine.publish.counters.object_skips,
     );
@@ -187,7 +187,7 @@ fn run_learned_reserved_aliases_stop_at_thirty_two() {
             .object_skips
             .iter()
             .any(|skip| skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_TABLE_UNBOUND_REASON),
+                && skip.reason == crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON),
         "the retired tail names the learned input: {:?}",
         engine.publish.counters.object_skips,
     );
@@ -241,7 +241,7 @@ fn run_learned_harvest_charges_the_work_budget() {
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
         reason:
-            "a learned provider's tables lost their pinned identity; its calls were not observed"
+            LEARNED_TABLE_UNBOUND_REASON
                 .into(),
     };
     assert!(
@@ -407,7 +407,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
                 .publish.counters
                 .object_skips
                 .iter()
-                .any(|skip| skip.reason == crate::render::LEARNED_REPLACED_DELETED_REASON),
+                .any(|skip| skip.reason == crate::report_reasons::LEARNED_REPLACED_DELETED_REASON),
             "the generation refusal files its row: {:?}",
             engine.publish.counters.object_skips,
         );
@@ -458,7 +458,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
                 .publish.counters
                 .object_skips
                 .iter()
-                .any(|skip| skip.reason == crate::render::LEARNED_TABLE_UNBOUND_REASON),
+                .any(|skip| skip.reason == crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON),
             "the heap refusal files its row: {:?}",
             engine.publish.counters.object_skips,
         );
@@ -514,7 +514,7 @@ fn run_learned_refused_harvests_burn_no_work_budget() {
                 .publish.counters
                 .object_skips
                 .iter()
-                .any(|skip| skip.reason == crate::render::LEARNED_TABLE_CAP_REASON),
+                .any(|skip| skip.reason == crate::report_reasons::LEARNED_TABLE_CAP_REASON),
             "the cap refusal files its row: {:?}",
             engine.publish.counters.object_skips,
         );

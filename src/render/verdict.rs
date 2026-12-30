@@ -4,12 +4,6 @@
 
 use super::*;
 use unicode_width::UnicodeWidthStr as _;
-#[path = "verdict_matchers.rs"]
-mod matchers;
-use matchers::{
-    ADMISSION_WINDOW_PENDING, TICK_QUANTUM_DEFERRED, is_newcomer_isolation_deferral,
-    is_scan_cap_selection,
-};
 mod library_gaps;
 mod module_gaps;
 mod notes;
@@ -31,8 +25,6 @@ pub(in crate::render) use reasons::{
     semantic_state_counter, verdict_reason_body, verdict_reasons,
 };
 pub use skip_rows::capture_skipped_out;
-#[cfg(test)]
-pub(in crate::render) use skip_rows::limit_skip_reason;
 
 /// Target-controlled bytes reach a terminal here. Only control characters —
 /// C0, DEL, C1 (including CSI U+009B) — are rewritten; legitimate non-ASCII
@@ -81,11 +73,6 @@ pub const VERDICT_ATTRIBUTION_ONLY: &str = "attribution_only";
 /// argument rests on x86's lock-prefixed add being a full barrier; arm64
 /// JITs the non-fetch add without barriers, so it stays unproven there.
 pub(crate) const DRAIN_PROOF_ARCH: bool = cfg!(target_arch = "x86_64");
-
-/// The skip reason of a NULL function-table entry. A NULL pointer can never
-/// be called, so no call can be missed through it: it is a published fact,
-/// never an observation gap.
-pub(crate) const NULL_POINTER_REASON: &str = "null pointer";
 
 /// One closed gap class: its status and the evidence fields that put it
 /// there, in the fixed order `Evidence::gap_classes` checks them.
@@ -256,53 +243,17 @@ pub struct PinOmissionNote {
     pub module_lowered_at_settle: bool,
 }
 
-/// A stop that came while the programs were loaded: nothing was attached,
-/// so the report says that, not the generic discovery loss. The start-up
-/// step in the engine files the row with these two texts.
+/// Skip-row subjects stay here; their finite reasons live in
+/// `crate::report_reasons`.
 pub(crate) const CAPTURE_START_SUBJECT: &str = "capture start";
-pub(crate) const STOPPED_BEFORE_ATTACH_REASON: &str =
-    "stopped before the probes were attached; no call was counted";
-/// The hook in the dynamic loader of a program, which tells of a library that
-/// is opened later before its first call, was not set. The engine files the
-/// row with this text, or with this text and then its cause.
-pub(crate) const LOADER_HOOK_UNSET_REASON: &str =
-    "the hook that finds libraries opened later could not be set";
-/// The same, where a link on the loader is not safe on this kernel.
-pub(crate) const LOADER_ON_OVERLAY_REASON: &str = "the hook that finds libraries opened later could not be set: the loader is on an overlay and its file below was not found";
-/// A getter handed out a list more often than its hook saw one: the hook was set
-/// later, or a forked child has none.
-pub(crate) const LIST_NOT_SEEN_REASON: &str = "a program got a function list that p11scope did not see; calls of functions that only this list has may be missing";
 pub(crate) const RUN_TREE_SUBJECT: &str = "run process tree";
-pub(crate) const RUN_TREE_SURVIVORS: &str = "process-tree members were still present when the command exited; their calls after the run end are out of scope";
-pub(crate) const RUN_TREE_DEGRADED: &str = "only the started command is observed";
-pub(crate) const RUN_TREE_MEMBERSHIP_UNKNOWN: &str = "handed-back descendants are unknown";
 /// Owned-pause gaps file under this subject with finite reasons
 /// (schema v3): the failed arm's count rides in
 /// `evidence.pause_partial`, never in the reason.
 pub(crate) const PAUSE_SKIP_SUBJECT: &str = "owned pause";
-pub(crate) const PAUSE_ARM_FAILED_REASON: &str =
-    "the pause arm failed before the first epoch; the owned child ran without pause protection";
-pub(crate) const PAUSE_STOP_DOUBT_SEEN_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (a stop was seen on the child); the owned child may have been stopped and was resumed";
-pub(crate) const PAUSE_STOP_DOUBT_UNREAD_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the state of the child could not be read); the owned child may have been stopped and was resumed";
-pub(crate) const PAUSE_STOP_DOUBT_HOOKS_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (running hooks could not be waited for); the owned child may have been stopped and was resumed";
-pub(crate) const PAUSE_STOP_DOUBT_REMOVAL_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the key could not be removed); the owned child may have been stopped and was resumed";
-pub(crate) const PAUSE_STOP_DOUBT_KEY_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the key was missing or unreadable); the owned child may have been stopped and was resumed";
-pub(crate) const PAUSE_STOP_DOUBT_ARM_REASON: &str = "the owned pause was withdrawn without proof that no hook had used it (the result of the arm is not known); the owned child may have been stopped and was resumed";
-/// One reason for each way that the proof can be missing.
-pub(crate) const PAUSE_STOP_DOUBT_REASONS: [&str; 6] = [
-    PAUSE_STOP_DOUBT_SEEN_REASON,
-    PAUSE_STOP_DOUBT_UNREAD_REASON,
-    PAUSE_STOP_DOUBT_HOOKS_REASON,
-    PAUSE_STOP_DOUBT_REMOVAL_REASON,
-    PAUSE_STOP_DOUBT_KEY_REASON,
-    PAUSE_STOP_DOUBT_ARM_REASON,
-];
-pub(crate) const PAUSE_RELEASE_UNPROVEN_REASON: &str = "the release after a failed pause arm could not be proven; the owned child may have waited stopped";
 /// Run first-map stop gaps file under this subject with one finite
 /// reason (schema v3): no call count is claimed, never guessed.
 pub(crate) const MEMBER_STOP_SKIP_SUBJECT: &str = "run first-map stop";
-pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
-    "the run first-map stop was unavailable; descendants ran without first-map protection";
 /// Learned-file gaps file under this subject with twenty-four finite reasons
 /// (schema v3): the staged-file count rides in
 /// `evidence.learned_staged_files`, the loss in
@@ -311,44 +262,6 @@ pub(crate) const MEMBER_STOP_UNAVAILABLE_REASON: &str =
 /// cap shares the file cap's counter: the row names which budget
 /// refused.
 pub(crate) const LEARNED_SKIP_SUBJECT: &str = "learned provider file";
-pub(crate) const LEARNED_FIRST_RUN_REASON: &str =
-    "a provider file was learned after its first use; its earlier calls were not observed";
-pub(crate) const LEARNED_OVERFLOW_REASON: &str =
-    "file-learning events were lost; some provider files may not have been learned";
-pub(crate) const LEARNED_CAP_REASON: &str =
-    "file learning reached its 32-file per-capture cap; further provider files were not learned";
-pub(crate) const LEARNED_TABLE_CAP_REASON: &str = "table learning reached its 32-module per-capture cap; further provider tables were not learned";
-pub(crate) const LEARNED_TABLE_UNBOUND_REASON: &str =
-    "a learned provider's tables lost their pinned identity; its calls were not observed";
-pub(crate) const LEARNED_TABLE_LATE_REASON: &str = "the function table of a learned provider file was read late or not at all; calls through it to functions that are not exported may be missing before that";
-/// A provider can hand out a table that it makes while it runs. Neither the
-/// file nor a scan that finds the file's tables in memory tells that. Only a
-/// getter seen returning one does.
-pub(crate) const LEARNED_TABLE_FILE_ONLY_REASON: &str = "no program was seen receiving the function table of a learned provider file; calls through another table than the ones in the file may be missing";
-/// The allowance grows with the bytes that the file occupies. Holes and
-/// repeated readings use it up, and some file systems name no bytes at all.
-pub(crate) const LEARNED_TABLE_SEARCH_ENDED_REASON: &str = "the search for function tables in a learned provider file used up its allowance before the end of the file; calls through a table it did not reach may be missing";
-pub(crate) const LEARNED_TABLE_TOO_MANY_REASON: &str = "a learned provider file has more relocations or function tables than p11scope reads from a file; calls of very short tools through its tables may be missing";
-pub(crate) const LEARNED_TABLE_CUT_SHORT_REASON: &str = "a learned provider file became shorter or unreadable while p11scope searched it for function tables; calls through a table it did not reach may be missing";
-pub(crate) const LEARNED_UNAVAILABLE_REASON: &str =
-    "file learning was unavailable; short-lived first loads of new provider files were not learned";
-pub(crate) const LEARNED_REPLACED_DELETED_REASON: &str =
-    "a provider file was replaced or deleted before staging; it was not learned";
-pub(crate) const LEARNED_UNNAMED_FILE_REASON: &str = "the kernel did not say which file a learned provider in a container is; it got no hooks, so its calls are missing";
-pub(crate) const LEARNED_DISABLED_REASON: &str = "file learning was disabled by the operator; short-lived first loads of new provider files were not learned";
-pub(crate) const LEARNED_MOUNT_NAMESPACE_REASON: &str = "file learning cannot see filesystems outside the observer's mount namespace; provider files opened only there were not learned";
-pub(crate) const LEARNED_UNMARKED_REASON: &str = "some filesystems were not marked for file learning, or a re-mark pass was still pending or could not start; short-lived first loads of new provider files opened only there were not learned";
-pub(crate) const LEARNED_UNJOINED_REASON: &str =
-    "a learned loader note never joined a planned row; its file is listed unattached";
-pub(crate) const LEARNED_NOTE_AMBIGUOUS_REASON: &str =
-    "a learned note key names more than one live file; the note is listed without file details";
-pub(crate) const LEARNED_NOTE_UNPINNED_REASON: &str =
-    "no live pin remains for a learned note key; the note is listed without file details";
-pub(crate) const LEARNED_PROOF_PAST_RETENTION_REASON: &str = "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned";
-pub(crate) const LEARNED_PROOF_SCATTERED_REASON: &str = "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned";
-pub(crate) const LEARNED_PROOF_WITNESS_REASON: &str = "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned";
-pub(crate) const LEARNED_PROOF_REFUSED_REASON: &str = "a provider file refused examination, so its exports could not be established; it was not learned";
-pub(crate) const LEARNED_PROOF_BUDGET_REASON: &str = "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned";
 /// Metrics-lane short-lived scope gaps file under this subject with
 /// one finite reason (schema v3): metrics captures never arm file
 /// learning, so providers mapped only by short-lived processes that
@@ -360,50 +273,11 @@ pub(crate) const LEARNED_PROOF_BUDGET_REASON: &str = "a provider file exhausted 
 /// tree, and a metrics capture that scanned every short-lived
 /// mapper attached its providers through the scan.
 pub(crate) const METRICS_SHORT_LIVED_SUBJECT: &str = "metrics short-lived scope";
-pub(crate) const METRICS_SHORT_LIVED_REASON: &str = "providers loaded only by short-lived processes are not attached in metrics mode (no file learning)";
 /// The presented path for a discovery row published without file
 /// details (an unjoined learned note with no live pin to name):
 /// transparent, never a rival claim, always beside the named gap
 /// that explains the missing identity.
 pub(crate) const UNKNOWN_MODULE_PATH: &str = "unknown";
-pub(super) const DISCOVERY_UNAVAILABLE: &str = "discovery unavailable";
-/// Gap-noise folds: mid-flight exits, scan-budget stops and
-/// loader-context misses project to these finite public reasons
-/// instead of the generic redaction. Each folds exact internal pairs
-/// only (the ceiling by its fixed reason sentence, whatever subject
-/// filed it); function subjects always keep their entry row, and
-/// folding renames rows, never drops them.
-pub(super) const MID_FLIGHT_REASON: &str = "process exited mid-flight";
-pub(super) const SCAN_BUDGET_REASON: &str = "scan budget exhausted";
-pub(super) const LOADER_CONTEXT_REASON: &str = "no unique attached loader context";
-pub(super) const ENTRY_UNAVAILABLE: &str = "function entry unavailable";
-pub(super) const TABLE_UNAVAILABLE: &str = "function table unavailable in file-backed data";
-pub(crate) const SHARED_OVERLAY_UNCERTAINTY: &str = "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing";
-pub(super) const PHYSICAL_IDENTITY_AMBIGUITY: &str =
-    "physical identity is ambiguous; the collision group was not attached";
-pub(super) const STATIC_GAP_INCOMPLETE: &str = "static probe coverage gap incomplete";
-pub(super) const STATIC_GAP_RECOVERED: &str = "static probes detached and exact pairs reattached";
-pub(super) const PROCESS_VIEW_CAPACITY_EXHAUSTED: &str =
-    "capture process-view capacity was exhausted; remaining generations were not scanned";
-pub(super) const LOADER_CONTEXT_CAPACITY_EXHAUSTED: &str =
-    "loader context capacity 256 is exhausted";
-pub(super) const LOADER_CONTEXT_CHILD_RESERVE: &str = "loader contexts 249-256 are reserved for the run's own command; a descendant arm past 248 was refused";
-pub(super) const LOADER_SCAN_LEDGER_EXCEEDED: &str =
-    "a deferred loader memory scan exceeded the bounded loader-context ledger";
-pub(super) const LOADER_ARM_LEDGER_FULL: &str = "the bounded loader-arm catch-up ledger was full";
-/// The renewing work-ceiling gap's finite public reason (controller
-/// ruling 11:38): the engine's fixed internal sentence, copied here
-/// so public output never drifts with internal rewording. Matches
-/// the exact static producer pair only; path-bearing lookalikes
-/// keep the generic fallback.
-pub(super) const DISCOVERY_WORK_CEILING_DEFERRED: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
-/// A program whose mappings changed during each of up to 30 looks at it.
-pub(super) const OPEN_FOR_WRITING: &str = p11scope_providers::FileRefusal::OpenForWriting.text();
-pub(super) const MAPPINGS_KEPT_CHANGING: &str = "a program changed its mappings each time p11scope read it, so a library was not looked at in that program; its calls may be missing";
-pub(super) const MANIFEST_OBJECT_UNAVAILABLE: &str = "manifest object unavailable";
-pub(super) const PREARM_OBJECT_UNAVAILABLE: &str = "prearm object unavailable";
-pub(super) const DISCOVERY_TRANSPORT_UNAVAILABLE: &str = "discovery transport unavailable";
-pub(super) const DEEP_SCAN_SELECTION_CAPPED: &str = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
 
 pub(super) fn label(r: &SlotReport) -> String {
     let names = crate::plan::presented_label(&r.names, &r.ordinals, r.file_offset);

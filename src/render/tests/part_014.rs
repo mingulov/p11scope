@@ -250,7 +250,7 @@ fn cap_skip_forces_partial_in_profile_and_metrics() {
     assert_eq!(ev.completeness, "PARTIAL");
     let expected = serde_json::json!({
         "name": "discovery subject",
-        "reason": "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers",
+        "reason": DEEP_SCAN_SELECTION_CAPPED,
     });
     let profile = profile_json(
         &reports_fixture(),

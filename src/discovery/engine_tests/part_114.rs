@@ -19,7 +19,7 @@ fn live_transport_failure_applies_prefix_and_gaps_instead_of_aborting() {
             .publish.counters
             .object_skips
             .iter()
-            .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
+            .any(|skip| skip.reason.starts_with(DISCOVERY_TRANSPORT_UNAVAILABLE)),
         "{:?}",
         engine.publish.counters.object_skips
     );
@@ -40,7 +40,7 @@ fn live_clean_prefix_applies_without_transport_gap() {
             .publish.counters
             .object_skips
             .iter()
-            .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
+            .any(|skip| skip.reason.starts_with(DISCOVERY_TRANSPORT_UNAVAILABLE)),
         "{:?}",
         engine.publish.counters.object_skips
     );

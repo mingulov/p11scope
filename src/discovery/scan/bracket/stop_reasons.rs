@@ -164,8 +164,8 @@ pub(crate) const MAPPING_CHANGED_REASON: &str =
 
 /// The same refusal once no rescan is left or the capture ends. Another
 /// process may have the file hooked, so the calls are not said to be lost.
-pub(crate) const MAPPINGS_KEPT_CHANGING_REASON: &str = "a program changed its mappings each time \
-     p11scope read it, so a library was not looked at in that program; its calls may be missing";
+pub(crate) const MAPPINGS_KEPT_CHANGING_REASON: &str =
+    crate::report_reasons::MAPPINGS_KEPT_CHANGING;
 
 /// A resumed object whose cached rows could not be re-read or
 /// re-admitted on a running pass: its carried progress is kept.

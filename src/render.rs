@@ -8,7 +8,6 @@ use crate::discovery::elf_needed::{
     GapExeHints, STATIC_HINT_LABEL, STATIC_HINT_SCOPE_D_TRANSITIVE,
 };
 use crate::discovery::scan::{ExcludedRecord, Skipped};
-use crate::kinds;
 use crate::mechanism_names::{mechanism_label, mechanism_name};
 use crate::metrics::{ArgumentReads, SlotReport, percentile_ns};
 use crate::plan::{ModuleId, TableSummary};
@@ -18,6 +17,15 @@ use p11scope_manifest::manifest::{SelectionAuthority, SelectionRequest};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+#[cfg(test)]
+use crate::report_reasons::{
+    COVERAGE_RETIRED_REASON, DISCOVERY_TRANSPORT_UNAVAILABLE, DISCOVERY_UNAVAILABLE,
+    EXIT_RESCAN_PUBLIC_REASON, EXIT_RESCAN_UNPROVEN_PUBLIC_REASON, MANIFEST_OBJECT_UNAVAILABLE,
+    MEMBER_STOP_UNAVAILABLE_REASON, METRICS_SHORT_LIVED_REASON, PAUSE_ARM_FAILED_REASON,
+    PAUSE_RELEASE_UNPROVEN_REASON, PREARM_OBJECT_UNAVAILABLE, STATIC_GAP_RECOVERED,
+    STOPPED_BEFORE_ATTACH_REASON, TABLE_UNAVAILABLE,
+};
 
 /// The names of the report documents, for their writers and their readers.
 pub(crate) const SCHEMA_INVENTORY_V1: &str = "p11scope/inventory/v1";
@@ -489,7 +497,7 @@ fn physical_gap_category_requires_exact_internal_subject_and_description() {
             ),
             (
                 "physical static probe gap".to_string(),
-                "static probes detached and exact pairs reattached".to_string(),
+                STATIC_GAP_RECOVERED.to_string(),
             ),
         ] {
             let projected = capture_skipped_out(&Skipped { subject, reason });
@@ -612,13 +620,10 @@ fn pause_release_unproven_gap_histogram_names_the_row_with_its_count() {
 fn a_stop_before_attach_is_a_reason_of_its_own() {
     let projected = capture_skipped_out(&Skipped {
         subject: "capture start".into(),
-        reason: "stopped before the probes were attached; no call was counted".into(),
+        reason: STOPPED_BEFORE_ATTACH_REASON.into(),
     });
     assert_eq!(projected.name, "capture start");
-    assert_eq!(
-        projected.reason,
-        "stopped before the probes were attached; no call was counted"
-    );
+    assert_eq!(projected.reason, STOPPED_BEFORE_ATTACH_REASON);
     for allowed in &schema_skip_reason_enums() {
         assert!(allowed.contains(&projected.reason), "{allowed:?}");
     }
@@ -637,7 +642,7 @@ fn coverage_retired_gaps_project_under_their_own_subject_with_finite_reason() {
     assert_eq!(projected.name, COVERAGE_RETIRED_SUBJECT);
     assert_eq!(projected.reason, COVERAGE_RETIRED_REASON);
     let json = serde_json::to_string(&projected).unwrap();
-    assert!(!json.contains("discovery unavailable"), "{json}");
+    assert!(!json.contains(DISCOVERY_UNAVAILABLE), "{json}");
     for reason in [
         "counting probes were retired: /opt/secret/provider.so (os error 13)",
         "anything else under this subject",
@@ -659,17 +664,17 @@ fn never_stop_gaps_project_to_finite_reasons_without_paths() {
         (
             "/opt/secret/provider.so",
             "manifest object unavailable: cannot open the file now (os error 13)",
-            "manifest object unavailable",
+            MANIFEST_OBJECT_UNAVAILABLE,
         ),
         (
             "/opt/secret/prearm.so",
             "prearm object unavailable: the pre-arm file locator no longer resolves",
-            "prearm object unavailable",
+            PREARM_OBJECT_UNAVAILABLE,
         ),
         (
             "live discovery transport",
             "discovery transport unavailable: dequeue failed after 2 records",
-            "discovery transport unavailable",
+            DISCOVERY_TRANSPORT_UNAVAILABLE,
         ),
     ] {
         let projected = capture_skipped_out(&Skipped {

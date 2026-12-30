@@ -17,7 +17,7 @@ fn terminal_rowless_resolved_note_publishes_with_its_gap() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_UNJOINED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_UNJOINED_REASON
         }),
         "the record names its unjoined gap: {:?}",
         ghost.skipped
@@ -73,7 +73,7 @@ fn terminal_exact_duplicate_note_without_row_publishes_representation() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_UNJOINED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_UNJOINED_REASON
         }),
         "the record names its unjoined gap: {:?}",
         ghost.skipped
@@ -360,7 +360,7 @@ fn terminal_unjoined_gaps_dedupe_at_top_level() {
         .iter()
         .filter(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_UNJOINED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_UNJOINED_REASON
         })
         .count();
     assert_eq!(unjoined, 1, "one shared top-level gap row, got {unjoined}");
@@ -441,8 +441,7 @@ fn learned_cap_names_the_excess_once() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "file learning reached its 32-file per-capture cap; \
-                         further provider files were not learned"
+                    == LEARNED_CAP_REASON
         }),
         "the cap names its excess once: {public:?}"
     );

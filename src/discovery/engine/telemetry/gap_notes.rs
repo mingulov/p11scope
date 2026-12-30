@@ -23,7 +23,7 @@ impl Engine {
     pub(crate) fn note_member_stop_unavailable(&mut self) {
         self.mark_partial(
             crate::render::MEMBER_STOP_SKIP_SUBJECT,
-            crate::render::MEMBER_STOP_UNAVAILABLE_REASON,
+            crate::report_reasons::MEMBER_STOP_UNAVAILABLE_REASON,
         );
     }
 

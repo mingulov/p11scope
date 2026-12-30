@@ -39,7 +39,7 @@
         // The report recognises the row that is really made here.
         assert_eq!(
             crate::render::capture_skipped_out(&rows[0]).reason,
-            crate::render::SHARED_OVERLAY_UNCERTAINTY,
+            crate::report_reasons::SHARED_OVERLAY_UNCERTAINTY,
             "{rows:?}"
         );
         // It stays true, and it is said, until there is an answer.
@@ -548,7 +548,7 @@
         let copy = opened("copy.so");
         let rows = pinned.absorb(copy.clone());
         let reasons: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
-        assert_eq!(reasons, [crate::render::SECOND_COPY_REASON]);
+        assert_eq!(reasons, [crate::report_reasons::SECOND_COPY_REASON]);
         assert_eq!(pinned.pinned().count(), 1);
 
         let path = super::test_fixture::PATH;
@@ -747,7 +747,7 @@
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(
             crate::render::capture_skipped_out(&rows[0]).reason,
-            crate::render::SHARED_OVERLAY_UNCERTAINTY
+            crate::report_reasons::SHARED_OVERLAY_UNCERTAINTY
         );
         let mut one = pins(&[(overlay(102), "bbbbbbbb", 1)]);
         assert!(fold_newly_opened(&mut one).1.is_empty());

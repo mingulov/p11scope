@@ -5,6 +5,7 @@
 use super::*;
 use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
 use crate::manifest_input::walk_read_the_table;
+use crate::report_reasons::{HistogramStyle, ReportReason};
 
 /// One `TABLE-NAME: reason xN, …` line per function row with errors, in
 /// table order. Verbose lists every distinct failure code; concise
@@ -212,19 +213,12 @@ pub(super) fn cause_fragments(
                 for skip in ev
                     .skipped
                     .iter()
-                    .filter(|skip| skip.reason != NULL_POINTER_REASON)
+                    .filter(|skip| skip.reason != crate::report_reasons::NULL_POINTER_REASON)
                 {
                     if skip.name == DISCOVERY_SUBJECT {
-                        if skip.reason != MID_FLIGHT_REASON
-                            && skip.reason != SCAN_BUDGET_REASON
-                            && skip.reason != LOADER_CONTEXT_REASON
-                            && skip.reason != EXIT_RESCAN_PUBLIC_REASON
-                            && skip.reason != EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
-                            && skip.reason != LOADER_HOOK_UNSET_REASON
-                            && skip.reason != LOADER_ON_OVERLAY_REASON
-                            && skip.reason != LIST_NOT_SEEN_REASON
-                            && skip.reason != OPEN_FOR_WRITING
-                        {
+                        let excluded = ReportReason::from_public_row(&skip.name, &skip.reason)
+                            .is_some_and(ReportReason::discovery_bucket_excluded);
+                        if !excluded {
                             subjects += 1;
                         }
                     } else if skip.name == LEARNED_SKIP_SUBJECT
@@ -235,10 +229,14 @@ pub(super) fn cause_fragments(
                     {
                         // Named by the histogram below with its count,
                         // not as a skipped function.
-                    } else if p11scope_unseen::read_last_look_row(&skip.name, &skip.reason)
-                        .is_some()
+                    } else if let Some(reason) =
+                        ReportReason::from_public_row(&skip.name, &skip.reason)
                     {
-                        fragments.push(tag(skip.reason.clone()));
+                        if reason.is_last_look() {
+                            fragments.push(tag(skip.reason.clone()));
+                        } else {
+                            functions += 1;
+                        }
                     } else {
                         functions += 1;
                     }
@@ -260,73 +258,27 @@ pub(super) fn cause_fragments(
                 // One histogram line per named limit present, in canonical
                 // order; the labels are the finite public reasons, never
                 // raw skip text, so no target data can reach this line.
-                for reason in [
-                    LOADER_HOOK_UNSET_REASON,
-                    LOADER_ON_OVERLAY_REASON,
-                    LIST_NOT_SEEN_REASON,
-                    OPEN_FOR_WRITING,
-                    PROCESS_VIEW_CAPACITY_EXHAUSTED,
-                    DEEP_SCAN_SELECTION_CAPPED,
-                    LOADER_CONTEXT_CAPACITY_EXHAUSTED,
-                    LOADER_CONTEXT_CHILD_RESERVE,
-                    LOADER_SCAN_LEDGER_EXCEEDED,
-                    LOADER_ARM_LEDGER_FULL,
-                    DISCOVERY_WORK_CEILING_DEFERRED,
-                    MID_FLIGHT_REASON,
-                    EXIT_RESCAN_UNPROVEN_PUBLIC_REASON,
-                    SCAN_BUDGET_REASON,
-                    LOADER_CONTEXT_REASON,
-                    LEARNED_FIRST_RUN_REASON,
-                    LEARNED_OVERFLOW_REASON,
-                    LEARNED_CAP_REASON,
-                    LEARNED_TABLE_CAP_REASON,
-                    LEARNED_TABLE_UNBOUND_REASON,
-                    LEARNED_TABLE_LATE_REASON,
-                    LEARNED_TABLE_FILE_ONLY_REASON,
-                    LEARNED_TABLE_SEARCH_ENDED_REASON,
-                    LEARNED_TABLE_TOO_MANY_REASON,
-                    LEARNED_TABLE_CUT_SHORT_REASON,
-                    LEARNED_UNAVAILABLE_REASON,
-                    LEARNED_REPLACED_DELETED_REASON,
-                    LEARNED_UNNAMED_FILE_REASON,
-                    LEARNED_DISABLED_REASON,
-                    LEARNED_MOUNT_NAMESPACE_REASON,
-                    LEARNED_UNMARKED_REASON,
-                    LEARNED_PROOF_PAST_RETENTION_REASON,
-                    LEARNED_PROOF_SCATTERED_REASON,
-                    LEARNED_PROOF_WITNESS_REASON,
-                    LEARNED_PROOF_REFUSED_REASON,
-                    METRICS_SHORT_LIVED_REASON,
-                    COVERAGE_RETIRED_REASON,
-                    PAUSE_ARM_FAILED_REASON,
-                    PAUSE_RELEASE_UNPROVEN_REASON,
-                    PAUSE_STOP_DOUBT_SEEN_REASON,
-                    PAUSE_STOP_DOUBT_UNREAD_REASON,
-                    PAUSE_STOP_DOUBT_HOOKS_REASON,
-                    PAUSE_STOP_DOUBT_REMOVAL_REASON,
-                    PAUSE_STOP_DOUBT_KEY_REASON,
-                    PAUSE_STOP_DOUBT_ARM_REASON,
-                    MEMBER_STOP_UNAVAILABLE_REASON,
-                ] {
+                for reason in ReportReason::HISTOGRAM_ORDER {
                     let hits = ev
                         .skipped
                         .iter()
-                        .filter(|skip| skip.reason == reason)
+                        .filter(|skip| {
+                            ReportReason::from_reason_text(&skip.reason) == Some(*reason)
+                        })
                         .count() as u64;
+                    if hits == 0 {
+                        continue;
+                    }
                     // The rows do not say how many programs lack the hook or got
                     // such a list, or how many files are being written.
-                    if hits > 0
-                        && matches!(
-                            reason,
-                            LOADER_HOOK_UNSET_REASON
-                                | LOADER_ON_OVERLAY_REASON
-                                | LIST_NOT_SEEN_REASON
-                                | OPEN_FOR_WRITING
-                        )
-                    {
-                        fragments.push(tag(reason.into()));
-                    } else if hits > 0 {
-                        fragments.push(tag(format!("{reason}: {hits}")));
+                    match reason.histogram() {
+                        HistogramStyle::Bare => {
+                            fragments.push(tag(reason.text().to_string()));
+                        }
+                        HistogramStyle::Counted => {
+                            fragments.push(tag(format!("{}: {hits}", reason.text())));
+                        }
+                        HistogramStyle::Hidden => {}
                     }
                 }
                 // One coverage line for processes that exited under
@@ -751,7 +703,7 @@ pub(super) fn skipped_item_list(ev: &Evidence) -> Vec<String> {
     for skip in ev
         .skipped
         .iter()
-        .filter(|skip| skip.reason != NULL_POINTER_REASON)
+        .filter(|skip| skip.reason != crate::report_reasons::NULL_POINTER_REASON)
         // These are said as they are, above.
         .filter(|skip| p11scope_unseen::read_last_look_row(&skip.name, &skip.reason).is_none())
     {
@@ -892,6 +844,10 @@ mod tests {
     /// proofs instead of silence.
     #[test]
     fn proof_gap_histogram_names_every_reason_with_its_count() {
+        use crate::report_reasons::{
+            LEARNED_PROOF_PAST_RETENTION_REASON, LEARNED_PROOF_REFUSED_REASON,
+            LEARNED_PROOF_SCATTERED_REASON, LEARNED_PROOF_WITNESS_REASON,
+        };
         let mut ev = tests::evidence();
         ev.skipped = [
             LEARNED_PROOF_PAST_RETENTION_REASON,

@@ -40,7 +40,7 @@ fn evidence_for_appends_table_gap_backstop_row() {
         ev.skipped,
         vec![render::SkippedOut {
             name: "discovery subject".into(),
-            reason: "function table unavailable in file-backed data".into(),
+            reason: TABLE_UNAVAILABLE.into(),
         }],
         "the silent empty decode renders its named gap"
     );
@@ -175,7 +175,7 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
 )
     };
     let subject = render::METRICS_SHORT_LIVED_SUBJECT;
-    let reason = render::METRICS_SHORT_LIVED_REASON;
+    let reason = crate::report_reasons::METRICS_SHORT_LIVED_REASON;
     fn rows<'a>(ev: &'a render::Evidence, subject: &str) -> Vec<&'a render::SkippedOut> {
         ev.skipped
             .iter()
@@ -867,7 +867,7 @@ fn a_getter_call_without_a_seen_answer_leaves_no_report_exact() {
             let cause = if profile { "interface_selection" } else { "skipped" };
             let causes = &evidence.gap_classes.observation.causes;
             assert_eq!(causes.contains(&cause), missing, "{profile} {calls}: {causes:?}");
-            let is_named = |it: &render::SkippedOut| it.reason == render::LIST_NOT_SEEN_REASON;
+            let is_named = |it: &render::SkippedOut| it.reason == crate::report_reasons::LIST_NOT_SEEN_REASON;
             let named = evidence.skipped.iter().filter(|it| is_named(it)).count();
             assert_eq!(named, usize::from(missing && !profile), "metrics names it here");
             if missing {

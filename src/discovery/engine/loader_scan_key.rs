@@ -8,7 +8,8 @@ use super::*;
 /// work ceiling (controller ruling 11:38): fixed text, so the
 /// published output keeps one entry however many intervals exhaust.
 pub(crate) const WORK_INTERVAL_GAP_SUBJECT: &str = "live discovery work budget";
-pub(crate) const WORK_INTERVAL_GAP_REASON: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
+pub(crate) const WORK_INTERVAL_GAP_REASON: &str =
+    crate::report_reasons::DISCOVERY_WORK_CEILING_DEFERRED;
 
 #[cfg(test)]
 impl Engine {}

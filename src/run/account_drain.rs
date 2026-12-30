@@ -211,7 +211,7 @@ pub(super) fn apply_terminal_ring_outcome(
     };
     evidence.skipped.push(render::SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: crate::report_reasons::DISCOVERY_UNAVAILABLE.into(),
     });
     emit_capture_diagnostic(&format!(
         "p11scope: final ring cross-check filed stale: {detail}"

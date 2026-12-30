@@ -194,7 +194,7 @@
         );
         assert_eq!(
             skipped[0].reason,
-            crate::render::LEARNED_TABLE_UNBOUND_REASON,
+            crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
             "the lost stream names the learned outcome"
         );
         let unpinned = &bound[0].scanned.tables[0].unpinned;

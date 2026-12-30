@@ -8,7 +8,7 @@ fn retry_total_in_default_text_breakdown_under_verbose() {
     let mut ev = evidence();
     ev.skipped = vec![SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     }];
     ev.discovery_retry_classes = BTreeMap::from([
         ("process-view".to_string(), 72),
@@ -41,7 +41,7 @@ fn retry_total_in_default_text_breakdown_under_verbose() {
     let mut ev = evidence();
     ev.skipped = vec![SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     }];
     ev.verdict();
     let out = scope_summary_with_verbosity(
@@ -77,7 +77,7 @@ fn verbose_drops_the_dominant_class_fragment() {
     let mut ev = evidence();
     ev.skipped = vec![SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     }];
     ev.discovery_retry_classes = BTreeMap::from([
         ("process-view".to_string(), 19861),
@@ -288,7 +288,7 @@ fn owned_run_without_pause_names_the_missed_provider_load() {
                           rerun with --pause auto";
     let subject = || SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     };
     let mut ev = evidence();
     ev.discovery.modules.clear();

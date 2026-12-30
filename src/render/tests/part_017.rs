@@ -33,7 +33,7 @@ fn work_ceiling_wordings_project_to_scan_budget() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "scan budget exhausted",
+            projected.reason, SCAN_BUDGET_REASON,
             "{subject} {reason}"
         );
     }
@@ -43,7 +43,7 @@ fn work_ceiling_wordings_project_to_scan_budget() {
         reason: CEILING.into(),
     });
     assert_eq!(kept.name, "C_Sign");
-    assert_eq!(kept.reason, "function entry unavailable");
+    assert_eq!(kept.reason, ENTRY_UNAVAILABLE);
     // No path subject survives the fold, in JSON or in text.
     let mut ev = evidence();
     ev.skipped = internals
@@ -69,7 +69,7 @@ fn work_ceiling_wordings_project_to_scan_budget() {
     assert!(!rendered.contains("/private/"), "{rendered}");
     let text = scope_summary("pid", &reports_fixture(), &ev);
     assert!(!text.contains("PRIVATE_"), "{text}");
-    assert!(text.contains("scan budget exhausted: 12"), "{text}");
+    assert!(text.contains(&format!("{SCAN_BUDGET_REASON}: 12")), "{text}");
 }
 
 /// Gap-noise fold: the two no-unique-loader-context pairs project
@@ -95,7 +95,7 @@ fn loader_context_pairs_project_to_their_own_reason() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "no unique attached loader context",
+            projected.reason, LOADER_CONTEXT_REASON,
             "{subject} {reason}"
         );
     }
@@ -113,7 +113,7 @@ fn loader_context_pairs_project_to_their_own_reason() {
     assert_eq!(ev.skipped.len(), 2);
     let text = scope_summary("pid", &reports_fixture(), &ev);
     assert!(
-        text.contains("no unique attached loader context: 2"),
+        text.contains(&format!("{LOADER_CONTEXT_REASON}: 2")),
         "{text}"
     );
     assert!(!text.contains("discovery steps unavailable"), "{text}");
@@ -183,7 +183,7 @@ fn fold_near_misses_stay_generic() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "discovery unavailable",
+            projected.reason, DISCOVERY_UNAVAILABLE,
             "{subject} {reason}"
         );
     }
@@ -210,7 +210,7 @@ fn fold_near_misses_stay_generic() {
 #[test]
 fn scan_cap_selection_names_the_limit_with_a_finite_reason() {
     use crate::discovery::scan::Skipped;
-    let finite = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
+    let finite = DEEP_SCAN_SELECTION_CAPPED;
     for (subject, reason) in [
         (
             "system",
@@ -254,7 +254,7 @@ fn scan_cap_selection_names_the_limit_with_a_finite_reason() {
         });
         assert_eq!(projected.name, "discovery subject", "{subject} {reason}");
         assert_eq!(
-            projected.reason, "discovery unavailable",
+            projected.reason, DISCOVERY_UNAVAILABLE,
             "{subject} {reason}"
         );
     }
@@ -268,7 +268,7 @@ fn scan_cap_selection_names_the_limit_with_a_finite_reason() {
 #[test]
 fn deep_scan_selection_reports_counted_gap_in_text_and_json() {
     use crate::discovery::scan::Skipped;
-    let finite = "discovery deep-scan selection was capped; unselected processes may contain undiscovered providers";
+    let finite = DEEP_SCAN_SELECTION_CAPPED;
     let internal = Skipped {
         subject: "system".into(),
         reason: "358 processes in scope; discovery selected 234 for deep scanning by provider rarity (limit 256); unselected processes may contain undiscovered providers".into(),

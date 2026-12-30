@@ -3,6 +3,11 @@
 //! Skip-projection tests: finite reasons under their own subjects.
 
 use super::*;
+use crate::report_reasons::{
+    ADMISSION_WINDOW_PENDING, DISCOVERY_UNAVAILABLE, FILE_OPEN_FOR_WRITING,
+    LOADER_HOOK_UNSET_REASON, RUN_TREE_DEGRADED, RUN_TREE_MEMBERSHIP_UNKNOWN, RUN_TREE_SURVIVORS,
+    TICK_QUANTUM_DEFERRED,
+};
 
 /// Run-tree gaps project under their own subject with their finite
 /// reason intact; anything else under the subject fails closed to the
@@ -22,7 +27,7 @@ fn run_tree_gaps_project_under_their_own_subject_with_finite_reasons() {
         assert_eq!(projected.name, "run process tree");
         assert_eq!(projected.reason, reason);
         let json = serde_json::to_string(&projected).unwrap();
-        assert!(!json.contains("discovery unavailable"), "{json}");
+        assert!(!json.contains(DISCOVERY_UNAVAILABLE), "{json}");
     }
     for reason in [
         "1 process-tree member was still present",
@@ -49,23 +54,23 @@ fn tick_deferrals_project_to_their_finite_reasons() {
     for (reason, public) in [
         (
             "tick deep-scan quantum exhausted; refreshed views deferred to the next tick",
-            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+            TICK_QUANTUM_DEFERRED,
         ),
         (
             "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick",
-            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+            TICK_QUANTUM_DEFERRED,
         ),
         (
             "new processes pending beyond the tick admission limit; deferred to the next tick",
-            "tick admission window exhausted; pending new processes were deferred to the next tick",
+            ADMISSION_WINDOW_PENDING,
         ),
         (
             "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
-            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+            TICK_QUANTUM_DEFERRED,
         ),
         (
             "1 new process pending; tick admitted 0 for deep scanning (tick limit 64)",
-            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+            TICK_QUANTUM_DEFERRED,
         ),
     ] {
         let projected = capture_skipped_out(&Skipped {
@@ -130,22 +135,14 @@ fn tick_deferral_causes_project_from_their_producers() {
         reason: isolation.clone(),
     });
     assert_eq!(projected.name, "discovery subject", "{isolation}");
-    assert_eq!(
-        projected.reason,
-        "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
-        "{isolation}"
-    );
+    assert_eq!(projected.reason, TICK_QUANTUM_DEFERRED, "{isolation}");
     let hold = "new processes pending beyond the tick admission limit; deferred to the next tick";
     let projected = capture_skipped_out(&Skipped {
         subject: "live discovery tick".into(),
         reason: hold.into(),
     });
     assert_eq!(projected.name, "discovery subject", "{hold}");
-    assert_eq!(
-        projected.reason,
-        "tick admission window exhausted; pending new processes were deferred to the next tick",
-        "{hold}"
-    );
+    assert_eq!(projected.reason, ADMISSION_WINDOW_PENDING, "{hold}");
 }
 
 #[test]
@@ -153,7 +150,7 @@ fn what_keeps_hooks_out_is_said_in_the_coverage_line() {
     use crate::cli::TextVerbosity;
     let reasons = [
         ("live loader arming", LOADER_HOOK_UNSET_REASON),
-        ("/home/me/lib.so", OPEN_FOR_WRITING),
+        ("/home/me/lib.so", FILE_OPEN_FOR_WRITING),
     ];
     for (subject, reason) in reasons {
         let mut ev = super::tests::evidence();

@@ -10,14 +10,14 @@ pub const ENDED_PROGRAMS_SUBJECT: &str =
     "programs that ended, libraries loaded last may be missing";
 
 /// Why a report is not whole although each of these programs was read.
-const ENDED_REASON: &str =
+pub const ENDED_REASON: &str =
     "a program ended; a library that it loaded after p11scope's last look is not listed";
 
 /// The name of the row that carries [`LOADED_REASON`].
 pub const LOADED_LAST_SUBJECT: &str = "libraries loaded after the last look";
 
 /// Why a report is not whole although these programs were read and still run.
-const LOADED_REASON: &str =
+pub const LOADED_REASON: &str =
     "a program loaded a library after p11scope's last look; it is not listed";
 
 /// The name of the row that carries [`UNCHECKED_REASON`].
@@ -25,7 +25,7 @@ pub const UNCHECKED_SUBJECT: &str = "libraries not checked after the last look";
 
 /// Why a report is not whole although these programs were read and still run:
 /// what they have loaded could not be read at the end.
-const UNCHECKED_REASON: &str =
+pub const UNCHECKED_REASON: &str =
     "p11scope could not check what a running program loaded after its last look";
 
 /// How many programs a row speaks of, then why the report is not whole.

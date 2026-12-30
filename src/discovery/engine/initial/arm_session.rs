@@ -85,11 +85,11 @@ impl Engine {
             self.prearm_watch.drop_live_witness();
             let _ = crate::sink::try_stderr_line(&format!(
                 "p11scope: {}",
-                crate::render::STOPPED_BEFORE_ATTACH_REASON
+                crate::report_reasons::STOPPED_BEFORE_ATTACH_REASON
             ));
             self.mark_partial(
                 crate::render::CAPTURE_START_SUBJECT,
-                crate::render::STOPPED_BEFORE_ATTACH_REASON,
+                crate::report_reasons::STOPPED_BEFORE_ATTACH_REASON,
             );
             return self.finish_start_capture_attempt(snapshot, Ok(session));
         }

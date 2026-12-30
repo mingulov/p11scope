@@ -172,7 +172,7 @@ fn a_failed_first_publication_is_a_gap() {
     });
 }
 
-const HOOK_UNSET: &str = crate::render::LOADER_HOOK_UNSET_REASON;
+const HOOK_UNSET: &str = crate::report_reasons::LOADER_HOOK_UNSET_REASON;
 
 /// The skip rows as the report has them.
 fn public_rows(engine: &Engine) -> Vec<(String, String)> {

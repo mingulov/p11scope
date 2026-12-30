@@ -72,7 +72,7 @@ fn async_global_pending_retirement_with_planned_reattach_files_for_every_attache
     assert!(
         case.engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         case.engine.publish.counters.object_skips
@@ -105,7 +105,7 @@ fn async_global_pending_retirement_with_planned_reattach_files_for_every_attache
 fn retire_skip_filed(engine: &Engine) -> bool {
     engine.publish.counters.object_skips.iter().any(|skip| {
         skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-            && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+            && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
     })
 }
 

@@ -209,7 +209,7 @@ fn loader_counts_distinguish_unbound_and_unkeyed_contexts() {
     assert_eq!(engine.publish.counters.object_skips.len(), 1);
     assert_eq!(
         render::capture_skipped_out(&engine.publish.counters.object_skips[0]).reason,
-        "discovery unavailable"
+        DISCOVERY_UNAVAILABLE
     );
 
     engine.loader_registry.tombstone(first).unwrap();

@@ -201,7 +201,7 @@ impl Engine {
         self.note_went_on_unhooked(tgid);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
-            crate::render::LEARNED_FIRST_RUN_REASON,
+            crate::report_reasons::LEARNED_FIRST_RUN_REASON,
         );
         if crate::run::capture_diagnostics_on() {
             eprintln!("p11scope: stopped run member {tgid} resumed at its bound ({why})");
@@ -475,7 +475,7 @@ impl Engine {
             // staging's own row is suppressed (`stop_staged`).
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_FIRST_RUN_REASON,
+                crate::report_reasons::LEARNED_FIRST_RUN_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!("p11scope: member-stop watchdog lost before a staged provider attached");
@@ -632,7 +632,7 @@ impl Engine {
                     self.member_stops.stats.refused_resumes.saturating_add(1);
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
-                    crate::render::LEARNED_FIRST_RUN_REASON,
+                    crate::report_reasons::LEARNED_FIRST_RUN_REASON,
                 );
             } else {
                 // The member runs before its provider's probes: its first
@@ -659,7 +659,7 @@ impl Engine {
         if refused > 0 {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_FIRST_RUN_REASON,
+                crate::report_reasons::LEARNED_FIRST_RUN_REASON,
             );
         }
     }

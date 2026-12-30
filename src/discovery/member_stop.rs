@@ -830,7 +830,7 @@ impl Engine {
         self.note_went_on_unhooked(tgid);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
-            crate::render::LEARNED_FIRST_RUN_REASON,
+            crate::report_reasons::LEARNED_FIRST_RUN_REASON,
         );
         if crate::run::capture_diagnostics_on() {
             eprintln!("p11scope: run member {tgid} resumed before its provider attached ({why})");

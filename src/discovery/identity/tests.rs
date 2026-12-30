@@ -2,6 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/identity.rs
 
+use crate::report_reasons::{
+    MANIFEST_OBJECT_UNAVAILABLE, PHYSICAL_IDENTITY_AMBIGUITY, PREARM_OBJECT_UNAVAILABLE,
+};
 use scopekit_identity::file::allowlist::{InodeNumbers, inode_numbers, repeating_file_system};
 use scopekit_identity::file::change::pin_of_fd;
 use scopekit_identity::file::guard::pin_proof_assembly;

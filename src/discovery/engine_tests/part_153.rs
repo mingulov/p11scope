@@ -402,7 +402,7 @@ fn exit_rescan_records_count_name_and_latch_at_the_engine_seam() {
         skips
             .iter()
             .all(|skip| render::capture_skipped_out(skip).reason
-                == render::EXIT_RESCAN_PUBLIC_REASON),
+                == crate::report_reasons::EXIT_RESCAN_PUBLIC_REASON),
         "{skips:?}"
     );
 

@@ -63,17 +63,17 @@ fn capture_skip_records_exclude_private_subjects_and_reasons_from_profile_and_me
     );
     let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
     let expected = [
-        ("discovery subject", "discovery unavailable"),
-        ("discovery subject", "discovery unavailable"),
-        ("discovery subject", "discovery unavailable"),
-        ("C_Sign", "function entry unavailable"),
+        ("discovery subject", DISCOVERY_UNAVAILABLE),
+        ("discovery subject", DISCOVERY_UNAVAILABLE),
+        ("discovery subject", DISCOVERY_UNAVAILABLE),
+        ("C_Sign", ENTRY_UNAVAILABLE),
         (
             "discovery subject",
-            "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing",
+            SHARED_OVERLAY_UNCERTAINTY,
         ),
         (
             "discovery subject",
-            "physical identity is ambiguous; the collision group was not attached",
+            PHYSICAL_IDENTITY_AMBIGUITY,
         ),
         (
             "discovery subject",

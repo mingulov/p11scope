@@ -209,7 +209,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn mark_coverage_retired(&mut self) {
         self.mark_partial(
             crate::render::COVERAGE_RETIRED_SUBJECT,
-            crate::render::COVERAGE_RETIRED_REASON,
+            crate::report_reasons::COVERAGE_RETIRED_REASON,
         );
     }
 

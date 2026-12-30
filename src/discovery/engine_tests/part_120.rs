@@ -129,7 +129,7 @@ fn learned_pin_retry_recovers_when_pressure_lands_between_passes() {
     assert!(
         !public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "no prearm gap after a recovered pin stages: {public:?}"
     );
     assert!(
@@ -185,7 +185,7 @@ fn learned_pin_retry_stages_from_large_mount_table() {
     assert!(
         !public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "no prearm gap after a large-table retry stages: {public:?}"
     );
     assert!(
@@ -242,7 +242,7 @@ fn learned_pin_refuses_overlimit_mount_table() {
     assert!(
         public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "an over-limit pin files its failure at once: {public:?}"
     );
 }
@@ -386,7 +386,7 @@ fn learned_pin_retry_completes_padded_overlay_maps_proof() {
     assert!(
         !public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "no prearm gap after a padded retry stages: {public:?}"
     );
     assert!(
@@ -434,7 +434,7 @@ fn learned_pin_failure_files_after_bounded_retries() {
     assert!(
         public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "exhausted retries file the pin failure: {public:?}"
     );
 }
@@ -575,7 +575,7 @@ fn drive_learned_pin_lines(
     assert!(
         public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "exhausted retries file the structured row at {verbosity:?}: {public:?}"
     );
     drop(capture);

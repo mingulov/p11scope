@@ -783,7 +783,7 @@ pub(super) fn reap_staged_child_before_seal(owned: Option<&mut Owned>) {
 pub(super) fn push_discovery_unavailable(evidence: &mut render::Evidence) {
     evidence.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: crate::report_reasons::DISCOVERY_UNAVAILABLE.into(),
     });
 }
 

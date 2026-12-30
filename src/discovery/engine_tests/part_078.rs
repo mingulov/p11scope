@@ -694,7 +694,7 @@ fn maps_sweep_initial_failure_keeps_unknown_candidates_and_reports_the_gap() {
         render::capture_skipped_out(&skipped),
         render::SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         }
     );
 }
@@ -854,7 +854,7 @@ fn maps_sweep_distinguishes_successful_eof_from_failed_io() {
     assert!(!skipped.reason.contains("private-error-canary"));
     assert_eq!(
         render::capture_skipped_out(&skipped).reason,
-        "discovery unavailable"
+        DISCOVERY_UNAVAILABLE
     );
 }
 

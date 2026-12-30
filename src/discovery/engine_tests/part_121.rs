@@ -26,7 +26,7 @@ fn learned_pin_failure_files_immediately_at_flush() {
     assert!(
         public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "the flush files the pin failure: {public:?}"
     );
 }
@@ -103,7 +103,7 @@ fn learned_pin_failure_files_immediately_past_retry_map_cap() {
     assert!(
         public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "a past-cap pin files its failure at once: {public:?}"
     );
 }
@@ -140,8 +140,7 @@ fn learned_run_learned_scan_covered_file_still_stages() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was learned after its first use; \
-                         its earlier calls were not observed"
+                    == LEARNED_FIRST_RUN_REASON
         }),
         "staging files the named first-run gap: {public:?}"
     );
@@ -178,8 +177,7 @@ fn learned_run_learned_retained_covered_file_stages_silently() {
         !public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was learned after its first use; \
-                         its earlier calls were not observed"
+                    == LEARNED_FIRST_RUN_REASON
         }),
         "no first-use gap for observed calls: {public:?}"
     );
@@ -645,7 +643,7 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_UNJOINED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_UNJOINED_REASON
         }),
         "the row names its unjoined gap: {:?}",
         ghost.skipped
@@ -653,7 +651,7 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
     assert!(
         engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_UNJOINED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_UNJOINED_REASON
         }),
         "the gap mirrors at top level"
     );
@@ -704,7 +702,7 @@ fn terminal_ambiguous_note_publishes_a_minimal_row() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_NOTE_AMBIGUOUS_REASON
+                && skip.reason == crate::report_reasons::LEARNED_NOTE_AMBIGUOUS_REASON
         }),
         "the row names its ambiguity gap: {:?}",
         ghost.skipped
@@ -712,7 +710,7 @@ fn terminal_ambiguous_note_publishes_a_minimal_row() {
     assert!(
         engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_NOTE_AMBIGUOUS_REASON
+                && skip.reason == crate::report_reasons::LEARNED_NOTE_AMBIGUOUS_REASON
         }),
         "the gap mirrors at top level"
     );
@@ -747,7 +745,7 @@ fn terminal_unpinned_note_publishes_a_minimal_row() {
     assert!(
         ghost.skipped.iter().any(|skip| {
             skip.name == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_NOTE_UNPINNED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_NOTE_UNPINNED_REASON
         }),
         "the row names its unpinned gap: {:?}",
         ghost.skipped
@@ -755,7 +753,7 @@ fn terminal_unpinned_note_publishes_a_minimal_row() {
     assert!(
         engine.publish.plan.skipped.iter().any(|skip| {
             skip.subject == crate::render::LEARNED_SKIP_SUBJECT
-                && skip.reason == crate::render::LEARNED_NOTE_UNPINNED_REASON
+                && skip.reason == crate::report_reasons::LEARNED_NOTE_UNPINNED_REASON
         }),
         "the gap mirrors at top level"
     );

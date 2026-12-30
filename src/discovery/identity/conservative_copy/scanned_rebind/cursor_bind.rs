@@ -283,7 +283,7 @@ impl ScannedRebindCursor {
                             .ok_or(GraphRefusal::Identity)?
                             .advance(
                                 crate::render::LEARNED_SKIP_SUBJECT,
-                                crate::render::LEARNED_TABLE_UNBOUND_REASON,
+                                crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
                                 "",
                             )
                     } else {
@@ -452,7 +452,7 @@ impl ScannedRebindCursor {
                             .ok_or(GraphRefusal::Identity)?
                             .advance(
                                 crate::render::LEARNED_SKIP_SUBJECT,
-                                crate::render::LEARNED_TABLE_UNBOUND_REASON,
+                                crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
                                 "",
                             )
                     } else {

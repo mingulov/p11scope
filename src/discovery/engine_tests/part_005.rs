@@ -683,7 +683,7 @@ fn later_same_path_table_retires_pre_attachment_scan_losses() {
         .collect::<Vec<_>>();
     assert_eq!(rendered.len(), 3);
     assert!(rendered.iter().all(|skip| {
-        skip.name == "discovery subject" && skip.reason == "discovery unavailable"
+        skip.name == "discovery subject" && skip.reason == DISCOVERY_UNAVAILABLE
     }));
 }
 

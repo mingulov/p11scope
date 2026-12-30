@@ -6,6 +6,7 @@ use super::super::{
     versioned_evidence,
 };
 use crate::cli::TextVerbosity;
+use crate::report_reasons::DISCOVERY_UNAVAILABLE;
 
 const SUBJECT: &str = "live export hook";
 const REASON: &str =
@@ -17,7 +18,7 @@ fn report(rows: &[(&str, &str)], missed_provider_load: bool) -> Evidence {
         .iter()
         .map(|_| SkippedOut {
             name: "discovery subject".into(),
-            reason: "discovery unavailable".into(),
+            reason: DISCOVERY_UNAVAILABLE.into(),
         })
         .collect();
     ev.discovery = ev
@@ -39,7 +40,7 @@ fn report(rows: &[(&str, &str)], missed_provider_load: bool) -> Evidence {
 fn unpaid_export_hook_is_named_once_without_changing_report_json_or_remedy() {
     for remedy in [false, true] {
         let exact = report(&[(SUBJECT, REASON), (SUBJECT, REASON)], remedy);
-        let generic = report(&[("discovery subject", "discovery unavailable"); 2], remedy);
+        let generic = report(&[("discovery subject", DISCOVERY_UNAVAILABLE); 2], remedy);
         assert_eq!(exact.completeness, "PARTIAL");
         assert_eq!(exact.completeness, generic.completeness);
         assert_eq!(exact.skipped.len(), 2);
@@ -73,7 +74,7 @@ fn unpaid_export_hook_is_named_once_without_changing_report_json_or_remedy() {
 
 #[test]
 fn unpaid_export_hook_near_misses_keep_the_generic_quiet_summary() {
-    let generic = report(&[("discovery subject", "discovery unavailable")], false);
+    let generic = report(&[("discovery subject", DISCOVERY_UNAVAILABLE)], false);
     let unchanged = scope_summary_with_verbosity("pid", &[], &generic, TextVerbosity::Quiet);
     assert!(!unchanged.contains(SUBJECT));
     for (subject, reason) in [

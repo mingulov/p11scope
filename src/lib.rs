@@ -119,6 +119,7 @@ pub mod process;
 pub(crate) mod process_access;
 pub(crate) mod provider_sum;
 pub mod render;
+pub(crate) mod report_reasons;
 pub(crate) mod ring_accounting;
 pub(crate) mod run;
 pub mod scope;

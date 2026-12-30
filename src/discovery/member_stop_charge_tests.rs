@@ -57,7 +57,8 @@ fn first_use_gap_filed(engine: &Engine) -> bool {
         .iter()
         .map(render::capture_skipped_out)
         .any(|skip| {
-            skip.name == "learned provider file" && skip.reason == render::LEARNED_FIRST_RUN_REASON
+            skip.name == "learned provider file"
+                && skip.reason == crate::report_reasons::LEARNED_FIRST_RUN_REASON
         })
 }
 

@@ -65,7 +65,7 @@ fn automatic_exec_physical_gap_public_terminal_only_cannot_publish_recovered_his
         &engine.publish.counters.object_skips,
         &engine.publish.capture_facts.visible_history().modules,
     );
-    assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+    assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
 }
 
 fn settle_cold_leader_exit(engine: &mut Engine) {

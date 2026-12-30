@@ -43,7 +43,7 @@ pub(super) fn settle_handoff_root_tail(
                 ));
                 gaps.push(render::SkippedOut {
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                    reason: HANDOFF_REASON_TAIL_RETIRE.to_string(),
+                    reason: crate::report_reasons::HANDOFF_REASON_TAIL_RETIRE.to_string(),
                 });
             }
         }
@@ -74,7 +74,7 @@ pub(super) fn check_provider_files(
         ));
         gaps.push(render::SkippedOut {
             name: HANDOFF_GAP_PROVIDER_IDENTITY.to_string(),
-            reason: HANDOFF_REASON_IDENTITY.to_string(),
+            reason: crate::report_reasons::HANDOFF_REASON_IDENTITY.to_string(),
         });
     }
 }
@@ -99,7 +99,7 @@ fn read_counters(
             ));
             gaps.push(render::SkippedOut {
                 name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
-                reason: HANDOFF_REASON_COUNTER.to_string(),
+                reason: crate::report_reasons::HANDOFF_REASON_COUNTER.to_string(),
             });
         })
         .ok()
@@ -113,7 +113,7 @@ fn note_unknown_kernel_evidence(
     if *kernel == metrics::KernelEvidence::unknown() {
         gaps.push(render::SkippedOut {
             name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
-            reason: HANDOFF_REASON_KERNEL.to_string(),
+            reason: crate::report_reasons::HANDOFF_REASON_KERNEL.to_string(),
         });
     }
 }
@@ -210,8 +210,8 @@ pub(super) fn handoff_evidence(
     ev.skipped.push(render::SkippedOut {
         name: context.step.to_string(),
         reason: match context.kind {
-            Kind::Profile => HANDOFF_REASON_STEP_PROFILE,
-            Kind::Trace => HANDOFF_REASON_STEP_TRACE,
+            Kind::Profile => crate::report_reasons::HANDOFF_REASON_STEP_PROFILE,
+            Kind::Trace => crate::report_reasons::HANDOFF_REASON_STEP_TRACE,
         }
         .to_string(),
     });
@@ -233,6 +233,6 @@ mod tests {
         note_unknown_kernel_evidence(&metrics::KernelEvidence::unknown(), &mut gaps);
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].name, HANDOFF_GAP_KERNEL_EVIDENCE);
-        assert_eq!(gaps[0].reason, HANDOFF_REASON_KERNEL);
+        assert_eq!(gaps[0].reason, crate::report_reasons::HANDOFF_REASON_KERNEL);
     }
 }

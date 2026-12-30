@@ -124,9 +124,9 @@ fn a_learned_file_gets_the_hooks_that_a_living_process_gives() {
 /// that was read late or never.
 pub(super) fn rows(engine: &Engine) -> [bool; 3] {
     [
-        crate::render::LEARNED_FIRST_RUN_REASON,
-        crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
-        crate::render::LEARNED_TABLE_LATE_REASON,
+        crate::report_reasons::LEARNED_FIRST_RUN_REASON,
+        crate::report_reasons::LEARNED_TABLE_FILE_ONLY_REASON,
+        crate::report_reasons::LEARNED_TABLE_LATE_REASON,
     ]
     .map(|reason| has_row(engine, reason))
 }
@@ -215,7 +215,7 @@ fn a_file_with_too_many_tables_is_named() {
     assert_eq!(hooks(&engine, &files).len(), 1);
     assert!(has_row(
         &engine,
-        crate::render::LEARNED_TABLE_TOO_MANY_REASON
+        crate::report_reasons::LEARNED_TABLE_TOO_MANY_REASON
     ));
 }
 
@@ -289,7 +289,7 @@ fn waits_at_most(holes: HalfLoadable, most: usize) {
         turns += 1;
         assert!(turns <= most, "it waits for the other file");
     }
-    let ended = crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON;
+    let ended = crate::report_reasons::LEARNED_TABLE_SEARCH_ENDED_REASON;
     assert!(!has_row(&engine, ended));
     for _ in 0..100 {
         engine.go_on_with_file_tables_for(std::time::Duration::ZERO);

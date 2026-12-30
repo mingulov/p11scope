@@ -96,7 +96,7 @@ fn unreadable_scope_members_stay_loud_as_one_deduplicated_record() {
     );
     assert_eq!(
         render::capture_skipped_out(&engine.publish.counters.object_skips[0]).reason,
-        "process exited mid-flight"
+        MID_FLIGHT_REASON
     );
     assert!(
         unreadable_member_skip(11, true, "scripted, proven gone", &mut noise).is_none(),

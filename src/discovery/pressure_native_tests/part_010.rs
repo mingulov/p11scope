@@ -197,7 +197,7 @@ fn pressure_ticket_spend_fits_256_without_ambient() {
     });
     assert_eq!(
         probe.unwrap_err(),
-        "loader context capacity 256 is exhausted",
+        LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "{WHAT}: the 257th ticket refuses"
     );
 
@@ -395,7 +395,7 @@ fn pressure_ticket_ledger_records_every_prepare() {
             state_address: None,
         })
         .unwrap_err();
-    assert_eq!(refusal, "loader context capacity 256 is exhausted");
+    assert_eq!(refusal, LOADER_CONTEXT_CAPACITY_EXHAUSTED);
     assert_eq!(
         engine.loader_registry.successful_prepare_count(),
         256,
@@ -593,7 +593,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
             skip.subject == "live loader arming"
                 && skip
                     .reason
-                    .contains("loader context capacity 256 is exhausted")
+                    .contains(LOADER_CONTEXT_CAPACITY_EXHAUSTED)
         }),
         "{WHAT}: the 257th arm names the capacity: {:?}",
         engine.publish.counters.object_skips
@@ -610,11 +610,11 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
             skip.subject == "live loader arming"
                 && skip
                     .reason
-                    .contains("loader context capacity 256 is exhausted")
+                    .contains(LOADER_CONTEXT_CAPACITY_EXHAUSTED)
         })
         .expect("the 257th arm names the capacity");
     assert_eq!(
-        found.reason, "loader context capacity 256 is exhausted",
+        found.reason, LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "{WHAT}: the produced reason matches the render allowlist exactly"
     );
     let projected = crate::render::capture_skipped_out(found);
@@ -623,7 +623,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
         "{WHAT}: the produced skip projects to the discovery name"
     );
     assert_eq!(
-        projected.reason, "loader context capacity 256 is exhausted",
+        projected.reason, LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "{WHAT}: the produced skip projects to the named reason"
     );
     let mut ev = crate::render::tests::evidence();
@@ -631,7 +631,7 @@ fn pressure_257th_loader_arm_through_real_path_is_a_named_gap() {
     ev.verdict();
     let text = crate::render::scope_summary("pid", &[], &ev);
     assert!(
-        text.contains("loader context capacity 256 is exhausted: 1"),
+        text.contains(&format!("{LOADER_CONTEXT_CAPACITY_EXHAUSTED}: 1")),
         "{WHAT}: the text line names the limit: {text}"
     );
     assert_eq!(

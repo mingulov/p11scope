@@ -80,6 +80,7 @@ use crate::attach::{BackendSelection, BatchStatus, CapturePolicy, SINGLE_LINK_CL
 use crate::cli::{CaptureArgs, Kind, ScopeArg};
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::PinnedObjectId;
+use crate::report_reasons::{LOADER_CONTEXT_CAPACITY_EXHAUSTED, MID_FLIGHT_REASON};
 include!("pressure_native_tests/part_001.rs");
 #[path = "pressure_native_tests_toolchain.rs"]
 mod toolchain;

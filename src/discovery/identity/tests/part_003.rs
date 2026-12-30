@@ -388,7 +388,7 @@
             assert_eq!(skip.subject, crate::render::LEARNED_SKIP_SUBJECT);
             assert_eq!(
                 skip.reason,
-                crate::render::LEARNED_TABLE_UNBOUND_REASON,
+                crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
                 "every learned refusal names the learned input: {skips:?}"
             );
         }
@@ -494,7 +494,7 @@
             assert_eq!(skip.subject, crate::render::LEARNED_SKIP_SUBJECT);
             assert_eq!(
                 skip.reason,
-                crate::render::LEARNED_TABLE_UNBOUND_REASON,
+                crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
                 "every arm names the learned input: {skipped:?}"
             );
         }

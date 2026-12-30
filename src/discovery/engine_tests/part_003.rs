@@ -499,7 +499,7 @@ fn a_real_dequeue_failure_gaps_the_generic_route_with_its_prefix() {
             .publish.counters
             .object_skips
             .iter()
-            .any(|skip| skip.reason.starts_with("discovery transport unavailable")),
+            .any(|skip| skip.reason.starts_with(DISCOVERY_TRANSPORT_UNAVAILABLE)),
         "{:?}",
         engine.publish.counters.object_skips
     );
@@ -755,7 +755,7 @@ fn typed_prearm_attach_unavailability_is_the_only_fallback() {
                 "kernel loader attach unavailable"
             ))
         ))),
-        OwnedPrearmAttachDisposition::Unavailable { told: crate::render::LOADER_HOOK_UNSET_REASON, .. }
+        OwnedPrearmAttachDisposition::Unavailable { told: crate::report_reasons::LOADER_HOOK_UNSET_REASON, .. }
     ));
     // The cause that a user can do something about is told.
     let refusal = std::io::Error::other(scopekit_uprobe_multi::UnsafeToClose);
@@ -765,7 +765,7 @@ fn typed_prearm_attach_unavailability_is_the_only_fallback() {
             DynamicLoaderAttachFailure::KernelUnavailable(refusal)
         ))),
         OwnedPrearmAttachDisposition::Unavailable {
-            told: crate::render::LOADER_ON_OVERLAY_REASON,
+            told: crate::report_reasons::LOADER_ON_OVERLAY_REASON,
             ..
         }
     ));

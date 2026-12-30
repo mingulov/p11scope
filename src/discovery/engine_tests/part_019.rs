@@ -290,7 +290,7 @@ fn a_cleanly_retired_loader_context_publishes_no_skip() {
     assert!(
         skips
             .iter()
-            .all(|skip| render::capture_skipped_out(skip).reason != "discovery unavailable"),
+            .all(|skip| render::capture_skipped_out(skip).reason != DISCOVERY_UNAVAILABLE),
         "{skips:?}"
     );
 }
@@ -471,7 +471,7 @@ fn a_generation_change_a_pin_proves_was_an_exit_is_not_a_loss() {
 /// `CK_FUNCTION_LIST` at run time, and whether one scan pass of a live
 /// target sees it is a race. Measured on the healthy lane-16 shape
 /// (`run --pause auto -- hammer`): one run in eight published a second
-/// record, `function table unavailable in file-backed data`, beside 68
+/// record, `TABLE_UNAVAILABLE`, beside 68
 /// table entries, 68 slots and 136/136 probes for that very object — every
 /// other counter identical to the seven clean runs.
 #[test]

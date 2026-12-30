@@ -208,8 +208,9 @@ fn run_tree_gap_reason_words_io_failures() {
     ));
     assert_eq!(
         super::run_tree_gap_reason("the run cgroup could not be created", &denied),
-        "the run cgroup could not be created (permission denied); \
-             only the started command is observed"
+        format!(
+            "the run cgroup could not be created (permission denied); {RUN_TREE_DEGRADED}"
+        )
     );
     let verify = anyhow::anyhow!("process 4242 did not land in its cgroup");
     assert_eq!(
@@ -217,8 +218,9 @@ fn run_tree_gap_reason_words_io_failures() {
             "the started command could not be placed in the run cgroup",
             &verify
         ),
-        "the started command could not be placed in the run cgroup; \
-             only the started command is observed"
+        format!(
+            "the started command could not be placed in the run cgroup; {RUN_TREE_DEGRADED}"
+        )
     );
 }
 
@@ -231,7 +233,7 @@ fn run_tree_unretained_child_degrades_only_cgroup_scope() {
     };
     assert_eq!(
         super::run_tree_unretained_gap(&cgroup, false),
-        Some(crate::render::RUN_TREE_DEGRADED)
+        Some(crate::report_reasons::RUN_TREE_DEGRADED)
     );
     assert_eq!(super::run_tree_unretained_gap(&cgroup, true), None);
     assert_eq!(
@@ -264,7 +266,7 @@ fn run_tree_scope_or_exact_degrades_off_a_non_cgroup_dir() {
     let reason = gap.expect("the scope-build gap is named");
     assert_eq!(
         reason,
-        crate::render::RUN_TREE_DEGRADED,
+        crate::report_reasons::RUN_TREE_DEGRADED,
         "the scope-build gap is finite vocabulary; the step prints on stderr"
     );
     assert!(
@@ -289,7 +291,7 @@ fn run_tree_survivors_gap_names_handed_back_members() {
             super::run_tree_survivors_gap(Ok(survivors)),
             (
                 Some(survivors),
-                Some(crate::render::RUN_TREE_SURVIVORS.to_string())
+                Some(crate::report_reasons::RUN_TREE_SURVIVORS.to_string())
             )
         );
     }
@@ -300,7 +302,7 @@ fn run_tree_survivors_gap_names_handed_back_members() {
     assert_eq!(count, None, "an unread membership is unknown, never zero");
     assert_eq!(
         gap.as_deref(),
-        Some(crate::render::RUN_TREE_MEMBERSHIP_UNKNOWN)
+        Some(crate::report_reasons::RUN_TREE_MEMBERSHIP_UNKNOWN)
     );
 }
 

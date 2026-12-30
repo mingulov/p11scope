@@ -97,7 +97,7 @@ fn table_gap_backstop_names_rowless_empty_decodes() {
     );
     assert_eq!(
         render::capture_skipped_out(&rows[0]).reason,
-        "function table unavailable in file-backed data",
+        TABLE_UNAVAILABLE,
         "the backstop row projects to the finite table reason"
     );
     assert_eq!(
@@ -289,7 +289,7 @@ fn deferred_memory_scan_files_the_gap_only_after_attempting() {
     assert!(
         ev.skipped
             .iter()
-            .any(|skip| skip.reason == "function table unavailable in file-backed data"),
+            .any(|skip| skip.reason == TABLE_UNAVAILABLE),
         "the render names the attempted gap: {:?}",
         ev.skipped
     );

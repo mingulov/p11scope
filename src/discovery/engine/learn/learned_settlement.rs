@@ -71,7 +71,7 @@ impl Engine {
             if !can_ask() || !on_overlay() {
                 return Some(candidate);
             }
-            self.give_up_file(before, crate::render::LEARNED_UNNAMED_FILE_REASON);
+            self.give_up_file(before, crate::report_reasons::LEARNED_UNNAMED_FILE_REASON);
             return None;
         }
         let path = format!("/proc/self/fd/{}", candidate.file.as_raw_fd());
@@ -92,7 +92,7 @@ impl Engine {
             };
             return (!self.learned_is_known(candidate.opened_as())).then_some(candidate);
         }
-        self.give_up_file(before, crate::render::LEARNED_FIRST_RUN_REASON);
+        self.give_up_file(before, crate::report_reasons::LEARNED_FIRST_RUN_REASON);
         let copy = crate::fanotify::LearnedCandidate {
             file,
             stamp,
@@ -181,7 +181,7 @@ impl Engine {
         self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
-            crate::render::LEARNED_CAP_REASON,
+            crate::report_reasons::LEARNED_CAP_REASON,
         );
     }
 
@@ -245,7 +245,7 @@ impl Engine {
             .remove(&identity.stamp.numbers());
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
-            crate::render::LEARNED_REPLACED_DELETED_REASON,
+            crate::report_reasons::LEARNED_REPLACED_DELETED_REASON,
         );
         if crate::run::capture_diagnostics_on() {
             eprintln!(
@@ -635,7 +635,7 @@ impl Engine {
         if row_owed {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_FIRST_RUN_REASON,
+                crate::report_reasons::LEARNED_FIRST_RUN_REASON,
             );
         }
         if fresh == 0 {

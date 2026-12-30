@@ -83,7 +83,10 @@ pub(in crate::run) fn run_owned_inner_with_host(
                 "p11scope: {}",
                 run_tree_gap_reason("the run cgroup could not be created", &error)
             ));
-            (None, Some(crate::render::RUN_TREE_DEGRADED.to_string()))
+            (
+                None,
+                Some(crate::report_reasons::RUN_TREE_DEGRADED.to_string()),
+            )
         }
     };
     let mut child = OwnedChild::spawn_verbose_as(
@@ -114,7 +117,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
                         &error
                     )
                 ));
-                run_tree_gap = Some(crate::render::RUN_TREE_DEGRADED.to_string());
+                run_tree_gap = Some(crate::report_reasons::RUN_TREE_DEGRADED.to_string());
                 // The write may have landed before the readback refused:
                 // retire for cleanup-only so a possibly occupied dir is
                 // removed after the reap, not leaked.
@@ -182,7 +185,7 @@ pub(in crate::run) fn run_owned_inner_with_host(
         ));
         retired_cgroup = run_cgroup.take();
         scope = Scope::Pid(pid);
-        run_tree_gap = Some(crate::render::RUN_TREE_DEGRADED.to_string());
+        run_tree_gap = Some(crate::report_reasons::RUN_TREE_DEGRADED.to_string());
         let view = ProcessView::open(ProcessViewId::ALONE, pid).map_err(|error| {
             combine_setup_failure(anyhow!("run: opening the owned child: {error}"), &mut child)
         })?;

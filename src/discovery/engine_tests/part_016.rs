@@ -350,7 +350,7 @@ fn stuck_cleanup_after_target_exit_ends_with_named_partial() {
     let public = render::capture_skipped_out(trip);
     assert_eq!(
         (public.name.as_str(), public.reason.as_str()),
-        ("discovery subject", "discovery unavailable"),
+        ("discovery subject", DISCOVERY_UNAVAILABLE),
         "the trip projects through the generic skip pipeline"
     );
     // Ending the wait neither drains nor forgets the queued cleanup.

@@ -395,21 +395,21 @@ fn snapshot_folds_repeated_ceiling_stops_into_one_counted_row() {
     let snapshot = render_snapshot(&presentation);
     let folded: Vec<&str> = snapshot
         .lines()
-        .filter(|line| line.contains("scan budget exhausted"))
+        .filter(|line| line.contains(SCAN_BUDGET_REASON))
         .collect();
     assert_eq!(
         folded,
-        ["  30 x capture discovery - scan budget exhausted"],
+        [format!("  30 x capture discovery - {SCAN_BUDGET_REASON}").as_str()],
         "thirty ceiling trips fold into one exact counted row: {snapshot}"
     );
     let verbose = render_snapshot_with_verbosity(&presentation, crate::cli::TextVerbosity::Verbose);
     let folded_verbose: Vec<&str> = verbose
         .lines()
-        .filter(|line| line.contains("scan budget exhausted"))
+        .filter(|line| line.contains(SCAN_BUDGET_REASON))
         .collect();
     assert_eq!(
         folded_verbose,
-        ["gap [capture discovery] scan budget exhausted (30 times)"],
+        [format!("gap [capture discovery] {SCAN_BUDGET_REASON} (30 times)").as_str()],
         "verbose folds the same family the same way: {verbose}"
     );
     assert!(
@@ -425,7 +425,7 @@ fn snapshot_folds_repeated_ceiling_stops_into_one_counted_row() {
     assert_eq!(kept.len(), 32, "JSON keeps every record: {kept:?}");
     assert_eq!(
         kept.iter()
-            .filter(|gap| gap["reason"] == "scan budget exhausted")
+            .filter(|gap| gap["reason"] == SCAN_BUDGET_REASON)
             .count(),
         30,
         "every ceiling trip keeps its renamed record: {kept:?}"
@@ -521,9 +521,9 @@ fn snapshot_ceiling_fold_sums_repeats_at_first_position_with_bare_singleton() {
         &[
             "gaps: 5",
             "  1 x unrelated-a - unrelated reason a",
-            "  libother.so - scan budget exhausted",
+            format!("  libother.so - {SCAN_BUDGET_REASON}").as_str(),
             "  1 x unrelated-b - unrelated reason b",
-            "  5 x capture discovery - scan budget exhausted",
+            format!("  5 x capture discovery - {SCAN_BUDGET_REASON}").as_str(),
         ],
         "concise anchors each folded ceiling row to its first encounter: {snapshot}"
     );
@@ -554,7 +554,7 @@ fn snapshot_ceiling_fold_sums_repeats_at_first_position_with_bare_singleton() {
     );
     assert_eq!(
         kept.iter()
-            .filter(|gap| gap["reason"] == "scan budget exhausted")
+            .filter(|gap| gap["reason"] == SCAN_BUDGET_REASON)
             .count(),
         3,
         "every ceiling trip keeps its renamed record: {kept:?}"

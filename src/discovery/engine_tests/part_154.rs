@@ -59,7 +59,7 @@ fn capture_end_gives_unretired_records_one_final_proof() {
     );
     assert_eq!(
         render::capture_skipped_out(&skips[0]).reason,
-        render::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
+        crate::report_reasons::EXIT_RESCAN_UNPROVEN_PUBLIC_REASON
     );
     // A different start time on the same pid is another generation:
     // the held one ended.

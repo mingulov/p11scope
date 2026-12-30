@@ -136,7 +136,7 @@ impl Engine {
         if generation_changed {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_REPLACED_DELETED_REASON,
+                crate::report_reasons::LEARNED_REPLACED_DELETED_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
@@ -203,7 +203,7 @@ impl Engine {
         if heap_dropped > 0 {
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_TABLE_UNBOUND_REASON,
+                crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!(
@@ -249,7 +249,7 @@ impl Engine {
             self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_TABLE_CAP_REASON,
+                crate::report_reasons::LEARNED_TABLE_CAP_REASON,
             );
             if crate::run::capture_diagnostics_on() {
                 eprintln!(

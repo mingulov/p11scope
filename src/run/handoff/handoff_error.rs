@@ -5,68 +5,28 @@
 use super::*;
 
 /// Finite handoff step names for the partial-report gap. The stderr error
-/// carries the step's details; the report names the step.
-pub(in crate::run) const HANDOFF_STEP_PAUSE_ARM: &str = "pause arm";
+/// carries the step's details; the report names the step. The reasons the
+/// handoff seals file live in `crate::report_reasons`.
+pub(crate) const HANDOFF_STEP_PAUSE_ARM: &str = "pause arm";
 
-pub(in crate::run) const HANDOFF_STEP_EXEC: &str = "exec handoff";
+pub(crate) const HANDOFF_STEP_EXEC: &str = "exec handoff";
 
-pub(in crate::run) const HANDOFF_STEP_POST_RELEASE: &str = "post-release pause revalidation";
-
-/// Declares the reasons, and for the schema test the list of all of them.
-macro_rules! handoff_reasons {
-    ($($(#[$doc:meta])* $name:ident = $text:expr;)*) => {
-        $($(#[$doc])* pub(in crate::run) const $name: &str = $text;)*
-        #[cfg(test)]
-        pub(crate) const HANDOFF_REASONS: &[&str] = &[$($name),*];
-    };
-}
-
-// Finite owned-handoff gap vocabulary (schema v3): every reason the
-// handoff seals file in `evidence.skipped[]`, so a handoff `-o` JSON
-// validates against the published closed enum. The failed step rides
-// in `name` (one of `HANDOFF_STEP_*`); drain and read failures ride
-// under their own gap subjects below.
-handoff_reasons! {
-    HANDOFF_REASON_STEP_PROFILE = "the owned startup step failed before the capture loop; the report holds what was captured up to the failure";
-    HANDOFF_REASON_STEP_TRACE = "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure";
-    HANDOFF_REASON_IDENTITY =
-        "the terminal identity recheck failed; provider sameness is unproven";
-    HANDOFF_REASON_TAIL_RETIRE =
-        "the reaped child's tail could not be retired; its events may be missing or double-counted";
-    HANDOFF_REASON_TAIL_CANCELLED =
-        "the reaped child's tail drain was cancelled; its events are unproven";
-    /// The root-tail drain deadline passed (never a cancellation: a deadline
-    /// is never relabeled as one).
-    HANDOFF_REASON_TAIL_DEADLINE =
-        "the reaped child's tail drain reached its deadline; its events are unproven";
-    HANDOFF_REASON_TAIL_DRAIN =
-        "the reaped child's tail drain failed; its events are unproven";
-    HANDOFF_REASON_EVENTS_DRAIN =
-        "the terminal event drain failed; calls past the failure are unproven";
-    HANDOFF_REASON_EVENTS_OPEN =
-        "the EVENTS reader could not be opened; calls are unproven";
-    HANDOFF_REASON_COUNTER =
-        "the terminal counter read failed; counts are unproven";
-    HANDOFF_REASON_RING_LOSS =
-        "the ring-loss line could not be emitted; loss is unproven";
-    HANDOFF_REASON_KERNEL =
-        "the terminal kernel evidence read failed; loss is unproven";
-}
+pub(crate) const HANDOFF_STEP_POST_RELEASE: &str = "post-release pause revalidation";
 
 /// Gap subjects the handoff seals file under (the oracle bounds these
 /// beside `discovery subject`; the failed step itself rides in `name`
 /// under one of `HANDOFF_STEP_*`).
-pub(in crate::run) const HANDOFF_GAP_PROVIDER_IDENTITY: &str = "provider identity";
+pub(crate) const HANDOFF_GAP_PROVIDER_IDENTITY: &str = "provider identity";
 
-pub(in crate::run) const HANDOFF_GAP_ORIGINAL_ROOT_TAIL: &str = "original root tail";
+pub(crate) const HANDOFF_GAP_ORIGINAL_ROOT_TAIL: &str = "original root tail";
 
-pub(in crate::run) const HANDOFF_GAP_EVENTS_DRAIN: &str = "events drain";
+pub(crate) const HANDOFF_GAP_EVENTS_DRAIN: &str = "events drain";
 
-pub(in crate::run) const HANDOFF_GAP_COUNTER_COLLECTION: &str = "counter collection";
+pub(crate) const HANDOFF_GAP_COUNTER_COLLECTION: &str = "counter collection";
 
-pub(in crate::run) const HANDOFF_GAP_RING_LOSS: &str = "ring loss report";
+pub(crate) const HANDOFF_GAP_RING_LOSS: &str = "ring loss report";
 
-pub(in crate::run) const HANDOFF_GAP_KERNEL_EVIDENCE: &str = "kernel evidence";
+pub(crate) const HANDOFF_GAP_KERNEL_EVIDENCE: &str = "kernel evidence";
 
 /// Production context for an owned-handoff failure seal: the attached
 /// session and settled child plus the report inputs the capture loop
@@ -143,8 +103,8 @@ pub(in crate::run) fn finish_owned_handoff_error(
         &mut context,
         |context| {
             let reason = match context.kind {
-                Kind::Profile => HANDOFF_REASON_STEP_PROFILE,
-                Kind::Trace => HANDOFF_REASON_STEP_TRACE,
+                Kind::Profile => crate::report_reasons::HANDOFF_REASON_STEP_PROFILE,
+                Kind::Trace => crate::report_reasons::HANDOFF_REASON_STEP_TRACE,
             };
             context.engine.note_handoff_failure(context.step, reason)
         },

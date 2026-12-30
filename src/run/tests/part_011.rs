@@ -582,7 +582,7 @@ fn member_stop_start_refusal_files_the_named_gap_without_counts() {
     assert_eq!(skips[0].subject, crate::render::MEMBER_STOP_SKIP_SUBJECT);
     assert_eq!(
         skips[0].reason,
-        crate::render::MEMBER_STOP_UNAVAILABLE_REASON
+        crate::report_reasons::MEMBER_STOP_UNAVAILABLE_REASON
     );
     // Repeat filings dedupe to the one row.
     let out =

@@ -292,7 +292,7 @@ fn a_file_that_was_changed_before_its_hooks_is_named_and_the_copy_is_hooked() {
         .inputs
         .kernel_file(staged.inputs[0].key, &staged.inputs[0].path);
     assert_eq!(kernel.map(|it| it.key()), Some(COPY));
-    let first_use = crate::render::LEARNED_FIRST_RUN_REASON;
+    let first_use = crate::report_reasons::LEARNED_FIRST_RUN_REASON;
     let rows = &lab.engine.publish.counters.object_skips;
     assert!(rows.iter().any(|row| row.reason == first_use), "{rows:?}");
 }
@@ -304,7 +304,7 @@ fn a_file_that_the_kernel_does_not_name_is_not_hooked_and_the_report_says_so() {
     let _silent = let_kernel_name_files(|_| None);
     lab.a_scan_brings_what_is_there();
     assert!(lab.engine.inputs.prearm_input.is_none());
-    let unnamed = crate::render::LEARNED_UNNAMED_FILE_REASON;
+    let unnamed = crate::report_reasons::LEARNED_UNNAMED_FILE_REASON;
     let rows = &lab.engine.publish.counters.object_skips;
     assert!(rows.iter().any(|row| row.reason == unnamed), "{rows:?}");
 }

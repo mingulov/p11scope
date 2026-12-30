@@ -416,7 +416,7 @@
         assert!(
             pinning.skipped[0]
                 .reason
-                .starts_with("manifest object unavailable"),
+                .starts_with(MANIFEST_OBJECT_UNAVAILABLE),
             "{}",
             pinning.skipped[0].reason
         );
@@ -503,7 +503,7 @@
         assert!(
             pinning.skipped[0]
                 .reason
-                .starts_with("prearm object unavailable"),
+                .starts_with(PREARM_OBJECT_UNAVAILABLE),
             "{}",
             pinning.skipped[0].reason
         );

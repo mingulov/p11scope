@@ -3,14 +3,13 @@
 """Producer-to-validator skip-reason vocabulary (audit F-13, Package A).
 
 The observer's public skip reasons are string constants in
-src/render.rs (`capture_skipped_out`) and
-src/render/verdict_matchers.rs (the verdict fold's finite reasons);
-the release oracle accepts only
+src/report_reasons.rs (the closed `ReportReason` vocabulary, folded by
+`capture_skipped_out`); the release oracle accepts only
 the reasons in scripts/check-capture-evidence.py
 (DISCOVERY_REASONS/ENTRY_REASONS). F-13: the producer emitted
 "physical identity is ambiguous; ..." while the validator rejected it,
 so honest output failed the release gate. These tests read the actual
-producer constants out of render.rs, feed every one through the real
+producer constants out of report_reasons.rs, feed every one through the real
 validator, and require the two vocabularies to agree in both
 directions — a reason added at either end without the other fails here.
 
@@ -32,6 +31,7 @@ import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 ORACLE = runpy.run_path(str(ROOT / "scripts/public-cli-oracle.py"))
 RENDER_RS = ROOT / "src" / "render.rs"
+REPORT_REASONS_RS = ROOT / "src" / "report_reasons.rs"
 SCHEMA_DOC = ROOT / "docs" / "schema" / "observed-profile-v3.md"
 
 # The named public-reason constants `capture_skipped_out` renders, plus the
@@ -140,8 +140,8 @@ VERDICT_PRODUCER_CONSTANTS = (
     "ADMISSION_WINDOW_PENDING",
 )
 
-# Owned-handoff gap reasons live under src/run.rs, in the one
-# `handoff_reasons!` list (HANDOFF_GAP_* are subjects, not reasons, and stay out).
+# Owned-handoff gap reasons live in src/report_reasons.rs with the rest
+# of the vocabulary (HANDOFF_GAP_* are subjects, not reasons, and stay out).
 HANDOFF_PRODUCER_CONSTANTS = (
     "HANDOFF_REASON_STEP_PROFILE",
     "HANDOFF_REASON_STEP_TRACE",
@@ -182,8 +182,8 @@ def refusal_text(source, name):
 
 
 def producer_constant(name):
-    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
-    return producer_constant_from(RENDER_RS, name)
+    """The exact string value of a `const NAME: &str = "..."` in report_reasons.rs."""
+    return producer_constant_from(REPORT_REASONS_RS, name)
 
 
 def producer_subject(name):
@@ -210,7 +210,7 @@ def producer_reasons():
     short-lived scope renders its one reason under its own subject,
     counting coverage renders its one reason, owned pause renders its
     two reasons, the member-stop scope renders its one reason, and
-    owned handoff renders its twelve reasons (from src/run.rs).
+    owned handoff renders its twelve reasons (from src/report_reasons.rs).
     The split mirrors `capture_skipped_out`'s branches; the strings
     themselves come from the source, never from a copy pasted into
     this test.
@@ -220,18 +220,16 @@ def producer_reasons():
         ROOT / "crates" / "providers" / "src" / "refusal.rs", "SECOND_COPY_REASON"
     )
     refusal = splitsources.read("crates/providers/src/refusal.rs")
-    rendered = re.search(r"fn file_refusal\(.*?\n}", splitsources.read("src/render.rs"), re.S)
+    rendered = re.search(r"fn file_refusal\(.*?\n}", splitsources.read("src/report_reasons.rs"), re.S)
     refusals = {
         refusal_text(refusal, name)
         for name in re.findall(r"FileRefusal::([A-Z]\w+),", rendered.group(0))
     }
     verdict_const = {
-        name: producer_constant_from(
-            ROOT / "src" / "render" / "verdict_matchers.rs", name
-        )
+        name: producer_constant_from(REPORT_REASONS_RS, name)
         for name in VERDICT_PRODUCER_CONSTANTS
     }
-    body = splitsources.read("src/render.rs")
+    body = splitsources.read("src/report_reasons.rs")
     assert '"null pointer"' in body, "producer lost its null-slot literal"
     entry = {"null pointer", const["ENTRY_UNAVAILABLE"]}
     discovery = refusals | {
@@ -316,12 +314,10 @@ def producer_reasons():
     }
     member_stop = {const["MEMBER_STOP_UNAVAILABLE_REASON"]}
     capture_start = {const["STOPPED_BEFORE_ATTACH_REASON"]}
-    # The macro writes the constants, so each is a `NAME = "..."` entry of it.
-    run_text = splitsources.read("src/run.rs")
-    handoff_const = dict(re.findall(
-        r'\b(HANDOFF_REASON_\w+)\s*=\s*"([^"\\]*)"', run_text))
-    assert set(handoff_const) == set(HANDOFF_PRODUCER_CONSTANTS), handoff_const
-    handoff = set(handoff_const.values())
+    handoff = {
+        producer_constant_from(REPORT_REASONS_RS, name)
+        for name in HANDOFF_PRODUCER_CONSTANTS
+    }
     assert (
         len(entry) == 2
         and len(refusals) == 6
@@ -334,7 +330,7 @@ def producer_reasons():
         and len(member_stop) == 1
         and len(handoff) == 12
         and len(capture_start) == 1
-    ), (const, verdict_const, handoff_const)
+    ), (const, verdict_const, handoff)
     # The rows for the programs without a hook on the loader live in the crate
     # that both engines share; each subject has its own reason.
     last_look_path = ROOT / "crates" / "unseen" / "src" / "last_look.rs"

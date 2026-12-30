@@ -423,7 +423,7 @@ fn inventory_run_gaps_bad_prearm_path_and_continues() {
     assert!(
         pinning.skipped[0]
             .reason
-            .contains("prearm object unavailable"),
+            .contains(PREARM_OBJECT_UNAVAILABLE),
         "{:?}",
         pinning.skipped
     );
@@ -465,7 +465,7 @@ fn inventory_prearm_pinning_gaps_mixed_batch_and_keeps_good_pins() {
     assert!(
         mixed.skipped[0]
             .reason
-            .contains("prearm object unavailable"),
+            .contains(PREARM_OBJECT_UNAVAILABLE),
         "{:?}",
         mixed.skipped
     );

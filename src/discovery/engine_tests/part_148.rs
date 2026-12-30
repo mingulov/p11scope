@@ -407,7 +407,7 @@ fn run_learned_harvest_keeps_file_tables_past_heap_tables() {
     let row = crate::discovery::scan::Skipped {
         subject: "learned provider file".into(),
         reason:
-            "a learned provider's tables lost their pinned identity; its calls were not observed"
+            LEARNED_TABLE_UNBOUND_REASON
                 .into(),
     };
     assert!(

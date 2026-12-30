@@ -25,13 +25,13 @@ fn handoff_failure_records_the_passed_sentence() {
     let (mut engine, _dir) = engine_over_cgroup_naming(&[]);
     engine.note_handoff_failure(
         "exec handoff",
-        "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure",
+        HANDOFF_REASON_STEP_TRACE,
     );
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| skip.subject
             == "exec handoff"
             && skip.reason
-                == "the owned startup step failed before the capture loop; the trace holds what was captured up to the failure"),
+                == HANDOFF_REASON_STEP_TRACE),
         "the failure publishes the seal's sentence verbatim: {:?}",
         engine.publish.counters.object_skips
     );

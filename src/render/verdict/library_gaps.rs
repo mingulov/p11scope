@@ -7,6 +7,7 @@
 use super::*;
 use crate::plan;
 use crate::render::completeness::{Cause, EarlyUse, early_calls_sentence};
+use crate::report_reasons::{LEARNED_FIRST_RUN_REASON, LOADER_ON_OVERLAY_REASON};
 use p11scope_file_functions::{
     FIELDS_3_0, INTERFACE_GETTER_NAMES, OLD_FIELDS, function_names, getter_kind,
 };

@@ -662,7 +662,7 @@ fn async_global_live_retire_opens_a_counted_coverage_window() {
     assert!(
         engine.publish.counters.object_skips.iter().any(|skip| {
             skip.subject == crate::render::COVERAGE_RETIRED_SUBJECT
-                && skip.reason == crate::render::COVERAGE_RETIRED_REASON
+                && skip.reason == crate::report_reasons::COVERAGE_RETIRED_REASON
         }),
         "the paired finite gap row files: {:?}",
         engine.publish.counters.object_skips

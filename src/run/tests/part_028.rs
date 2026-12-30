@@ -97,16 +97,16 @@ fn an_unfinished_handoff_root_tail_is_a_named_gap() {
                 malformed: 0,
                 remaining: 3,
             }),
-            HANDOFF_REASON_TAIL_CANCELLED,
+            crate::report_reasons::HANDOFF_REASON_TAIL_CANCELLED,
         ),
         (
             Ok(OriginalRootDrain::DeadlineAbandoned {
                 malformed: 0,
                 remaining: 3,
             }),
-            HANDOFF_REASON_TAIL_DEADLINE,
+            crate::report_reasons::HANDOFF_REASON_TAIL_DEADLINE,
         ),
-        (Err(anyhow::anyhow!("tail")), HANDOFF_REASON_TAIL_DRAIN),
+        (Err(anyhow::anyhow!("tail")), crate::report_reasons::HANDOFF_REASON_TAIL_DRAIN),
     ] {
         let gap = root_tail_gap(&outcome).expect(reason);
         assert_eq!(gap.name, HANDOFF_GAP_ORIGINAL_ROOT_TAIL);

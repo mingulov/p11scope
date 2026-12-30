@@ -390,8 +390,7 @@ fn learned_candidate_stages_through_prearm_and_marks_first_run_gap() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was learned after its first use; \
-                         its earlier calls were not observed"
+                    == LEARNED_FIRST_RUN_REASON
         }),
         "staging files the named first-run gap: {public:?}"
     );
@@ -597,11 +596,11 @@ fn learned_proof_gap_files_one_row_per_cause() {
         .map(render::capture_skipped_out)
         .collect();
     for want_reason in [
-        "a provider file's tables extended past the proof's byte retention, so its exports could not be established; it was not learned",
-        "a provider file's section and dynamic-segment views disagreed, so its exports could not be established; it was not learned",
-        "a provider file's exports witness faulted mid-walk, so its exports could not be established; it was not learned",
-        "a provider file refused examination, so its exports could not be established; it was not learned",
-        "a provider file exhausted the hash-work budget, so its exports could not be established; it was not learned",
+        LEARNED_PROOF_PAST_RETENTION_REASON,
+        LEARNED_PROOF_SCATTERED_REASON,
+        LEARNED_PROOF_WITNESS_REASON,
+        LEARNED_PROOF_REFUSED_REASON,
+        LEARNED_PROOF_BUDGET_REASON,
     ] {
         assert!(
             public
@@ -678,11 +677,11 @@ fn learned_proof_gaps_seal_into_terminal_evidence() {
         .map(|skip| (skip.name.as_str(), skip.reason.as_str()))
         .collect();
     for want in [
-        crate::render::LEARNED_PROOF_PAST_RETENTION_REASON,
-        crate::render::LEARNED_PROOF_SCATTERED_REASON,
-        crate::render::LEARNED_PROOF_WITNESS_REASON,
-        crate::render::LEARNED_PROOF_REFUSED_REASON,
-        crate::render::LEARNED_PROOF_BUDGET_REASON,
+        crate::report_reasons::LEARNED_PROOF_PAST_RETENTION_REASON,
+        crate::report_reasons::LEARNED_PROOF_SCATTERED_REASON,
+        crate::report_reasons::LEARNED_PROOF_WITNESS_REASON,
+        crate::report_reasons::LEARNED_PROOF_REFUSED_REASON,
+        crate::report_reasons::LEARNED_PROOF_BUDGET_REASON,
     ] {
         assert!(
             rows.contains(&("learned provider file", want)),
@@ -792,7 +791,7 @@ fn learned_pin_failure_retries_before_filing() {
     assert!(
         !public
             .iter()
-            .any(|skip| skip.reason == "prearm object unavailable"),
+            .any(|skip| skip.reason == PREARM_OBJECT_UNAVAILABLE),
         "no prearm gap after a retried pin stages: {public:?}"
     );
     assert!(

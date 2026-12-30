@@ -308,9 +308,13 @@ impl Engine {
     fn name_early_end(&mut self, end: Option<EarlyEnd>) {
         let reason = match end {
             None => return,
-            Some(EarlyEnd::AllowanceSpent) => crate::render::LEARNED_TABLE_SEARCH_ENDED_REASON,
-            Some(EarlyEnd::MoreThanAProvider) => crate::render::LEARNED_TABLE_TOO_MANY_REASON,
-            Some(EarlyEnd::CutShort) => crate::render::LEARNED_TABLE_CUT_SHORT_REASON,
+            Some(EarlyEnd::AllowanceSpent) => {
+                crate::report_reasons::LEARNED_TABLE_SEARCH_ENDED_REASON
+            }
+            Some(EarlyEnd::MoreThanAProvider) => {
+                crate::report_reasons::LEARNED_TABLE_TOO_MANY_REASON
+            }
+            Some(EarlyEnd::CutShort) => crate::report_reasons::LEARNED_TABLE_CUT_SHORT_REASON,
         };
         self.mark_partial(crate::render::LEARNED_SKIP_SUBJECT, reason);
     }

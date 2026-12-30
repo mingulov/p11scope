@@ -511,7 +511,7 @@ fn metrics_short_lived_scope_row_projects_named_without_target_data() {
     assert_eq!(projected.reason, reason);
     for lookalike in [
         "providers loaded only by short-lived processes are not attached in metrics mode (no file learning): /opt/vendor/libx.so",
-        "file learning was unavailable; short-lived first loads of new provider files were not learned",
+        LEARNED_UNAVAILABLE_REASON,
     ] {
         let projected = capture_skipped_out(&Skipped {
             subject: subject.into(),

@@ -468,7 +468,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
     assert_eq!(
         reasons
             .iter()
-            .filter(|reason| **reason == "process exited mid-flight")
+            .filter(|reason| **reason == MID_FLIGHT_REASON)
             .count(),
         6,
         "{reasons:?}"
@@ -476,7 +476,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
     assert_eq!(
         reasons
             .iter()
-            .filter(|reason| **reason == "scan budget exhausted")
+            .filter(|reason| **reason == SCAN_BUDGET_REASON)
             .count(),
         3,
         "{reasons:?}"
@@ -484,7 +484,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
     assert_eq!(
         reasons
             .iter()
-            .filter(|reason| **reason == "no unique attached loader context")
+            .filter(|reason| **reason == LOADER_CONTEXT_REASON)
             .count(),
         2,
         "{reasons:?}"
@@ -492,7 +492,7 @@ fn folded_pairs_publish_and_project_with_every_record_kept() {
     assert!(
         reasons
             .iter()
-            .all(|reason| *reason != "discovery unavailable"),
+            .all(|reason| *reason != DISCOVERY_UNAVAILABLE),
         "no folded pair stays generic: {reasons:?}"
     );
 }
@@ -512,37 +512,37 @@ fn folded_gap_noise_pairs_match_their_filing_sites() {
         (
             "live discovery generation",
             "candidate generation changed before mutation; canonical identity, plan, and links were unchanged",
-            "process exited mid-flight",
+            MID_FLIGHT_REASON,
         ),
         (
             "live inventory generation",
             "an exact retained or newly opened process generation changed during inventory preflight",
-            "process exited mid-flight",
+            MID_FLIGHT_REASON,
         ),
         (
             "live inventory generation",
             "an exact retained or newly opened process generation changed during post-retirement preflight",
-            "process exited mid-flight",
+            MID_FLIGHT_REASON,
         ),
         (
             "live discovery generation",
             "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred",
-            "process exited mid-flight",
+            MID_FLIGHT_REASON,
         ),
         (
             "live discovery record",
             "a structurally valid private terminal record failed exact live resolution",
-            "process exited mid-flight",
+            MID_FLIGHT_REASON,
         ),
         (
             "live export hook",
             "a refreshed provider had no unique attached loader context",
-            "no unique attached loader context",
+            LOADER_CONTEXT_REASON,
         ),
         (
             "live manifest getter hook",
             "a manifest getter's process had no unique attached loader context",
-            "no unique attached loader context",
+            LOADER_CONTEXT_REASON,
         ),
     ];
     for &(subject, reason, public) in pairs {
@@ -584,7 +584,7 @@ fn folded_gap_noise_pairs_match_their_filing_sites() {
         subject: "process view".into(),
         reason: "a process in scope could not be retained or scanned before it changed; a provider only that generation mapped was never discovered".into(),
     });
-    assert_eq!(projected.reason, "process exited mid-flight");
+    assert_eq!(projected.reason, MID_FLIGHT_REASON);
 }
 
 /// Static guard: the no-unique-loader-context error texts are filing

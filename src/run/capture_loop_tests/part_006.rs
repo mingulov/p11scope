@@ -48,7 +48,7 @@ fn terminal_snapshot_without_last_good_seals_events_only() {
     );
     ev.skipped.push(crate::render::SkippedOut {
         name: "discovery subject".into(),
-        reason: "discovery unavailable".into(),
+        reason: DISCOVERY_UNAVAILABLE.into(),
     });
     ev.apply_stop_quiescence(crate::render::StopQuiescence::default());
     ev.settle_terminal();

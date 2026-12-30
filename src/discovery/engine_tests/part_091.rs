@@ -134,14 +134,14 @@ fn automatic_exec_named_pid_proven_exit_preserves_earlier_physical_gap_history()
             assert_physical_gap_public_categories(
                 &engine,
                 &[
-                    "static probe coverage gap incomplete",
-                    "static probes detached and exact pairs reattached",
+                    STATIC_GAP_INCOMPLETE,
+                    STATIC_GAP_RECOVERED,
                 ],
             );
         } else {
             assert_physical_gap_public_categories(
                 &engine,
-                &["static probe coverage gap incomplete"],
+                &[STATIC_GAP_INCOMPLETE],
             );
         }
     }
@@ -239,7 +239,7 @@ fn automatic_exec_named_pid_end_receipt_refuses_foreign_stale_or_stopped_detach(
             &engine.publish.counters.object_skips,
             &engine.publish.capture_facts.visible_history().modules,
         );
-        assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+        assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
     }
 }
 
@@ -332,7 +332,7 @@ fn automatic_exec_named_pid_end_receipt_refuses_replacement_endpoint_selection()
         &engine.publish.counters.object_skips,
         &engine.publish.capture_facts.visible_history().modules,
     );
-    assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+    assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
 }
 
 #[test]
@@ -467,7 +467,7 @@ fn automatic_exec_cold_leader_exit_bound_exec_requests_one_immediate_next_frame(
     assert!(engine.loader_registry.ids_for_view(view).is_empty());
     assert_eq!(engine.refresh_queue[&pid], request);
     assert!(session.physical_gap_summary().open);
-    assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+    assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
     assert!(
         engine.take_immediate_exec_recovery_frame(),
         "the exact newer bound EXEC schedules the next eligible frame immediately"
@@ -681,8 +681,8 @@ fn assert_physical_gap_public_categories(engine: &Engine, expected: &[&str]) {
             .filter(|skip| {
                 matches!(
                     skip["reason"].as_str(),
-                    Some("static probe coverage gap incomplete")
-                        | Some("static probes detached and exact pairs reattached")
+                    Some(STATIC_GAP_INCOMPLETE)
+                        | Some(STATIC_GAP_RECOVERED)
                 )
             })
             .map(|skip| {
@@ -724,7 +724,7 @@ fn automatic_exec_physical_gap_public_recovery_retains_both_categories() {
             .required_complete
     );
     assert!(session.physical_gap_summary().open);
-    assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+    assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
 
     assert!(
         apply_ordinary_batch(&mut engine, &mut session, Vec::new())
@@ -745,8 +745,8 @@ fn automatic_exec_physical_gap_public_recovery_retains_both_categories() {
     assert_physical_gap_public_categories(
         &engine,
         &[
-            "static probe coverage gap incomplete",
-            "static probes detached and exact pairs reattached",
+            STATIC_GAP_INCOMPLETE,
+            STATIC_GAP_RECOVERED,
         ],
     );
 
@@ -760,8 +760,8 @@ fn automatic_exec_physical_gap_public_recovery_retains_both_categories() {
     assert_physical_gap_public_categories(
         &engine,
         &[
-            "static probe coverage gap incomplete",
-            "static probes detached and exact pairs reattached",
+            STATIC_GAP_INCOMPLETE,
+            STATIC_GAP_RECOVERED,
         ],
     );
 }
@@ -836,7 +836,7 @@ fn automatic_exec_physical_gap_public_partial_pairs_stay_incomplete() {
             "no replacement entry/return pair completed"
         );
     }
-    assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+    assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
 }
 
 #[test]
@@ -854,7 +854,7 @@ fn automatic_exec_physical_gap_public_unknown_clocks_never_claim_recovered_histo
         let record = continuity_exec_class(&engine, &mut session, 2);
         apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
         assert!(session.physical_gap_summary().unknown);
-        assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+        assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
 
         session
             .pid_continuity
@@ -869,6 +869,6 @@ fn automatic_exec_physical_gap_public_unknown_clocks_never_claim_recovered_histo
             session.physical_gap_summary().unknown,
             "a later healthy opportunity cannot erase unknown history"
         );
-        assert_physical_gap_public_categories(&engine, &["static probe coverage gap incomplete"]);
+        assert_physical_gap_public_categories(&engine, &[STATIC_GAP_INCOMPLETE]);
     }
 }

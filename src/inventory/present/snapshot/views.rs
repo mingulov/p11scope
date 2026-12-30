@@ -457,7 +457,7 @@ pub(crate) struct GapView {
 /// refusal). Finite, caller-free, and true per event — unlike the
 /// internal "were not scanned" wording, which goes stale once a
 /// resumed pass completes the work.
-pub(crate) const SCAN_BUDGET_EXHAUSTED_REASON: &str = "scan budget exhausted";
+pub(crate) const SCAN_BUDGET_EXHAUSTED_REASON: &str = crate::report_reasons::SCAN_BUDGET_REASON;
 
 /// Fold one internal gap reason to its finite public row, if it
 /// names a scan work-ceiling stop: the exact bare ceiling sentence

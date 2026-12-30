@@ -90,7 +90,7 @@ def mt_rv_key(rv):
 
 
 def producer_render_source():
-    return splitsources.read("src/render.rs")
+    return splitsources.read("src/render.rs") + splitsources.read("src/report_reasons.rs")
 
 
 def producer_const(name):

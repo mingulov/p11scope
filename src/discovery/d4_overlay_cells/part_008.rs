@@ -724,7 +724,7 @@ fn privileged_a_library_touched_in_a_container_is_one_file_with_the_shared_one()
         // A program that loads the copy is told about, and the old file stays.
         let rows = pinned.absorb(pin(&own));
         let reasons: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
-        assert_eq!(reasons, [crate::render::SECOND_COPY_REASON], "mode {mode:?}");
+        assert_eq!(reasons, [crate::report_reasons::SECOND_COPY_REASON], "mode {mode:?}");
         assert_eq!(pinned.pinned().count(), 1, "mode {mode:?}");
 
         assert_eq!(pinned.absorb(pin(&second.mountpoint.join("lib.so"))), vec![]);

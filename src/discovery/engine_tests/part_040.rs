@@ -679,7 +679,7 @@ fn unprovable_generation_keeps_pins_with_a_named_gap() {
     );
     let projected = crate::render::capture_skipped_out(row);
     assert_eq!(projected.name, "discovery subject");
-    assert_eq!(projected.reason, "discovery unavailable");
+    assert_eq!(projected.reason, DISCOVERY_UNAVAILABLE);
 }
 
 /// Mutation caught: cancellation/shutdown finalization must turn every

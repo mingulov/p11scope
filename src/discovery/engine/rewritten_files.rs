@@ -314,7 +314,7 @@ impl Engine {
         if pause.is_some_and(|pause| pause > 0) {
             self.mark_partial(
                 crate::render::REWRITTEN_FILE_SUBJECT,
-                crate::render::REWRITTEN_FILE_PAUSE_REASON,
+                crate::report_reasons::REWRITTEN_FILE_PAUSE_REASON,
             );
         }
     }
@@ -354,7 +354,7 @@ impl Engine {
             // Once: a row of every frame would make every frame a full one.
             self.publish.file_exact_skip(Skipped {
                 subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
-                reason: crate::render::UNREAD_FILE_REASON.into(),
+                reason: crate::report_reasons::UNREAD_FILE_REASON.into(),
             });
         }
     }
@@ -376,7 +376,7 @@ impl Engine {
             self.publish.leave_rewritten();
             self.mark_partial(
                 crate::render::REWRITTEN_FILE_SUBJECT,
-                crate::render::REWRITTEN_FILE_LEFT_REASON,
+                crate::report_reasons::REWRITTEN_FILE_LEFT_REASON,
             );
         }
         outcome.changed
@@ -411,8 +411,8 @@ impl Engine {
             .files_in_doubt()
             .values()
             .map(|answer| match answer {
-                FileAnswer::Changed => crate::render::REWRITTEN_FILE_REASON,
-                _ => crate::render::UNREAD_FILE_REASON,
+                FileAnswer::Changed => crate::report_reasons::REWRITTEN_FILE_REASON,
+                _ => crate::report_reasons::UNREAD_FILE_REASON,
             })
             .collect();
         for row in rows {

@@ -8,7 +8,7 @@ use super::*;
 
 /// The report folds many steps into one row; the explicit diagnostics switch
 /// says which step filed a new one. With `-v` the operator is told of those
-/// the report can call only "discovery unavailable": their texts can name a
+/// the report can call only `DISCOVERY_UNAVAILABLE`: their texts can name a
 /// path or a process, so they go to the operator's own stderr alone. Each gap
 /// is told once in a capture.
 pub(in crate::discovery::engine) fn report_new_gaps(
@@ -19,8 +19,10 @@ pub(in crate::discovery::engine) fn report_new_gaps(
     if !all && !crate::run::capture_diagnostics_on() {
         return;
     }
-    let unnamed =
-        |skip: &Skipped| crate::render::capture_skipped_out(skip).reason == "discovery unavailable";
+    let unnamed = |skip: &Skipped| {
+        crate::render::capture_skipped_out(skip).reason
+            == crate::report_reasons::DISCOVERY_UNAVAILABLE
+    };
     for skip in untold_gaps(told, now) {
         if all || unnamed(skip) {
             let text = format!("{}: {}", skip.subject, skip.reason);

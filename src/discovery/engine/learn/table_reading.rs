@@ -238,7 +238,7 @@ impl Engine {
             self.learn.learned_cap_skipped = self.learn.learned_cap_skipped.saturating_add(1);
             self.mark_partial(
                 crate::render::LEARNED_SKIP_SUBJECT,
-                crate::render::LEARNED_TABLE_CAP_REASON,
+                crate::report_reasons::LEARNED_TABLE_CAP_REASON,
             );
             return;
         }
@@ -420,7 +420,7 @@ impl Engine {
             if self.every_file_has_a_table(key) {
                 self.mark_partial(
                     crate::render::LEARNED_SKIP_SUBJECT,
-                    crate::render::LEARNED_TABLE_FILE_ONLY_REASON,
+                    crate::report_reasons::LEARNED_TABLE_FILE_ONLY_REASON,
                 );
             } else {
                 self.name_unread_table(key);
@@ -450,7 +450,7 @@ impl Engine {
         }
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,
-            crate::render::LEARNED_TABLE_LATE_REASON,
+            crate::report_reasons::LEARNED_TABLE_LATE_REASON,
         );
     }
 }

@@ -182,8 +182,7 @@ fn learned_deleted_held_file_is_refused_not_staged() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was replaced or deleted before staging; \
-                         it was not learned"
+                    == LEARNED_REPLACED_DELETED_REASON
         }),
         "the deletion files its finite named refusal: {public:?}"
     );
@@ -264,8 +263,7 @@ fn learned_file_deleted_between_check_and_pin_is_refused_not_staged() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was replaced or deleted before staging; \
-                         it was not learned"
+                    == LEARNED_REPLACED_DELETED_REASON
         }),
         "the in-window deletion files its finite named refusal: {public:?}"
     );
@@ -352,8 +350,7 @@ fn learned_file_replaced_over_opened_path_with_hard_link_is_refused() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was replaced or deleted before staging; \
-                         it was not learned"
+                    == LEARNED_REPLACED_DELETED_REASON
         }),
         "the replacement files its finite named refusal: {public:?}"
     );
@@ -380,14 +377,14 @@ fn learned_unavailable_files_a_named_gap() {
         .collect();
     assert!(
         public.iter().any(|skip| {
-            skip.name == "learned provider file" && skip.reason == render::LEARNED_UNMARKED_REASON
+            skip.name == "learned provider file" && skip.reason == crate::report_reasons::LEARNED_UNMARKED_REASON
         }),
         "partial learning files its named gap: {public:?}"
     );
     assert!(
         public.iter().all(|skip| {
             skip.name != "learned provider file"
-                || skip.reason != render::LEARNED_UNAVAILABLE_REASON
+                || skip.reason != crate::report_reasons::LEARNED_UNAVAILABLE_REASON
         }),
         "a live drain never claims total unavailability: {public:?}"
     );
@@ -494,7 +491,7 @@ fn loader_exhaustion_names_once_and_watch_still_stages() {
         })
         .expect_err("the 257th preflight must refuse");
     assert_eq!(
-        refusal, "loader context capacity 256 is exhausted",
+        refusal, LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "the capacity names itself exactly"
     );
     // Two real arms through the arming path file exactly one gap row

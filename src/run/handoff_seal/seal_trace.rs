@@ -109,7 +109,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 ));
                 handoff_gaps.push(render::SkippedOut {
                     name: HANDOFF_GAP_RING_LOSS.to_string(),
-                    reason: HANDOFF_REASON_RING_LOSS.to_string(),
+                    reason: crate::report_reasons::HANDOFF_REASON_RING_LOSS.to_string(),
                 });
             }
             // The reaped child's tail drains here, exactly as the profile handoff
@@ -158,7 +158,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                 ));
                 handoff_gaps.push(render::SkippedOut {
                     name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),
-                    reason: HANDOFF_REASON_TAIL_DRAIN.to_string(),
+                    reason: crate::report_reasons::HANDOFF_REASON_TAIL_DRAIN.to_string(),
                 });
             }
             match drain_trace_events(
@@ -187,7 +187,7 @@ pub(in crate::run) fn seal_owned_handoff_trace(context: &mut HandoffReportContex
                     ));
                     handoff_gaps.push(render::SkippedOut {
                         name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
-                        reason: HANDOFF_REASON_EVENTS_DRAIN.to_string(),
+                        reason: crate::report_reasons::HANDOFF_REASON_EVENTS_DRAIN.to_string(),
                     });
                 }
             }

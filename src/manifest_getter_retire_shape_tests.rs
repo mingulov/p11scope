@@ -7,6 +7,7 @@
 //! for the size ratchet; wired via `#[path]`.
 
 use super::*;
+use crate::report_reasons::{DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED};
 use serde_json::json;
 
 fn scratch(name: &str) -> PathBuf {
@@ -89,8 +90,8 @@ fn pinned_evidence() -> serde_json::Map<String, Value> {
         },
         "unprotected_live_windows": 1,
         "skipped": [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
-            {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+            {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+            {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
         ],
         "coverage_retired_slots": 0,
     })
@@ -108,19 +109,16 @@ fn full_retire_evidence() -> serde_json::Map<String, Value> {
         "unprotected_live_windows",
     ]);
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+        {"name": "counting coverage", "reason": crate::report_reasons::COVERAGE_RETIRED_REASON},
+        {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+        {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
     ]);
     evidence["coverage_retired_slots"] = json!(2);
     evidence
 }
 
 const CAUSES: &[&str] = &["skipped", "multi_rebuild_gaps"];
-const SKIPS: &[&str] = &[
-    "discovery unavailable",
-    "static probes detached and exact pairs reattached",
-];
+const SKIPS: &[&str] = &[DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED];
 
 #[test]
 fn retire_shape_non_string_cause_is_other() {

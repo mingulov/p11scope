@@ -71,7 +71,7 @@ fn a_rewritten_file_is_counted_again_under_its_new_bytes() {
         !ticks_until(&mut engine, &mut session, |engine| !active_slots(engine).is_empty()),
         "the old hooks are not off yet"
     );
-    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+    assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
     assert!(!has_row(&engine, crate::discovery::identity::AMBIGUOUS_REASON));
 
     session.detached_hooks_linger = false;
@@ -98,7 +98,7 @@ fn a_rewritten_file_is_counted_again_under_its_new_bytes() {
         session.dynamic_export_links.iter().all(|link| !old_objects.contains(&link.1)),
         "no hook that follows a loader is left in the old bytes"
     );
-    assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_PAUSE_REASON));
+    assert!(!has_row(&engine, crate::report_reasons::REWRITTEN_FILE_PAUSE_REASON));
 }
 
 /// No process starts or loads anything after the change: the regular check of
@@ -158,7 +158,7 @@ fn a_file_rewritten_between_its_scan_and_the_hooks_is_read_once_more() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_PAUSE_REASON));
+    assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_PAUSE_REASON));
 }
 
 /// File learning reads a file that is closed after a write before any scan
@@ -216,7 +216,7 @@ fn a_refused_file_that_waits_without_proof_is_not_let_in_again() {
     }
     assert!(engine.publish.pinned.rejects(key));
     assert!(has_row(&engine, crate::discovery::identity::AMBIGUOUS_REASON));
-    assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+    assert!(!has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
     assert_eq!(engine.rewritten_files.next_reading(key), None);
 }
 
@@ -357,7 +357,7 @@ fn a_new_mode_on_an_overlay_leaves_the_hooks_where_they_are() {
     assert_eq!(engine.rewritten_files.next_reading(key), None);
     let deadline = crate::clock::now() + std::time::Duration::from_secs(5);
     assert_eq!(engine.check_files_at_end(deadline), Ok(false));
-    for row in [crate::render::REWRITTEN_FILE_REASON, crate::render::UNREAD_FILE_REASON] {
+    for row in [crate::report_reasons::REWRITTEN_FILE_REASON, crate::report_reasons::UNREAD_FILE_REASON] {
         assert!(!has_row(&engine, row), "{row}");
     }
 }
@@ -380,7 +380,7 @@ fn a_rewrite_on_an_overlay_is_counted_again() {
             let now = active_slots(engine);
             !now.is_empty() && now.is_disjoint(&old)
         });
-        assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+        assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
     }
 }
 
@@ -471,8 +471,8 @@ fn with_module_only_a_rewritten_file_loses_its_hooks_for_good() {
     assert!(active_slots(&engine).is_empty());
     assert!(!engine.owes_a_look());
     assert!(engine.refresh_queue.is_empty());
-    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
-    assert!(has_row(&engine, crate::render::REWRITTEN_FILE_LEFT_REASON));
+    assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
+    assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_LEFT_REASON));
     // Also in the passes after it.
     let plan = engine.publish.pinned.revision();
     for _ in 0..3 {
@@ -494,12 +494,12 @@ fn a_file_that_nobody_can_read_again_keeps_its_hooks_and_gets_a_row() {
     crate::discovery::identity::let_files_be_unreadable_for_test(&mut engine.publish.pinned);
     std::fs::set_permissions(&library, std::fs::Permissions::from_mode(0o700)).unwrap();
     let start = std::time::Instant::now();
-    while !has_row(&engine, crate::render::UNREAD_FILE_REASON) {
+    while !has_row(&engine, crate::report_reasons::UNREAD_FILE_REASON) {
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         let _ = check_and_pass(&mut engine, &mut session);
     }
     assert_eq!(active_slots(&engine), old);
-    assert!(!has_row(&engine, crate::render::REWRITTEN_FILE_REASON));
+    assert!(!has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
 }
 
 /// The library was first read half-written, without a function table. When its

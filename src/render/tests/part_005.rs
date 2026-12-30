@@ -153,8 +153,8 @@ fn p2_bracket_refusals_remain_distinct_finite_partial_evidence() {
         assert_eq!(
             document["evidence"]["skipped"],
             serde_json::json!([
-                {"name":"discovery subject","reason":"discovery unavailable"},
-                {"name":"discovery subject","reason":"discovery unavailable"}
+                {"name":"discovery subject","reason":DISCOVERY_UNAVAILABLE},
+                {"name":"discovery subject","reason":DISCOVERY_UNAVAILABLE}
             ])
         );
         assert!(!document.to_string().contains("PRIVATE_"));
@@ -167,16 +167,16 @@ fn bounded_decode_omissions_render_finite_partial_evidence() {
         (
             "capture table decode ceiling reached (512 candidates, 53248 entries); remaining \
              table data was not decoded",
-            "discovery unavailable",
+            DISCOVERY_UNAVAILABLE,
         ),
         (
             "capture interface decode ceiling reached (512 records); remaining interface data \
              was not decoded",
-            "discovery unavailable",
+            DISCOVERY_UNAVAILABLE,
         ),
         // The work ceiling folds to its own finite reason; the
         // decode ceilings stay generic.
-        (WORK_CEILING_REASON, "scan budget exhausted"),
+        (WORK_CEILING_REASON, SCAN_BUDGET_REASON),
     ];
     for (reason, public) in reasons {
         let mut ev = evidence();

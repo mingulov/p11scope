@@ -185,7 +185,7 @@ impl Engine {
                 );
             } else {
                 self.record_pending_loader_scan_loss(
-                    "a deferred loader memory scan exceeded the bounded loader-context ledger",
+                    crate::report_reasons::LOADER_SCAN_LEDGER_EXCEEDED,
                 );
             }
             return;

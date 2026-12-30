@@ -360,7 +360,7 @@ fn cgroup_retries_retire_one_original_view_each_time_and_publish_partial() {
             .skipped
             .iter()
             .map(render::capture_skipped_out)
-            .all(|skip| skip.name == "discovery subject" && skip.reason == "discovery unavailable")
+            .all(|skip| skip.name == "discovery subject" && skip.reason == DISCOVERY_UNAVAILABLE)
     );
     assert_eq!(*log.borrow(), ["start"], "no session was torn down");
     drop(session);

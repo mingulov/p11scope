@@ -220,8 +220,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
     use crate::discovery::scan::WORK_CEILING_REASON;
 
     const PRIVATE: &str = "/opt/secret/provider.so";
-    const TICK: &str = "tick deep-scan quantum exhausted; the tick's remaining views were deferred \
-                        to the next tick";
+    const TICK: &str = TICK_QUANTUM_DEFERRED;
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -337,7 +336,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
     row(
         "live discovery tick",
         "new processes pending beyond the tick admission limit; deferred to the next tick",
-        "tick admission window exhausted; pending new processes were deferred to the next tick",
+        ADMISSION_WINDOW_PENDING,
     );
 
     // Dropped passes and held-back processes.
@@ -580,10 +579,11 @@ fn every_internal_skip_publishes_a_documented_reason() {
         NULL_POINTER_REASON,
     );
 
-    let mut published: std::collections::BTreeSet<String> = crate::run::HANDOFF_REASONS
-        .iter()
-        .map(|reason| (*reason).to_owned())
-        .collect();
+    let mut published: std::collections::BTreeSet<String> =
+        crate::report_reasons::HANDOFF_REASONS
+            .iter()
+            .map(|reason| (*reason).to_owned())
+            .collect();
     for (subject, reason, public) in rows {
         let out = capture_skipped_out(&Skipped {
             subject: subject.into(),

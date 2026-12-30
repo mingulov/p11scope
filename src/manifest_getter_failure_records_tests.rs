@@ -4,6 +4,7 @@
 //! ratchet; wired via `#[path]`).
 
 use super::*;
+use crate::report_reasons::{DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED};
 use serde_json::json;
 
 fn scratch(name: &str) -> PathBuf {
@@ -194,8 +195,8 @@ fn pinned_cgroup_evidence() -> Value {
             },
         },
         "skipped": [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
-            {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+            {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+            {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
         ],
     })
 }
@@ -204,10 +205,7 @@ fn check_cgroup_evidence(cell: &JudgedCell) -> Result<()> {
     check_evidence(
         cell,
         &["skipped", "multi_rebuild_gaps"],
-        &[
-            "discovery unavailable",
-            "static probes detached and exact pairs reattached",
-        ],
+        &[DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED],
     )
 }
 
@@ -233,7 +231,7 @@ fn check_evidence_duplicate_skip_keeps_typed_records() {
         .expect("skipped")
         .push(json!({
             "name": "discovery subject",
-            "reason": "discovery unavailable",
+            "reason": DISCOVERY_UNAVAILABLE,
         }));
     let staged = StagedCell::stage(
         "evidence-skip",
@@ -250,17 +248,14 @@ fn check_evidence_duplicate_skip_keeps_typed_records() {
     assert_eq!(record["check"], json!("evidence-skipped"));
     assert_eq!(
         record["want"],
-        json!([
-            "discovery unavailable",
-            "static probes detached and exact pairs reattached",
-        ])
+        json!([DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED,])
     );
     assert_eq!(
         record["got"],
         json!([
-            "discovery unavailable",
-            "discovery unavailable",
-            "static probes detached and exact pairs reattached",
+            DISCOVERY_UNAVAILABLE,
+            DISCOVERY_UNAVAILABLE,
+            STATIC_GAP_RECOVERED,
         ])
     );
 }
@@ -326,8 +321,8 @@ fn retire_shape_fixture() -> serde_json::Map<String, Value> {
         },
         "unprotected_live_windows": 1,
         "skipped": [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
-            {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+            {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+            {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
         ],
         "coverage_retired_slots": 0,
     })
@@ -345,19 +340,16 @@ fn retire_shape_full_retire() -> serde_json::Map<String, Value> {
         "unprotected_live_windows",
     ]);
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+        {"name": "counting coverage", "reason": crate::report_reasons::COVERAGE_RETIRED_REASON},
+        {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+        {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
     ]);
     evidence["coverage_retired_slots"] = json!(2);
     evidence
 }
 
 const CGROUP_CAUSES: &[&str] = &["skipped", "multi_rebuild_gaps"];
-const CGROUP_SKIPS: &[&str] = &[
-    "discovery unavailable",
-    "static probes detached and exact pairs reattached",
-];
+const CGROUP_SKIPS: &[&str] = &[DISCOVERY_UNAVAILABLE, STATIC_GAP_RECOVERED];
 
 #[test]
 fn retire_shape_pinned() {
@@ -457,10 +449,10 @@ fn retire_shape_second_drift_is_other() {
     );
     let mut evidence = retire_shape_full_retire();
     evidence["skipped"] = json!([
-        {"name": "counting coverage", "reason": crate::render::COVERAGE_RETIRED_REASON},
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
-        {"name": "discovery subject", "reason": "discovery unavailable"},
+        {"name": "counting coverage", "reason": crate::report_reasons::COVERAGE_RETIRED_REASON},
+        {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+        {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
+        {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
     ]);
     assert_eq!(
         retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),
@@ -482,8 +474,8 @@ fn retire_shape_truncated_row_is_other() {
 fn retire_shape_cause_without_row_is_other() {
     let mut evidence = retire_shape_full_retire();
     evidence["skipped"] = json!([
-        {"name": "discovery subject", "reason": "discovery unavailable"},
-        {"name": "discovery subject", "reason": "static probes detached and exact pairs reattached"},
+        {"name": "discovery subject", "reason": DISCOVERY_UNAVAILABLE},
+        {"name": "discovery subject", "reason": STATIC_GAP_RECOVERED},
     ]);
     assert_eq!(
         retire_shape(&evidence, CGROUP_CAUSES, CGROUP_SKIPS),

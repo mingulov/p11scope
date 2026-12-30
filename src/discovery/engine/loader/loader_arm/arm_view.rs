@@ -126,7 +126,7 @@ impl Engine {
             );
         }
         let Some(hook) = loader_facts.hook.clone().map_err(anyhow::Error::msg)? else {
-            return self.loader_arm_gap(view_id, crate::render::LOADER_HOOK_UNSET_REASON);
+            return self.loader_arm_gap(view_id, crate::report_reasons::LOADER_HOOK_UNSET_REASON);
         };
         let loader_mapping =
             match unique_mapping_for_offset(&locator.authority.loader_maps, hook.file_offset) {
@@ -297,7 +297,7 @@ impl Engine {
                     } else {
                         self.mark_partial(
                             "post-arm provider discovery",
-                            "the bounded loader-arm catch-up ledger was full",
+                            crate::report_reasons::LOADER_ARM_LEDGER_FULL,
                         );
                     }
                 }
@@ -324,7 +324,7 @@ impl Engine {
                     error => {
                         return Err(LoaderArmFailure::invariant(anyhow!(
                             "{}: dynamic loader attachment invariant failed: {error}",
-                            crate::render::LOADER_HOOK_UNSET_REASON
+                            crate::report_reasons::LOADER_HOOK_UNSET_REASON
                         )));
                     }
                 }

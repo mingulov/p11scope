@@ -747,8 +747,7 @@ fn member_stop_resumes_at_the_bound_and_files_the_first_use_row() {
         public.iter().any(|skip| {
             skip.name == "learned provider file"
                 && skip.reason
-                    == "a provider file was learned after its first use; \
-                         its earlier calls were not observed"
+                    == LEARNED_FIRST_RUN_REASON
         }),
         "an unattached resume files the first-use row: {public:?}"
     );

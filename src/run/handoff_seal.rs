@@ -143,7 +143,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                         ));
                         handoff_gaps.push(render::SkippedOut {
                             name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
-                            reason: HANDOFF_REASON_EVENTS_DRAIN.to_string(),
+                            reason: crate::report_reasons::HANDOFF_REASON_EVENTS_DRAIN.to_string(),
                         });
                     }
                 }
@@ -156,7 +156,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 ));
                 handoff_gaps.push(render::SkippedOut {
                     name: HANDOFF_GAP_EVENTS_DRAIN.to_string(),
-                    reason: HANDOFF_REASON_EVENTS_OPEN.to_string(),
+                    reason: crate::report_reasons::HANDOFF_REASON_EVENTS_OPEN.to_string(),
                 });
             }
         }
@@ -401,9 +401,13 @@ pub(super) enum OriginalRootDrain {
 pub(super) fn root_tail_gap(outcome: &Result<OriginalRootDrain>) -> Option<render::SkippedOut> {
     let reason = match outcome {
         Ok(OriginalRootDrain::Absent | OriginalRootDrain::Completed { .. }) => return None,
-        Ok(OriginalRootDrain::Cancelled { .. }) => HANDOFF_REASON_TAIL_CANCELLED,
-        Ok(OriginalRootDrain::DeadlineAbandoned { .. }) => HANDOFF_REASON_TAIL_DEADLINE,
-        Err(_) => HANDOFF_REASON_TAIL_DRAIN,
+        Ok(OriginalRootDrain::Cancelled { .. }) => {
+            crate::report_reasons::HANDOFF_REASON_TAIL_CANCELLED
+        }
+        Ok(OriginalRootDrain::DeadlineAbandoned { .. }) => {
+            crate::report_reasons::HANDOFF_REASON_TAIL_DEADLINE
+        }
+        Err(_) => crate::report_reasons::HANDOFF_REASON_TAIL_DRAIN,
     };
     Some(render::SkippedOut {
         name: HANDOFF_GAP_ORIGINAL_ROOT_TAIL.to_string(),

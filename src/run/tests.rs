@@ -7,6 +7,7 @@ use super::*;
 use crate::attach::BackendSelection;
 use crate::discovery::engine::tests::copy_executable_via_waited_child;
 use crate::fixture_guard::DieWithParent as _;
+use crate::report_reasons::{RUN_TREE_DEGRADED, TABLE_UNAVAILABLE};
 use std::ffi::OsString;
 use std::os::fd::{AsFd as _, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;

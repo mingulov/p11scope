@@ -142,7 +142,7 @@ impl LearnedLoad {
     }
 
     fn says_the_table_was_late(&self) -> bool {
-        has_row(&self.engine, crate::render::LEARNED_TABLE_LATE_REASON)
+        has_row(&self.engine, crate::report_reasons::LEARNED_TABLE_LATE_REASON)
     }
 }
 
@@ -403,11 +403,11 @@ fn tables_of_learned_files_past_the_limit_are_named() {
     };
     let limit = crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP;
     for number in 0..=limit {
-        assert!(!has_row(&load.engine, crate::render::LEARNED_TABLE_CAP_REASON));
+        assert!(!has_row(&load.engine, crate::report_reasons::LEARNED_TABLE_CAP_REASON));
         let number = number as u64;
         load.engine.owe_table_for_test(key(number), identity(number));
     }
-    assert!(has_row(&load.engine, crate::render::LEARNED_TABLE_CAP_REASON));
+    assert!(has_row(&load.engine, crate::report_reasons::LEARNED_TABLE_CAP_REASON));
     assert_eq!(load.engine.learn.table_scans_asked().len(), limit);
 }
 

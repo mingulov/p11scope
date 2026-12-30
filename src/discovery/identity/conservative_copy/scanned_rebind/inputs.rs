@@ -384,8 +384,9 @@ impl ScannedInputMeasure {
                 )?;
                 add(
                     &mut self.extra,
-                    text_bytes(MODULE_ABI)?
-                        .max(text_bytes(crate::render::LEARNED_TABLE_UNBOUND_REASON)?),
+                    text_bytes(MODULE_ABI)?.max(text_bytes(
+                        crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
+                    )?),
                 )?;
                 self.max_skips = self
                     .max_skips
@@ -505,7 +506,9 @@ impl ScannedInputMeasure {
                                 .max(UNVERIFIED_INTERFACE_LIST_FORWARD_REFUSAL.len()),
                         )
                         .ok_or(GraphRefusal::Overflow)?
-                        .max(text_bytes(crate::render::LEARNED_TABLE_UNBOUND_REASON)?);
+                        .max(text_bytes(
+                            crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON,
+                        )?);
                     let strings = subject.checked_add(reason).ok_or(GraphRefusal::Overflow)?;
                     add(
                         &mut self.extra,

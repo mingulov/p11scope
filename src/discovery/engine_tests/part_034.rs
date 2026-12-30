@@ -220,23 +220,23 @@ fn owned_proof_loader_name_is_unknown_once_the_loader_exits() {
 fn engine_note_run_tree_gap_publishes_under_the_run_tree_subject() {
     let mut engine = Engine::empty();
     assert_eq!(engine.run_tree_handed_back(), 0);
-    engine.note_run_tree_gap(crate::render::RUN_TREE_DEGRADED, None);
+    engine.note_run_tree_gap(crate::report_reasons::RUN_TREE_DEGRADED, None);
     assert_eq!(engine.publish.counters.object_skips.len(), 1);
     let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, "run process tree");
-    assert_eq!(skipped.reason, crate::render::RUN_TREE_DEGRADED);
+    assert_eq!(skipped.reason, crate::report_reasons::RUN_TREE_DEGRADED);
     assert_eq!(
         engine.run_tree_handed_back(),
         0,
         "a degradation measures no survivors"
     );
-    engine.note_run_tree_gap(crate::render::RUN_TREE_DEGRADED, None);
+    engine.note_run_tree_gap(crate::report_reasons::RUN_TREE_DEGRADED, None);
     assert_eq!(
         engine.publish.counters.object_skips.len(),
         1,
         "an identical gap dedups like every other skip"
     );
-    engine.note_run_tree_gap(crate::render::RUN_TREE_SURVIVORS, Some(2));
+    engine.note_run_tree_gap(crate::report_reasons::RUN_TREE_SURVIVORS, Some(2));
     assert_eq!(engine.run_tree_handed_back(), 2);
     assert_eq!(engine.publish.counters.object_skips.len(), 2);
 }
@@ -250,7 +250,7 @@ fn engine_note_member_stop_unavailable_files_the_named_row_once() {
     assert_eq!(skipped.subject, crate::render::MEMBER_STOP_SKIP_SUBJECT);
     assert_eq!(
         skipped.reason,
-        crate::render::MEMBER_STOP_UNAVAILABLE_REASON
+        crate::report_reasons::MEMBER_STOP_UNAVAILABLE_REASON
     );
     engine.note_member_stop_unavailable();
     assert_eq!(
@@ -263,22 +263,22 @@ fn engine_note_member_stop_unavailable_files_the_named_row_once() {
 #[test]
 fn engine_note_owned_pause_gap_files_the_arm_failure_row() {
     let mut engine = Engine::empty();
-    engine.note_owned_pause_gap(crate::render::PAUSE_ARM_FAILED_REASON);
+    engine.note_owned_pause_gap(crate::report_reasons::PAUSE_ARM_FAILED_REASON);
     assert_eq!(engine.publish.counters.object_skips.len(), 1);
     let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, crate::render::PAUSE_SKIP_SUBJECT);
-    assert_eq!(skipped.reason, crate::render::PAUSE_ARM_FAILED_REASON);
+    assert_eq!(skipped.reason, crate::report_reasons::PAUSE_ARM_FAILED_REASON);
 }
 
 #[test]
 fn engine_note_owned_pause_gap_files_the_release_unproven_row_once() {
     let mut engine = Engine::empty();
-    engine.note_owned_pause_gap(crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
+    engine.note_owned_pause_gap(crate::report_reasons::PAUSE_RELEASE_UNPROVEN_REASON);
     assert_eq!(engine.publish.counters.object_skips.len(), 1);
     let skipped = &engine.publish.counters.object_skips[0];
     assert_eq!(skipped.subject, crate::render::PAUSE_SKIP_SUBJECT);
-    assert_eq!(skipped.reason, crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
-    engine.note_owned_pause_gap(crate::render::PAUSE_RELEASE_UNPROVEN_REASON);
+    assert_eq!(skipped.reason, crate::report_reasons::PAUSE_RELEASE_UNPROVEN_REASON);
+    engine.note_owned_pause_gap(crate::report_reasons::PAUSE_RELEASE_UNPROVEN_REASON);
     assert_eq!(
         engine.publish.counters.object_skips.len(),
         1,
@@ -441,7 +441,7 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
             skip.subject == "owned initial-set discovery"
                 && skip
                     .reason
-                    .contains("loader context capacity 256 is exhausted")
+                    .contains(LOADER_CONTEXT_CAPACITY_EXHAUSTED)
         }),
         "the capacity refusal must be a named skip: {:?}",
         engine.publish.counters.object_skips
@@ -458,11 +458,11 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
             skip.subject == "owned initial-set discovery"
                 && skip
                     .reason
-                    .contains("loader context capacity 256 is exhausted")
+                    .contains(LOADER_CONTEXT_CAPACITY_EXHAUSTED)
         })
         .expect("the capacity refusal must be a named skip");
     assert_eq!(
-        found.reason, "loader context capacity 256 is exhausted",
+        found.reason, LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "the produced reason matches the render allowlist exactly"
     );
     let projected = render::capture_skipped_out(found);
@@ -471,7 +471,7 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
         "the produced skip projects to the discovery name"
     );
     assert_eq!(
-        projected.reason, "loader context capacity 256 is exhausted",
+        projected.reason, LOADER_CONTEXT_CAPACITY_EXHAUSTED,
         "the produced skip projects to the named reason"
     );
     let mut ev = render::tests::evidence();
@@ -479,7 +479,9 @@ fn owned_prearm_at_256_contexts_names_the_capacity_gap() {
     ev.verdict();
     let text = render::scope_summary("pid", &[], &ev);
     assert!(
-        text.contains("loader context capacity 256 is exhausted: 1"),
+        text.contains(
+            &format!("{LOADER_CONTEXT_CAPACITY_EXHAUSTED}: 1")
+        ),
         "the text line names the limit: {text}"
     );
 }

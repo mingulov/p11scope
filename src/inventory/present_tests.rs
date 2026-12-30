@@ -6,6 +6,7 @@
 //! by parsing, not eyeballing.
 
 use super::*;
+use crate::report_reasons::SCAN_BUDGET_REASON;
 include!("present_tests/part_001.rs");
 include!("present_tests/part_002.rs");
 include!("present_tests/part_003.rs");

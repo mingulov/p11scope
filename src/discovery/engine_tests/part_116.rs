@@ -554,7 +554,7 @@ fn repeated_drops_publish_exactly_one_fixed_gap() {
     let projected = crate::render::capture_skipped_out(published[0]);
     assert_eq!(
         (projected.name.as_str(), projected.reason.as_str()),
-        ("discovery subject", "discovery unavailable"),
+        ("discovery subject", DISCOVERY_UNAVAILABLE),
         "the dropped-pass gap itself projects to a schema reason"
     );
     child.close();
@@ -777,7 +777,7 @@ fn poisoned_newcomer_is_held_back_and_a_healthy_late_process_is_admitted() {
         .into_iter()
         .map(crate::render::capture_skipped_out)
         .collect();
-    assert_eq!(projected[0].reason, "discovery unavailable");
+    assert_eq!(projected[0].reason, DISCOVERY_UNAVAILABLE);
 }
 
 /// A `sleep` child parked before return: every caller admits it through

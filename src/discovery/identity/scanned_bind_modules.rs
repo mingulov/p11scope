@@ -305,7 +305,7 @@ pub(crate) fn bind_scanned_modules_strict_gated(
 pub(super) fn learned_table_unbound_skip() -> Skipped {
     Skipped {
         subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
-        reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
+        reason: crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON.into(),
     }
 }
 
@@ -342,7 +342,7 @@ pub(super) fn bind_scanned_modules_inner(
             if module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID {
                 lost.push(Skipped {
                     subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
-                    reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
+                    reason: crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON.into(),
                 });
             } else {
                 lost.push(Skipped {
@@ -364,7 +364,7 @@ pub(super) fn bind_scanned_modules_inner(
             if module.view == crate::discovery::engine::Engine::RUN_LEARNED_VIEW_ID {
                 lost.push(Skipped {
                     subject: crate::render::LEARNED_SKIP_SUBJECT.into(),
-                    reason: crate::render::LEARNED_TABLE_UNBOUND_REASON.into(),
+                    reason: crate::report_reasons::LEARNED_TABLE_UNBOUND_REASON.into(),
                 });
             } else {
                 lost.push(Skipped {

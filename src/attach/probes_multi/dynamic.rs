@@ -23,9 +23,9 @@ impl DynamicLoaderAttachFailure {
         };
         match self {
             Self::KernelUnavailable(error) if is_unsafe(error) => {
-                crate::render::LOADER_ON_OVERLAY_REASON
+                crate::report_reasons::LOADER_ON_OVERLAY_REASON
             }
-            _ => crate::render::LOADER_HOOK_UNSET_REASON,
+            _ => crate::report_reasons::LOADER_HOOK_UNSET_REASON,
         }
     }
 }

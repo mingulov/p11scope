@@ -400,7 +400,7 @@ fn an_ordinary_dynamic_target_binds_its_live_loader_context() {
     assert!(
         skips
             .iter()
-            .all(|skip| render::capture_skipped_out(skip).reason != "discovery unavailable"),
+            .all(|skip| render::capture_skipped_out(skip).reason != DISCOVERY_UNAVAILABLE),
         "an available loader never publishes a refused discovery skip: {skips:?}"
     );
 }

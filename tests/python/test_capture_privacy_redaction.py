@@ -135,11 +135,13 @@ _MUTANT_CLOSURE = {
         "scripts/check-bpf-map-defs.py",
         "scripts/fixtures/canary_workload.c",
         "scripts/fixtures/privacy-stack-workload.c",
+        "scripts/trace_tail.py",
     ],
     "scripts/qualify-e16-surfaces.py": [
         "scripts/_loader.py",
         "scripts/system-scope-receipt.py",
         "scripts/system-scope-measure.py",
+        "scripts/trace_tail.py",
         "scripts/check-capture-evidence.py",
         "scripts/lib/splitsources.py",
     ],

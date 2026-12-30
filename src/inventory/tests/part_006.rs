@@ -439,6 +439,10 @@ fn text_module_detail_omits_unidentified_use_for_identified_caller_rows() {
         },
         100,
     );
+    // A retired caller gets no row from its use, so it stays at the module.
+    coordinator
+        .registry_mut()
+        .retire_caller(bound, "caller retired".into(), 105);
     coordinator
         .registry_mut()
         .note_bound_witness(bound, vec![key], 110);
@@ -690,6 +694,10 @@ fn text_summary_omits_unattributed_use_for_identified_caller_rows() {
         },
         100,
     );
+    // A retired caller gets no row from its use, so it stays at the module.
+    coordinator
+        .registry_mut()
+        .retire_caller(bound, "caller retired".into(), 105);
     coordinator
         .registry_mut()
         .note_bound_witness(bound, vec![key], 110);

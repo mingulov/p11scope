@@ -101,6 +101,11 @@ versioned separately and are opaque, exact dispatch keys.
 - `inventory --cgroup`: a program that made a call just as key tracking
   started no longer loses all its key, session and mechanism tables. Only the
   history of its keys is incomplete, and the report says so.
+- `inventory` keeps the row of a program that loads a library, calls it and
+  unloads it between two looks, and lives on. Before, the program had no row
+  and its calls were only in a gap ("no mapping ties the caller to this
+  module"). The row says `counted_call` for how the mapping is known and
+  `uncertain` for whether it is still mapped.
 - A library whose only functions to get a table are those of NSS
   (`NSC_GetFunctionList`, `FC_GetInterface`, ...) is now recognised as a
   provider when a program opens it during a capture.

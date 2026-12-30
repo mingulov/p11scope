@@ -353,7 +353,7 @@ ones only in a gap ("the current physical owner is not proven for absolute
 count range").
 
 What is left: when many programs start at once on a busy machine, some of them
-have no row for the provider, although they still run. All their calls are then
+have no row for the provider. All their calls are then
 in a gap that says "no mapping ties the caller to this module", with their
 number, or at the library as those of an unidentified program. No call is given
 to a wrong program, and none is counted twice; one exception is known: when a

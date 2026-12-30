@@ -397,8 +397,9 @@ pub(super) fn pending_counts_resolve_with_their_witness_and_report_decisions() {
         "{decisions:?}"
     );
     assert_eq!(count_of(&registry, &ka), Some(12));
-    // No mapping edge: the witness goes module-level and the count
-    // rejects with it.
+    // No mapping edge and a retired caller: the witness goes module-level
+    // and the count rejects with it.
+    registry.retire_caller(CallerId(3), "caller retired".into(), 155);
     registry.note_pending_count(
         None,
         9,
@@ -436,6 +437,8 @@ pub(super) fn a_no_mapping_edge_row_names_its_caller_and_no_gap_carries_a_tgid()
     let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
     let ka = a.key.clone();
     registry.note_mapping(CallerId(0), 50, a, 100);
+    // A retired caller gets no row from its use.
+    registry.retire_caller(CallerId(3), "caller retired".into(), 150);
     registry.publish();
     registry.note_bound_witness(CallerId(3), vec![ka.clone()], 200);
     registry.publish();

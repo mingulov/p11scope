@@ -389,8 +389,9 @@ and never proves an app identity. See the app identity rows of
   is the earliest row's first-association instant, `rows` the row count,
   and `reasons` counts rows per reason code: a binder reason (see
   `observation.native_witnesses`) or `no_mapping_edge` (the row bound to
-  an identified caller incarnation that has no mapping edge to this
-  module; a witness never invents a mapping). `entries` is the folded
+  a retired caller incarnation that has no mapping edge to this module;
+  a caller that is not retired gets the edge, with `mapping.evidence`
+  `counted_call`). `entries` is the folded
   entry-count lower bound over the single-module rows: each staged
   row's held count at drop, saturating (a refresh read after the drop
   never merges, so a still-running producer's later entries are not
@@ -906,8 +907,8 @@ and never proves an app identity. See the app identity rows of
   admitted modules with no single carrier; an endpoint that names no
   registered module), so `bound + unbound` equals their sum, and
   `placement.module` equals the sum of `modules[].unbound_use.rows`.
-  The census and the module sums differ by design: a bound row without
-  a mapping edge is module-level (`no_mapping_edge`, a reason the census
+  The census and the module sums differ by design: a bound row of a
+  retired caller without a mapping edge is module-level (`no_mapping_edge`, a reason the census
   does not carry), and an unbound row on a shared or unresolved endpoint
   is in no module. A row binds to a caller incarnation only
   when a task-cookie query through the incarnation's held pidfd

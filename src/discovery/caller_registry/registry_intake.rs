@@ -178,9 +178,11 @@ impl CallerRegistry {
     /// `modules` are the admitted modules whose endpoint set holds the
     /// row's witness endpoint. The row witnesses `caller`'s edge only when
     /// exactly one of them has an edge to `caller`. With none and a single
-    /// module, the use is that module's (`no_mapping_edge`, with a gap
-    /// naming the caller: a witness never invents a mapping). Anything else
-    /// is an `ambiguous shared endpoint` gap and witnesses nothing.
+    /// admitted module, a caller that is not retired gets the row of that
+    /// use (see [`Self::admit_called_edge`]); for a retired one the use is
+    /// the module's (`no_mapping_edge`, with a gap naming the caller).
+    /// Anything else is an `ambiguous shared endpoint` gap and witnesses
+    /// nothing.
     pub(crate) fn note_bound_witness(
         &mut self,
         caller: CallerId,

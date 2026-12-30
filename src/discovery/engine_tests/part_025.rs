@@ -796,16 +796,17 @@ fn pause_gate_proofs_missing_release_must_not_prove() {
 /// exit path (conservative replay -> `extend_exact_prepared` key
 /// retirement, `engine.rs:8695-8712` -> `plan.rs`), not just at plan level
 /// like `capture_facts_reports_active_slots_separately_from_churned_allocations`
-/// does. No manifest is ever passed
-/// (`DiscoveryLifecycleFixture::discover_scan_only_before_load`), so the
-/// scanned object is pinned only through the process view that mapped it —
-/// unlike `lifecycle_completed_discovery_agreement_survives_real_child_exit`'s
+/// does. No manifest is ever passed and nothing is staged
+/// (`DiscoveryLifecycleFixture::discover_scan_only_before_load_unstaged`),
+/// so the scanned object is pinned only through the process view that
+/// mapped it — unlike
+/// `lifecycle_completed_discovery_agreement_survives_real_child_exit`'s
 /// manifest-backed fixture, whose `active_slots` stays equal to `slots`
 /// after the same kind of exit.
 #[test]
 fn lifecycle_scan_only_exit_reports_zero_active_slots() {
     let mut fixture = DiscoveryLifecycleFixture::start();
-    let mut engine = fixture.discover_scan_only_before_load();
+    let mut engine = fixture.discover_scan_only_before_load_unstaged();
     // The slot pins below assert in-frame refresh outcomes: hold the tick
     // quantum's wall clock like RefreshFairnessFixture does, so a loaded
     // runner cannot defer the rescan past the 200ms default and leave the
@@ -871,7 +872,11 @@ fn lifecycle_exit_before_discovery_service_stays_explicitly_uncorroborated() {
 
     assert!(engine.expected_target_exit());
     assert!(engine.view_table.views.is_empty());
-    assert!(engine.publish.modules.is_empty());
+    assert!(
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "only the staged file survives the exit"
+    );
     assert_eq!(engine.publish.discovery.uncorroborated, 1, "{:?}", engine.publish.discovery);
     assert_eq!(engine.publish.discovery.conflicts, 0);
     assert_eq!(engine.publish.discovery.modules.len(), 1);

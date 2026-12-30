@@ -627,8 +627,7 @@ fn discovery_batch_publishes_synchronously_before_it_returns() {
     // The arrival batch: refresh commits and publishes, the tail
     // re-syncs. No step defers publication past the batch return.
     fixture.load();
-    engine.request_refresh(fixture.child.pid(), None);
-    refresh_inventory_once(&mut engine);
+    refresh_until_provider_mapped(&mut engine, fixture.child.pid());
     engine.publish_batch_tail(false).unwrap();
 
     // Synchronous: the batch return already carries the arrival.

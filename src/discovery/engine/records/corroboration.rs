@@ -101,8 +101,10 @@ pub(in crate::discovery::engine) fn recorroborate_at_capture_end(
         .flat_map(|(objects, _)| objects)
     {
         // Both a scan alias and a manifest alias resolve to this one opened
-        // object: it is mapped in scope, and the scan pinned it.
-        if pinned.sources(*object) != ["scan", "manifest"] {
+        // object: it is mapped in scope, and the scan pinned it. A staged
+        // (prearm) alias on the same object does not weaken that agreement.
+        let sources = pinned.sources(*object);
+        if sources != ["scan", "manifest"] && sources != ["scan", "manifest", "prearm"] {
             continue;
         }
         let scanned: Vec<&ScannedModule> = modules

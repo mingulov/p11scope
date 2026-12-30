@@ -71,10 +71,17 @@ impl WaitingCalls {
     }
 
     pub(super) fn push_back(&mut self, call: StagedCall) {
-        if !self.seen && call.facts.function == LIBRARY_START {
+        let starts_library = call.facts.function == LIBRARY_START;
+        if !self.seen && starts_library {
             self.library_start = Some(call.position);
         }
         self.seen = true;
+        // It was running while the calls that wait were made, so it may have
+        // freed a handle that they used: none of them gets a key either. No
+        // handle is given out before the library has started.
+        if call.lost_beginning() && !starts_library {
+            self.judge_lost_beginning(&call.facts, false);
+        }
         self.calls.push_back(call);
     }
 
@@ -144,5 +151,11 @@ impl WaitingCalls {
         self.doubt = None;
         self.seen = !self.calls.is_empty();
         self.library_start = None;
+        for at in 0..self.calls.len() {
+            if self.calls[at].lost_beginning() && self.calls[at].facts.function != LIBRARY_START {
+                let call = self.calls[at].facts.clone();
+                self.judge_lost_beginning(&call, false);
+            }
+        }
     }
 }

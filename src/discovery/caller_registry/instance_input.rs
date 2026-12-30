@@ -583,6 +583,7 @@ impl CallerRegistry {
                     {
                         observations.reason = "proof_refused_fallback";
                     }
+                    self.name_running_call(&mut observations);
                 }
             }
             return observations;
@@ -601,7 +602,24 @@ impl CallerRegistry {
             );
         self.settle_start_words(&mut observations);
         observations.add_unattributed("foreign_or_unproven_caller", refused);
+        self.name_running_call(&mut observations);
         observations
+    }
+
+    /// Calls lost their key details because a call was running whenever they
+    /// could have been proved: say that instead of the general words.
+    fn name_running_call(
+        &self,
+        observations: &mut crate::key_operation_projection::ObjectObservations,
+    ) {
+        let state = &self.instance_state;
+        let general = ["authority_lost", "proof_refused_fallback"];
+        if general.contains(&observations.reason)
+            && (state.folded_joint.running_call
+                || (state.semantics.values()).any(|record| record.feed.waits_for_running_call()))
+        {
+            observations.reason = "call_always_running";
+        }
     }
 
     /// Give each call without key details the word its program's start

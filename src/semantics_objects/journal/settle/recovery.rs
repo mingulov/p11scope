@@ -55,12 +55,7 @@ impl JournalAdapter {
             .staged
             .open()
             .iter()
-            .filter(|(_, entry)| {
-                entry.end.is_none()
-                    && entry.abandon.is_none()
-                    && !entry.begin.no_end()
-                    && entry.corroborated_return.is_none()
-            })
+            .filter(|(_, entry)| entry.end_is_expected())
             .map(|(key, entry)| (entry.image, *key, entry.function))
             .collect();
         for (image, key, function) in wiped {

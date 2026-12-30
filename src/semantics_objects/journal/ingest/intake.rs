@@ -13,6 +13,9 @@ impl JournalAdapter {
     ) -> JournalDisposition {
         let key = (begin.thread(), begin.sequence());
         let image = Self::image_of_begin(&begin);
+        if image.0 != 0 {
+            self.forget_calls_before_exec(image);
+        }
         // The frozen endpoint table is enforced here, before the
         // tainted shortcut and before key mechanics: meaning before
         // state. A negative-only invocation is the valid NO_END
@@ -356,11 +359,12 @@ impl JournalAdapter {
                 // no return; like END, the void's fence and named gap
                 // already disclose the loss and the disposed call never
                 // proves.) No return tells the key uses about it, so one
-                // that may have freed a handle ends the key histories here,
-                // unless its process or program is gone with it.
-                if call_may_free_a_handle(released, 0)
-                    && !Self::abandon_proves_frame_dead(abandon.reason())
-                {
+                // that may have freed a handle ends the key histories here.
+                // That holds for a thread that ended inside the call, too:
+                // its process can go on, and nobody knows how far the call
+                // came. A sealed call that ends so refuses its key
+                // (`Self::visit_seal_open`).
+                if call_may_free_a_handle(released, 0) {
                     self.end_histories_of(image.0);
                 }
                 self.diagnosis.note_contradiction(TaintCause::Contradiction(

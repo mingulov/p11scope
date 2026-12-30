@@ -107,7 +107,7 @@ impl JournalAdapter {
             .staged
             .open()
             .iter()
-            .filter(|(_, entry)| entry.image == image)
+            .filter(|(_, entry)| entry.image == image && entry.end_is_expected())
             .map(|(key, entry)| (*key, entry.function))
             .collect();
         #[cfg(test)]
@@ -185,7 +185,7 @@ impl JournalAdapter {
         function: u32,
     ) {
         if self.taint.derived_absent.len() < self.limits.open_calls {
-            self.taint.derived_absent.insert((image, key), function);
+            self.taint.derived_absent.insert(image, key, function);
         }
     }
 
@@ -198,7 +198,32 @@ impl JournalAdapter {
         image: (u64, u64),
         key: JournalNativeKey,
     ) -> Option<u32> {
-        self.taint.derived_absent.remove(&(image, key))
+        self.taint.derived_absent.remove(image, key)
+    }
+
+    /// Whether a call of this program is still running that no history has and
+    /// that can free a handle. Until it has returned no handle is sure to name
+    /// the key it named before.
+    pub(in crate::semantics_objects::journal) fn unseen_call_hides_keys(
+        &self,
+        image: (u64, u64),
+    ) -> bool {
+        self.taint.derived_absent.hide_keys_of(image)
+    }
+
+    /// This program makes a call, so none of an earlier one of its process
+    /// is still running.
+    pub(in crate::semantics_objects::journal) fn forget_calls_before_exec(
+        &mut self,
+        (task_cookie, exec): (u64, u64),
+    ) {
+        self.taint.derived_absent.forget(task_cookie, exec);
+    }
+
+    /// The process ended and its last records were read: no end comes for a
+    /// call of it any more.
+    pub(crate) fn forget_running_calls_of(&mut self, task_cookie: u64) {
+        self.taint.derived_absent.forget(task_cookie, u64::MAX);
     }
 
     /// Refuse an image S1 proved to be another caller's (its calls shed

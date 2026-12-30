@@ -456,7 +456,7 @@ pub(in crate::discovery::caller_registry) enum RegistrationOutcome {
 /// (`joint_feeds`, the `stagings` array) drops the folded feed, but
 /// its counts and its ended-segment authority survive here, so
 /// proved rows keep their status and named loss counts are never
-/// erased by a retirement. Fixed size: seven counters, three flags.
+/// erased by a retirement. Fixed size: seven counters, four flags.
 #[derive(Debug, Default)]
 pub(crate) struct FoldedJointEvidence {
     pre_attach_direct: u64,
@@ -469,6 +469,7 @@ pub(crate) struct FoldedJointEvidence {
     pub(super) lost: bool,
     pub(super) fallback: bool,
     joint_history: bool,
+    pub(super) running_call: bool,
 }
 
 impl FoldedJointEvidence {
@@ -503,6 +504,7 @@ impl FoldedJointEvidence {
             || feed.watchdog_tripped()
             || feed.history_disposed_since_resume() > 0;
         self.fallback = self.fallback || feed.fell_back();
+        self.running_call = self.running_call || feed.waits_for_running_call();
         self.joint_history = self.joint_history || feed.mode() == FeedMode::Joint;
     }
 

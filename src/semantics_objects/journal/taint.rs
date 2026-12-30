@@ -7,6 +7,7 @@ use super::*;
 mod expiry;
 mod marks;
 mod refusals;
+mod running_calls;
 
 owned_state! {
     /// Which images are tainted, why, and when a quarantine ends.
@@ -102,10 +103,12 @@ owned_state! {
         /// image's refused keys never excuse another image's unmatched
         /// terminal. The stored function names the call. An absence
         /// outlives the refusal of its image: the call may still be running
-        /// when the image is accepted again, and its end is no news then. Capped at the open-table bound (the same
+        /// when the image is accepted again, and its end is no news then. It
+        /// leaves with that end, or when its process ended or runs another
+        /// program. Capped at the open-table bound (the same
         /// key population); past the cap new keys are not recorded and
         /// their terminals promote (fail closed).
-        derived_absent: BTreeMap<((u64, u64), JournalNativeKey), u32>,
+        derived_absent: running_calls::RunningCalls,
         /// Shed-taints lifted by timely binding (JK-19b): images whose
         /// pre-bind sheds stay first-observed / not attributed, eligible
         /// for the Exec-to-attach birth fallback. Capped like the taint
@@ -131,7 +134,7 @@ impl Taint {
     }
 
     pub(super) fn derived_absent(&self) -> &BTreeMap<((u64, u64), JournalNativeKey), u32> {
-        &self.derived_absent
+        self.derived_absent.calls()
     }
 
     pub(super) fn new() -> Self {
@@ -150,7 +153,7 @@ impl Taint {
             shed_only_taints: BTreeSet::new(),
             taint_passes: BTreeMap::new(),
             taint_causes: BTreeMap::new(),
-            derived_absent: BTreeMap::new(),
+            derived_absent: running_calls::RunningCalls::default(),
             lifted_images: BTreeSet::new(),
         }
     }

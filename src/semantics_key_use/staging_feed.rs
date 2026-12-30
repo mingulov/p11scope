@@ -374,6 +374,17 @@ impl JointStaging {
         self.fell_back
     }
 
+    /// A seal waits until a call that is running has returned.
+    pub(crate) fn note_running_call(&mut self) {
+        self.waits_for_running_call = true;
+    }
+
+    /// Whether calls since the last delivered seal have no key because one
+    /// of the program's calls was running at every attempt.
+    pub(crate) fn waits_for_running_call(&self) -> bool {
+        self.waits_for_running_call
+    }
+
     /// Stage one H3-admitted payload in admission order. Positions
     /// must strictly exceed both the consumed frontier and the staged
     /// tail: H0 tokens are unique per admission, so anything else is

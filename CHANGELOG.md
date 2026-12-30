@@ -102,9 +102,10 @@ versioned separately and are opaque, exact dispatch keys.
   longer loses all its key, session and mechanism tables until the end of the
   capture, with `--pid`, `--cgroup` and `--system`. Only what came out of that
   one call is unknown, and the report says so. If the call may have closed
-  sessions or removed keys, the key history starts again when it has returned.
-  A program that is never without a running call still gets no key rows while
-  that lasts (KI-69).
+  sessions or removed keys, the key history starts again when it has returned,
+  and no use is tied to a key before. A program that is never without a running
+  call still gets no key rows while that lasts (KI-69), and the report now says
+  that this is the reason.
 - `inventory` keeps the row of a program that loads a library, calls it and
   unloads it between two looks, and lives on. Before, the program had no row
   and its calls were only in a gap ("no mapping ties the caller to this

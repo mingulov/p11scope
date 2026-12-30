@@ -567,7 +567,9 @@ impl<'a> JournalLeaves<'a> {
         if taint.contains(&entry.image) {
             let (image, function, begin_ordinal) =
                 (entry.image, entry.function, entry.begin_ordinal);
-            self.adapter.note_derived_absence(image, native, function);
+            if entry.end_is_expected() {
+                self.adapter.note_derived_absence(image, native, function);
+            }
             self.drop_open(native);
             self.adapter.voids.note_wiped(native, begin_ordinal);
         }

@@ -461,6 +461,15 @@ impl JournalAdapter {
             frontier,
             completed,
         );
+        // No handle is told as a key's before a call that no history has, and
+        // that can free it, has returned: its return ends this history with
+        // everything that still waits (`WaitingCalls::push_back`).
+        let decision = match decision {
+            SealDecision::Convert { .. } if self.unseen_call_hides_keys(image) => {
+                SealDecision::Wait(SealStageGate::AttributionPending, SealWait::UnseenCallRuns)
+            }
+            decision => decision,
+        };
         // The decided outcome's own table work (a taint drain, the doom's
         // live set, conversion and pruning) is paid row by row first,
         // resuming across polls under the same stamp.

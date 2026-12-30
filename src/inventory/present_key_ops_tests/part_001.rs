@@ -359,6 +359,26 @@ fn key_ops_line_unavailable_names_reason() {
     );
 }
 
+/// A program that is never without a running call is told so, with rows from
+/// before and without.
+#[test]
+fn key_ops_say_that_a_call_was_always_running() {
+    let mut observations = populated(9);
+    observations.status = ObsStatus::Partial;
+    observations.reason = "call_always_running";
+    let without = ObjectObservations::unavailable(9, "call_always_running");
+    for observations in [observations, without] {
+        let text = render_snapshot(&key_ops_presentation(observations));
+        assert!(
+            text.contains(
+                "a call was running all the time, so some calls could not be tied to a key"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("call_always_running"), "{text}");
+    }
+}
+
 /// Ruled contract: folded Joint rows render in text like JSON —
 /// the rows stay beside a one-line coverage note naming why live
 /// per-key tracking is unavailable (owner "data always" + "partial,

@@ -91,14 +91,17 @@ pub(crate) const UNATTRIBUTED_REASONS: [&str; 8] = [
 /// producer is linked, so no key-operation feed exists;
 /// `bootstrap_unavailable` keeps its 0.6.0 meaning (linked, no birth
 /// yet); `live_joint_feed_absent` names retained folded-Joint
-/// evidence with no live Joint feed (partial, never unavailable).
-pub(crate) const REASON_LABELS: [&str; 10] = [
+/// evidence with no live Joint feed (partial, never unavailable);
+/// `call_always_running` names calls that could not be tied to a key
+/// because another call of their program was running all the time.
+pub(crate) const REASON_LABELS: [&str; 11] = [
     "none",
     "bootstrap_unavailable",
     "journal_unavailable",
     "live_joint_feed_absent",
     "proof_refused_fallback",
     "authority_lost",
+    "call_always_running",
     "row_budget_exhausted",
     "publication_budget_exhausted",
     "serialization_refused",

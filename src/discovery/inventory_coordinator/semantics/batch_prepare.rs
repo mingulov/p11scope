@@ -412,6 +412,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 TickOutcome::Invalidation(invalidation) => {
                     stopped |= matches!(invalidation.scope(), InvalidationScope::Stopped);
                     staged_positions.push(invalidation.position());
+                    if let InvalidationScope::TaskRetired(cookie) = invalidation.scope() {
+                        let journal = self.joint_capture.adapter_mut();
+                        journal.forget_running_calls_of(*cookie);
+                    }
                     let image = match invalidation.scope() {
                         InvalidationScope::ImageRetired(image) => Some(*image),
                         InvalidationScope::File { image, .. } => Some(*image),

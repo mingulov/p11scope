@@ -60,6 +60,17 @@ pub(super) struct OpenEntry {
     pub(super) s1only_subject: Option<JournalDomainKey>,
 }
 
+impl OpenEntry {
+    /// Whether the end of this call is still to come. A call that has
+    /// returned or was abandoned is not waited for once its beginning is gone.
+    pub(super) fn end_is_expected(&self) -> bool {
+        self.end.is_none()
+            && self.abandon.is_none()
+            && !self.begin.no_end()
+            && self.corroborated_return.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StagedEnd {
     pub(super) ordinal: u64,

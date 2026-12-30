@@ -617,3 +617,74 @@ fn object_journal_void_fence_is_monotonic() {
     assert_eq!(success.prefix.bootstrap_cut(), Some(4));
     assert_eq!(success.prefix.settled().len(), 1);
 }
+
+/// A call whose beginning went with a lost stretch is remembered until its end
+/// is read. If no end comes, it leaves with its program: the next program of
+/// the process and other processes keep theirs.
+#[test]
+fn object_journal_forgets_the_running_calls_of_ended_programs() {
+    let mut scene = Scene::new(image_default());
+    let destroy = function_id("C_DestroyObject");
+    let other = (COOKIE + 1, EXEC);
+    let next = (COOKIE, EXEC + 1);
+    for n in 0..3u64 {
+        scene.adapter.note_derived_absence((COOKIE, EXEC), (n, n), destroy);
+    }
+    scene.adapter.note_derived_absence(other, (7, 7), destroy);
+    assert!(scene.adapter.unseen_call_hides_keys((COOKIE, EXEC)));
+
+    scene.ingest(&begin_bytes_image(1, 1, function_id("C_OpenSession"), 0, next));
+    assert!(!scene.adapter.unseen_call_hides_keys((COOKIE, EXEC)));
+    assert_eq!(scene.adapter.taint.derived_absent.len(), 1, "of the other process");
+
+    scene.adapter.note_derived_absence(next, (8, 8), destroy);
+    scene.adapter.forget_running_calls_of(COOKIE);
+    assert!(!scene.adapter.unseen_call_hides_keys(next));
+    assert!(scene.adapter.unseen_call_hides_keys(other));
+    scene.adapter.forget_running_calls_of(COOKIE + 1);
+    assert_eq!(scene.adapter.taint.derived_absent.len(), 0);
+}
+
+/// Only a call that can free a handle hides the keys, and only until its end.
+#[test]
+fn object_journal_only_a_running_call_that_can_free_a_handle_hides_keys() {
+    let mut scene = Scene::new(image_default());
+    let image = (COOKIE, EXEC);
+    for name in ["C_OpenSession", "C_CreateObject", "C_SignInit", "C_Login", "C_Initialize"] {
+        scene.adapter.note_derived_absence(image, (1, 1), function_id(name));
+        assert!(!scene.adapter.unseen_call_hides_keys(image), "{name}");
+    }
+    for n in 2..4u64 {
+        scene
+            .adapter
+            .note_derived_absence(image, (n, n), function_id("C_CloseSession"));
+    }
+    scene.adapter.take_derived_absence(image, (2, 2));
+    assert!(scene.adapter.unseen_call_hides_keys(image), "one still runs");
+    scene.adapter.take_derived_absence(image, (3, 3));
+    assert!(!scene.adapter.unseen_call_hides_keys(image));
+}
+
+/// A call that had returned before its beginning was dropped is over.
+#[test]
+fn object_journal_a_returned_call_is_not_remembered_as_running() {
+    use p11scope_ebpf_common::object_wire::OBJECT_ACTION_DESTROY;
+    let mut scene = Scene::new(image_default());
+    let destroy = function_id("C_DestroyObject");
+    let mut done = begin_bytes(1, 1, destroy, 0);
+    put_u64(&mut done, 88, 0x9090_9090_9090_9090);
+    done[126] = 1;
+    scene.ingest(&done);
+    scene.ingest(&end_bytes(&done, OBJECT_ACTION_DESTROY, 0, ENTRY_NS + 50));
+    scene
+        .adapter
+        .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
+    assert!(!scene.adapter.unseen_call_hides_keys((COOKIE, EXEC)));
+
+    let mut scene = Scene::new(image_default());
+    scene.ingest(&begin_bytes(1, 1, destroy, 0));
+    scene
+        .adapter
+        .taint_image((COOKIE, EXEC), TaintCause::SightingFailure);
+    assert!(scene.adapter.unseen_call_hides_keys((COOKIE, EXEC)));
+}

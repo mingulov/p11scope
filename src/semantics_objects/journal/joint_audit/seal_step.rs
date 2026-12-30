@@ -219,7 +219,7 @@ impl IngestedJointQuantum {
             outcome_storage(&outcome).is_some_and(|actual| actual <= bytes),
             "retained seal result exceeds its checked preflight bound"
         );
-        let (_, owner, _, _, _) = ports.split();
+        let (registry, owner, _, _, _) = ports.split();
         let adapter = owner.adapter();
         if let Err(failure) = &outcome {
             if matches!(failure.scope, SealFailureScope::AffectedDomains(_)) {
@@ -283,6 +283,9 @@ impl IngestedJointQuantum {
                     return QuantumSealProgress::LocalPending;
                 };
                 *remaining = left;
+                if waits_for_running_call(wait) {
+                    registry.note_running_call(&self.consumers[index].target);
+                }
                 self.advance_consumer(ConsumerState::Future);
                 return QuantumSealProgress::AwaitFutureInput;
             }

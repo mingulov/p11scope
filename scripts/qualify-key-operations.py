@@ -74,7 +74,7 @@ GAPS_CAPACITY = 256
 STATUSES = ("populated", "partial", "stale", "unavailable")
 REASONS = ("none", "bootstrap_unavailable", "journal_unavailable", "live_joint_feed_absent",
            "proof_refused_fallback",
-           "authority_lost", "row_budget_exhausted", "publication_budget_exhausted",
+           "authority_lost", "call_always_running", "row_budget_exhausted", "publication_budget_exhausted",
            "serialization_refused", "sink_failed")
 SESSION_ORIGINS = ("opened", "first_observed")
 SESSION_STATUSES = ("live", "closed", "lost")

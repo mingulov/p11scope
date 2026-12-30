@@ -5,6 +5,13 @@
 use super::*;
 
 impl CallerRegistry {
+    /// The seal of this history waits until a running call has returned.
+    pub(crate) fn note_running_call(&mut self, target: &JointFeedTarget) {
+        if let Some(record) = self.instance_state.semantics.get_mut(&target.id) {
+            record.feed.note_running_call();
+        }
+    }
+
     /// See [`crate::semantics_key_use::JointStaging::take_unfenced_end`].
     pub(crate) fn take_unfenced_end(
         &mut self,

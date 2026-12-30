@@ -167,7 +167,17 @@ pub(crate) fn seal_wait_advances_as_future(
                 | SealWait::FloorsPastFrontier
                 | SealWait::AbandonReturnPending
                 | SealWait::RefusedReturnPending
+                | SealWait::UnseenCallRuns
         )
+}
+
+/// Whether a call of the program has to return first.
+pub(crate) fn waits_for_running_call(wait: super::super::SealWait) -> bool {
+    use super::super::SealWait;
+    matches!(
+        wait,
+        SealWait::AttributionPending | SealWait::UnseenCallRuns
+    )
 }
 
 /// Whether a failure-path yield made progress: it spent budget on

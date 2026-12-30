@@ -452,7 +452,7 @@ fn scoped_taint_removal_charges_each_entry_once() {
     // 75 charged opens on one unbound image, one with a staged
     // collision abandonment. Every one-unit recovery slice drops
     // at most one open: no single unit may shed the whole
-    // census. At completion every dropped open recorded its
+    // census. At completion every dropped open that had not ended recorded its
     // absence, every H8 charge refunded, and the image tainted.
     use p11scope_ebpf_common::object_journal::JOURNAL_REASON_ENTRY_COLLISION;
 
@@ -505,8 +505,8 @@ fn scoped_taint_removal_charges_each_entry_once() {
     );
     assert_eq!(
         harness.owner.adapter().taint.derived_absent.len(),
-        75,
-        "every dropped open records its absence"
+        74,
+        "every dropped open whose end is still to come records its absence"
     );
     assert_eq!(
         harness.owner.adapter().ledger().charged_bytes(),

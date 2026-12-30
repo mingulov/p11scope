@@ -32,6 +32,7 @@ impl JointStaging {
             correlation_refusals: 0,
             degraded_loss: false,
             fell_back: false,
+            waits_for_running_call: false,
             segment_resumable: false,
             segment_fence: None,
             resume_deferral_disclosed: None,

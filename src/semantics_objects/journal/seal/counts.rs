@@ -200,6 +200,8 @@ pub(crate) enum SealWait {
     FloorsPastFrontier,
     AbandonReturnPending,
     RefusedReturnPending,
+    /// A call that no history has is still running and can free a handle.
+    UnseenCallRuns,
 }
 
 /// Finite seal/audit refusal.

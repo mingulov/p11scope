@@ -145,9 +145,19 @@ pub(in crate::semantics_objects::journal) fn disposes_unclaimable_original(funct
 /// tells of an end that was not seen.
 pub(crate) fn call_may_free_a_handle(function: u32, rv: u64) -> bool {
     endpoint_class(function) == Some(EndpointClass::ModeledAffecting)
+        && !found_the_library_started(function, rv)
         && !call_leaves_key_history_whole(function, rv)
         && !(only_gives_handles_out(function)
             && super::super::super::state::return_leaves_no_lifecycle_effect(function, rv))
+}
+
+/// A `C_Initialize` that only learned that the library runs already.
+fn found_the_library_started(function: u32, rv: u64) -> bool {
+    pkcs11_types::CkRv(rv) == pkcs11_types::CkRv::CRYPTOKI_ALREADY_INITIALIZED
+        && usize::try_from(function)
+            .ok()
+            .and_then(pkcs11_module::function_name)
+            == Some("C_Initialize")
 }
 
 fn only_gives_handles_out(function: u32) -> bool {

@@ -175,6 +175,7 @@ impl JointStaging {
                     self.close_segment(false, false, None);
                     return (SealBatchProgress::Ended { replayed, disposed }, refused);
                 }
+                self.waits_for_running_call = false;
                 return (SealBatchProgress::Complete { replayed, disposed }, refused);
             }
             if *remaining == 0 {

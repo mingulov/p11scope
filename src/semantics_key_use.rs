@@ -382,6 +382,9 @@ pub(crate) struct JointStaging {
     /// replayed through ordinary S1: the projection reports
     /// `proof_refused_fallback`. Cleared on clean resume.
     fell_back: bool,
+    /// The last seal of this feed waited for the return of a call. Cleared by
+    /// a seal that delivers.
+    waits_for_running_call: bool,
     /// Whether the segment that just ended permits a clean-point
     /// resume (see [`segment_resumable_after`]); ordered fallbacks
     /// always permit it. Cleared on resume.

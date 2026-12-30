@@ -755,6 +755,10 @@ pub(super) fn key_observation_plain_reason(reason: &str) -> &str {
         "live_joint_feed_absent" => "live per-key tracking unavailable; retained rows continue",
         "proof_refused_fallback" => "key proof refused; plain counts only",
         "authority_lost" => "per-key tracking stopped; plain counts are unaffected",
+        "call_always_running" => {
+            "a call was running all the time, so some calls could not be tied to a key; \
+             plain counts are unaffected"
+        }
         "row_budget_exhausted" => "per-key rows hit their budget; plain counts are unaffected",
         "publication_budget_exhausted" => {
             "key publication hit its budget; plain counts are unaffected"

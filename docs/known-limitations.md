@@ -90,12 +90,17 @@ In 0.8.4 such a call no longer costs the program its rows. What stays:
   report counts that call.
 - If the running call may close sessions or remove keys (as `C_CloseSession`,
   `C_DestroyObject` or `C_Finalize`), the key history starts again when it has
-  returned. Keys used until shortly after that can be missing.
+  returned. Until then the report ties no use to a key, because the provider may
+  already have given the number of a removed key to another one. Keys used until
+  shortly after the return can be missing. The same holds when the thread ends
+  inside the call.
 - A program that is never without a running call, as a server with many busy
   threads, still gets no key and no session row while that lasts, and rows from
   that time can be missing for good. The key history goes on only at a moment
-  when none of the program's calls is running. The report then says `partial`
-  and how many calls were counted without key details. 0.8.3 does the same.
+  when none of the program's calls is running. The report then says `partial`,
+  "a call was running all the time, so some calls could not be tied to a key",
+  and how many calls were counted without key details. 0.8.3 loses the same
+  rows, but says only that key tracking stopped.
 
 <a id="ki-60"></a>
 ### KI-60: Writing over a library file during a capture can break programs

@@ -418,6 +418,16 @@ fn only_a_call_that_may_free_a_handle_is_a_doubt() {
     // begins with it knows none; one that has seen a call may.
     assert!(!in_doubt("C_Initialize", OK));
     assert!(doubt_after(Some("C_OpenSession"), "C_Initialize", OK));
+    // It only learned that the library runs already, and ended nothing.
+    let already = SemanticCall {
+        function: "C_Initialize".into(),
+        rv: 0x191,
+        ..SemanticCall::default()
+    };
+    let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));
+    feed.note_direct_reduction("C_OpenSession");
+    feed.note_lost_beginning(&already, 5);
+    assert!(feed.staged.doubt().is_none());
     // The order of arrival counts, not the order in which they leave.
     let waited = |arrivals: [&str; 2]| {
         let mut feed = JointStaging::select_joint(Some(&receipt(proof(1, 1, 1))));

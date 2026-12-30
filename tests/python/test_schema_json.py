@@ -24,6 +24,7 @@ import reason_families
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 import splitsources
 CHECKER = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
 SCHEMA = json.loads(
@@ -1505,34 +1506,15 @@ class SchemaOracleAgreement(unittest.TestCase):
 
     def test_pause_and_member_stop_vocabulary_matches_producer(self):
         """The oracle's pause/member-stop vocabulary is exactly what
-        `src/render.rs` emits: transcription drift between the producer
-        consts and this checker fails closed here."""
-        render_rs = splitsources.read("src/render.rs")
-        consts = {}
-        for name in (
-            "PAUSE_SKIP_SUBJECT",
-            "PAUSE_ARM_FAILED_REASON",
-            "MEMBER_STOP_SKIP_SUBJECT",
-            "MEMBER_STOP_UNAVAILABLE_REASON",
+        the producer files: drift between the filed reasons and this
+        checker fails closed here."""
+        for name, subject_key, reason_key in (
+            ("PAUSE_ARM_FAILED_REASON", "PAUSE_SKIP_SUBJECT", "PAUSE_ARM_FAILED_REASON"),
+            ("MEMBER_STOP_UNAVAILABLE_REASON", "MEMBER_STOP_SKIP_SUBJECT",
+             "MEMBER_STOP_UNAVAILABLE_REASON"),
         ):
-            match = re.search(
-                r"pub\(crate\) const " + name + r': &str =((?:\s*"[^"]*")+);',
-                render_rs,
-                re.DOTALL,
-            )
-            self.assertIsNotNone(match, f"{name} not found in src/render.rs")
-            consts[name] = "".join(re.findall(r'"([^"]*)"', match.group(1)))
-        self.assertEqual(consts["PAUSE_SKIP_SUBJECT"], CHECKER["PAUSE_SKIP_SUBJECT"])
-        self.assertEqual(
-            consts["MEMBER_STOP_SKIP_SUBJECT"], CHECKER["MEMBER_STOP_SKIP_SUBJECT"]
-        )
-        self.assertEqual(
-            consts["PAUSE_ARM_FAILED_REASON"], CHECKER["PAUSE_ARM_FAILED_REASON"]
-        )
-        self.assertEqual(
-            consts["MEMBER_STOP_UNAVAILABLE_REASON"],
-            CHECKER["MEMBER_STOP_UNAVAILABLE_REASON"],
-        )
+            self.assertIn(CHECKER[subject_key], report_reasons.subjects(name))
+            self.assertEqual(CHECKER[reason_key], report_reasons.text(name))
 
     def test_pause_and_member_stop_skips_validate_by_subject(self):
         """The new gap rows validate under their own subjects only."""
@@ -1588,20 +1570,11 @@ class SchemaOracleAgreement(unittest.TestCase):
 
     def test_pause_release_unproven_vocabulary_matches_producer(self):
         """The oracle's unproven-release vocabulary is exactly what
-        `src/render.rs` emits: transcription drift between the producer
-        const and this checker fails closed here."""
-        render_rs = splitsources.read("src/render.rs")
-        match = re.search(
-            r"pub\(crate\) const PAUSE_RELEASE_UNPROVEN_REASON"
-            r': &str =((?:\s*"[^"]*")+);',
-            render_rs,
-            re.DOTALL,
-        )
-        self.assertIsNotNone(
-            match, "PAUSE_RELEASE_UNPROVEN_REASON not found in src/render.rs"
-        )
-        const = "".join(re.findall(r'"([^"]*)"', match.group(1)))
-        self.assertEqual(const, CHECKER["PAUSE_RELEASE_UNPROVEN_REASON"])
+        the producer files: drift between the filed reason and this
+        checker fails closed here."""
+        self.assertEqual(
+            CHECKER["PAUSE_RELEASE_UNPROVEN_REASON"],
+            report_reasons.text("PAUSE_RELEASE_UNPROVEN_REASON"))
         self.assertIn(
             CHECKER["PAUSE_RELEASE_UNPROVEN_REASON"],
             CHECKER["PAUSE_ARM_FAILED_REASONS"],

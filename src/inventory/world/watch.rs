@@ -4,12 +4,13 @@
 //! `inventory --system`, but for the reading of `/proc` and of library files.
 //! Its report is put in the words that the world's judge reads.
 
-use super::machine::{Files, Found, Sight, World, program_of};
+use super::machine::{Files, Found, LibFile, Sight, World, program_of};
 use crate::attach::capture::world_lane::WorldLane;
 use crate::discovery::caller_registry::{
     CallerId, ModuleId, REFUSED_COUNT_SUBJECTS, RegistryGap, UseCoverage,
 };
-use crate::discovery::identity::PinnedObjects;
+use crate::discovery::identity::test_fixture::real_scan_pin;
+use crate::discovery::identity::{PinnedObjects, let_files_be_on_an_overlay_for_test};
 use crate::discovery::inventory_attach_set::tests as fx;
 use crate::inspect_system::{
     AdmissionRecord, AdmissionSummary, Catalog, CatalogLowering, CatalogObject, CompleteMemberScan,
@@ -23,6 +24,7 @@ use crate::inventory_diagnostics::{
 use crate::plan::AdmissionPolicy;
 use p11scope_made_up_world::said::{Counting, Facts, Gap, Module, Name, Row, Said, Unnamed};
 use p11scope_made_up_world::{LIBS, Lib, Moment};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::sync::Arc;
 
 type Pin = <World as ProcessSource>::Pin;
@@ -42,8 +44,6 @@ const TICK: Duration = Duration::from_millis(10);
 /// Functions of each library.
 const FUNCTIONS: u64 = 2;
 
-/// The library files. They hold nothing: what a scan reads from a file is no
-/// part of this world.
 /// What the user gets when the capture has ended.
 pub(super) struct Report {
     files: Arc<Files>,
@@ -205,11 +205,20 @@ fn lib_of(shown: &Presentation, files: &Files, module: ModuleId) -> usize {
         files
             .path(*lib)
             .to_str()
-            .is_some_and(|path| paths.iter().any(|one| one == path))
+            .is_some_and(|path| paths.iter().any(|one| base_path(one) == path))
     };
     (0..usize::from(LIBS))
         .find(is_it)
         .expect("a library of this world")
+}
+
+/// The path of a library without the version suffix the world pins it under.
+fn base_path(path: &str) -> &str {
+    let path = path
+        .split_once(".old.")
+        .map(|(base, _)| base)
+        .unwrap_or(path);
+    path.strip_suffix(".alias").unwrap_or(path)
 }
 
 /// Plays the course to its end. `explain` also asks for the decisions.
@@ -348,7 +357,7 @@ impl PassDriver<Pin> for Watch {
             tick();
             let sights = world.asks(Moment::Looked, || world.look());
             tick();
-            Ok(catalog(&files, policy, began_ns, &sights))
+            Ok(catalog(&world, &files, policy, began_ns, &sights))
         }))
     }
 
@@ -384,26 +393,80 @@ impl PassDriver<Pin> for Watch {
 }
 
 /// What a scan would have given of what the look found.
-fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sight]) -> Catalog {
-    let mapped = |lib: usize| sights.iter().filter(move |sight| sight.maps(lib));
-    let libs: Vec<usize> = (0..usize::from(LIBS))
-        .filter(|lib| mapped(*lib).next().is_some())
-        .collect();
-    let paths: Vec<PathBuf> = libs.iter().map(|lib| files.path(*lib)).collect();
-    let held: Vec<(&Path, &str)> = paths
+fn catalog(
+    world: &World,
+    files: &Files,
+    policy: AdmissionPolicy,
+    began_ns: u64,
+    sights: &[Sight],
+) -> Catalog {
+    // The (library, version) pairs mapped this pass, oldest version first.
+    let mut pairs: Vec<(usize, u32)> = sights
         .iter()
-        .map(|path| (path.as_path(), path.to_str().expect("a plain path")))
+        .filter_map(|sight| match &sight.found {
+            Found::Maps {
+                mapped, version, ..
+            } => Some((mapped, version)),
+            _ => None,
+        })
+        .flat_map(|(mapped, version)| {
+            mapped
+                .iter()
+                .enumerate()
+                .filter(|(_, mapped)| **mapped)
+                .map(move |(lib, _)| {
+                    (
+                        lib,
+                        version[lib].expect("a mapped library was loaded as some version"),
+                    )
+                })
+        })
         .collect();
-    let pins: PinnedObjects = fx::pass_pins(&held);
+    pairs.sort();
+    pairs.dedup();
+    let mut pins = PinnedObjects::empty();
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for (lib, version) in &pairs {
+        let file = world.lib_file(*lib);
+        let path = version_path(files, &file, *lib, *version);
+        let sha = hex_sha256(file.bytes(*version));
+        let (key, mount) = match file.view() {
+            None => (None, 1),
+            Some((minor, mount)) => {
+                let inode = std::fs::metadata(&path).expect("the pinned file is there");
+                use std::os::unix::fs::MetadataExt as _;
+                (
+                    Some(ObjectKey {
+                        device: Device { major: 0, minor },
+                        inode: inode.ino(),
+                    }),
+                    mount,
+                )
+            }
+        };
+        let mut entry = real_scan_pin(&path, key, mount, &sha);
+        if file.overlay() {
+            let_files_be_on_an_overlay_for_test(&mut entry);
+        }
+        let skips = pins.absorb(entry);
+        assert!(skips.is_empty(), "a look pins what it found: {skips:?}");
+        paths.push(path);
+    }
     let modules: Vec<_> = paths
         .iter()
         .map(|path| fx::module(&pins, path, &fx::offsets(FUNCTIONS)))
         .collect();
     let plan = fx::lower_named(&modules, &pins, policy);
-    let objects = libs
+    let objects = pairs
         .iter()
-        .zip(&held)
-        .map(|(lib, (_, path))| object(&pins, path, mapped(*lib)))
+        .zip(&paths)
+        .map(|((lib, version), path)| {
+            let path = path.to_str().expect("a plain path");
+            let mapped = sights
+                .iter()
+                .filter(move |sight| sight.maps(*lib) && sight.version(*lib) == Some(*version));
+            object(&pins, path, mapped)
+        })
         .collect();
     let read = sights.iter();
     let read = read.filter(|sight| matches!(sight.found, Found::Maps { .. }));
@@ -420,7 +483,14 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
             .filter(|(_, refused)| **refused)
             .map(|(lib, _)| PidGap {
                 pid: Some(sight.pid),
-                subject: files.path(lib).to_str().expect("a plain path").to_string(),
+                subject: {
+                    let version = sight.version(lib).expect("a refused library was loaded");
+                    let file = world.lib_file(lib);
+                    version_path(files, &file, lib, version)
+                        .to_str()
+                        .expect("a plain path")
+                        .to_string()
+                },
                 reason: p11scope_providers::FileRefusal::StillChanging.text().into(),
                 generic: false,
                 repeats: 1,
@@ -448,13 +518,13 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
         cap: sights.len(),
         scan_ms: 0,
         wall_ms: None,
-        processes: sights.iter().map(|sight| process(sight, &libs)).collect(),
+        processes: sights.iter().map(|sight| process(sight, &pairs)).collect(),
         objects,
         relationships: Vec::new(),
         admission: AdmissionSummary {
             uncorroborated_candidates: 0,
             module_ambiguous: 0,
-            admitted: libs.len(),
+            admitted: pairs.len(),
             partial: 0,
             refused: 0,
             unresolved: 0,
@@ -512,7 +582,33 @@ fn object<'a>(
     }
 }
 
-fn process(sight: &Sight, libs: &[usize]) -> ProcessRecord {
+/// Where a version of a library is pinned: the current one at its path,
+/// a replaced-away one where the world kept it.
+fn version_path(files: &Files, file: &LibFile, lib: usize, version: u32) -> PathBuf {
+    if version == file.current() {
+        if file.first_gone() {
+            files.alias_path(lib)
+        } else {
+            files.path(lib)
+        }
+    } else {
+        files.old_path(lib, version)
+    }
+}
+
+/// The digest of version bytes, as hex.
+fn hex_sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn process(sight: &Sight, pairs: &[(usize, u32)]) -> ProcessRecord {
     let generation = MemberGeneration {
         start_time: Some(sight.start_time),
         exe: Some(sight.exe.clone()),
@@ -534,7 +630,12 @@ fn process(sight: &Sight, libs: &[usize]) -> ProcessRecord {
         status,
         work_disposition: MemberWorkDisposition::NoBudgetStop,
         own_work: 0,
-        objects: (0..libs.len()).filter(|at| sight.maps(libs[*at])).collect(),
+        objects: (0..pairs.len())
+            .filter(|at| {
+                let (lib, version) = pairs[*at];
+                sight.maps(lib) && sight.version(lib) == Some(version)
+            })
+            .collect(),
         generation: Some(generation),
     }
 }

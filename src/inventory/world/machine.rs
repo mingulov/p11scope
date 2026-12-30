@@ -6,7 +6,6 @@
 
 use crate::clock::posed;
 use crate::discovery::caller_registry::{ExeIdentity, ProcessSource};
-use crate::discovery::inventory_attach_set::tests as fx;
 use crate::process::Life;
 use crate::process::leader_exit::{LeaderExitObservation, LeaderExitReadBudget};
 use p11scope_ebpf_common::inventory_callers::entry::{
@@ -60,6 +59,8 @@ struct Run {
     /// and after its last call.
     passes_since: [u32; LIBS as usize],
     looked_after: [bool; LIBS as usize],
+    /// The version of each library this run loaded, while it maps it.
+    version: [Option<u32>; LIBS as usize],
     /// The start of this program is not recorded yet, and so many looks have
     /// seen it.
     unrecorded: bool,
@@ -92,6 +93,8 @@ struct Machine {
     cut_short: BTreeSet<Who>,
     /// The libraries the next look refuses.
     refused: BTreeSet<usize>,
+    /// The file of each library, as the course changes it.
+    files: [LibFile; LIBS as usize],
     tickets: u64,
     /// How many times something has called.
     calls_made: u32,
@@ -100,9 +103,10 @@ struct Machine {
     lost: u64,
     lose_next: bool,
     late: bool,
-    /// The object of each hooked endpoint, and an endpoint of each library.
+    /// The object of each hooked endpoint, and an endpoint of each library
+    /// version.
     objects: BTreeMap<u32, u32>,
-    hooked: [Option<u32>; LIBS as usize],
+    hooked: BTreeMap<(u8, u32), u32>,
     rows: BTreeMap<(u64, u64, u32), Row>,
 }
 
@@ -124,6 +128,8 @@ pub(super) enum Found {
         mapped: [bool; LIBS as usize],
         complete_ns: Option<u64>,
         refused: [bool; LIBS as usize],
+        /// The version each mapped library was loaded as.
+        version: [Option<u32>; LIBS as usize],
     },
     NotReached,
     Ended,
@@ -133,6 +139,16 @@ impl Sight {
     pub(super) fn maps(&self, lib: usize) -> bool {
         matches!(self.found, Found::Maps { mapped, .. } if mapped[lib])
     }
+
+    /// The version the look found the library loaded as, if it mapped it.
+    pub(super) fn version(&self, lib: usize) -> Option<u32> {
+        match &self.found {
+            Found::Maps {
+                mapped, version, ..
+            } if mapped[lib] => version[lib],
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -140,16 +156,19 @@ pub(crate) struct World(Rc<RefCell<Machine>>, Arc<Files>);
 
 /// The library files of the made-up world: real files in a folder of their
 /// own. The machine changes them as the course says; the adapter pins them.
+/// Each library keeps every version it ever had under its own name.
 #[derive(Debug)]
 pub(super) struct Files {
     folder: tempfile::TempDir,
 }
 
 impl Files {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(initial: &[Vec<u8>]) -> Self {
         let folder = tempfile::tempdir().expect("a folder for the libraries");
-        for lib in (0..LIBS).map(Lib) {
-            fx::provider(&folder, &file_name(lib), &file_name(lib));
+        for (lib, bytes) in initial.iter().enumerate() {
+            let lib = Lib(u8::try_from(lib).expect("a library"));
+            let path = folder.path().join(file_name(lib));
+            std::fs::write(&path, bytes).expect("the first version");
         }
         Self { folder }
     }
@@ -157,6 +176,112 @@ impl Files {
     pub(super) fn path(&self, lib: usize) -> PathBuf {
         let lib = Lib(u8::try_from(lib).expect("a library"));
         self.folder.path().join(file_name(lib))
+    }
+
+    /// Where the replaced-away `version` of `lib` is kept.
+    pub(super) fn old_path(&self, lib: usize, version: u32) -> PathBuf {
+        let mut path = self.path(lib).into_os_string();
+        path.push(format!(".old.{version}"));
+        PathBuf::from(path)
+    }
+
+    /// The second name of `lib`.
+    pub(super) fn alias_path(&self, lib: usize) -> PathBuf {
+        let mut path = self.path(lib).into_os_string();
+        path.push(".alias");
+        PathBuf::from(path)
+    }
+
+    /// Where a replacement waits before it moves over the path.
+    fn staging_path(&self, lib: usize) -> PathBuf {
+        let mut path = self.path(lib).into_os_string();
+        path.push(".new");
+        PathBuf::from(path)
+    }
+
+    pub(super) fn touch(&self, path: &PathBuf) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("the touched file is there");
+        file.set_modified(std::time::SystemTime::now())
+            .expect("the touch lands");
+    }
+
+    pub(super) fn link(&self, from: &PathBuf, to: &PathBuf) {
+        std::fs::hard_link(from, to).expect("the link lands");
+    }
+
+    pub(super) fn write_bytes(&self, path: &PathBuf, bytes: &[u8]) {
+        std::fs::write(path, bytes).expect("the bytes land");
+    }
+
+    pub(super) fn move_over(&self, from: &PathBuf, to: &PathBuf) {
+        std::fs::rename(from, to).expect("the new file lands");
+    }
+
+    pub(super) fn unlink(&self, path: &PathBuf) {
+        std::fs::remove_file(path).expect("the name goes");
+    }
+}
+
+/// The maps view the R69 scene reports a file under before its copy-up.
+const VIEW_A_MINOR: u64 = 102;
+const VIEW_A_MOUNT: u64 = 11;
+/// The view after the copy-up: the same file, another device number.
+const VIEW_B_MINOR: u64 = 104;
+const VIEW_B_MOUNT: u64 = 12;
+
+/// The file of one library, as the course changes it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct LibFile {
+    /// The bytes of each version, oldest first.
+    versions: Vec<Vec<u8>>,
+    /// The maps view the file is reported under, if it is on an overlay.
+    view: Option<(u64, u64)>,
+    /// A second name (hard link) exists beside the first.
+    alias: bool,
+    /// The version the second name holds.
+    alias_version: Option<u32>,
+    /// The first name is gone; the file lives under the second.
+    first_gone: bool,
+}
+
+impl LibFile {
+    fn initial(lib: u8) -> Self {
+        Self {
+            versions: vec![format!("lib{lib}-v1").into_bytes()],
+            view: None,
+            alias: false,
+            alias_version: None,
+            first_gone: false,
+        }
+    }
+
+    /// The version that new programs load.
+    pub(super) fn current(&self) -> u32 {
+        u32::try_from(self.versions.len()).expect("a few versions")
+    }
+
+    pub(super) fn bytes(&self, version: u32) -> &[u8] {
+        let at = usize::try_from(version - 1).expect("a version");
+        &self.versions[at]
+    }
+
+    pub(super) fn view(&self) -> Option<(u64, u64)> {
+        self.view
+    }
+
+    pub(super) fn overlay(&self) -> bool {
+        self.view.is_some()
+    }
+
+    pub(super) fn first_gone(&self) -> bool {
+        self.first_gone
+    }
+
+    pub(super) fn alias_version(&self) -> Option<u32> {
+        self.alias_version
     }
 }
 
@@ -170,14 +295,22 @@ impl World {
             Event::Room(programs) => Some(*programs),
             _ => None,
         });
-        Self(
-            Rc::new(RefCell::new(Machine {
-                course: course.iter().copied().collect(),
-                room,
-                ..Machine::default()
-            })),
-            Arc::new(Files::new()),
-        )
+        let mut machine = Machine {
+            course: course.iter().copied().collect(),
+            room,
+            ..Machine::default()
+        };
+        for lib in 0..LIBS as usize {
+            let id = u8::try_from(lib).expect("a library");
+            machine.files[lib] = LibFile::initial(id);
+        }
+        let initial: Vec<Vec<u8>> = machine
+            .files
+            .iter()
+            .map(|file| file.versions[0].clone())
+            .collect();
+        let files = Arc::new(Files::new(&initial));
+        Self(Rc::new(RefCell::new(machine)), files)
     }
 
     /// The library files of this world.
@@ -202,13 +335,72 @@ impl World {
     }
 
     fn go_on(&self) {
-        let mut machine = self.0.borrow_mut();
-        while let Some(event) = machine.course.front().copied()
-            && !matches!(event, Event::P11scope(_))
-        {
-            machine.course.pop_front();
-            posed::advance(Duration::from_millis(1));
-            machine.happens(event);
+        loop {
+            let event = {
+                let mut machine = self.0.borrow_mut();
+                match machine.course.front().copied() {
+                    Some(event) if !matches!(event, Event::P11scope(_)) => {
+                        machine.course.pop_front();
+                        posed::advance(Duration::from_millis(1));
+                        machine.happens(event);
+                        Some(event)
+                    }
+                    _ => None,
+                }
+            };
+            let Some(event) = event else {
+                break;
+            };
+            self.materialize(event);
+        }
+    }
+
+    /// What a file-change event does to the real library files, in course
+    /// order. The machine already holds the new state; this lands it.
+    fn materialize(&self, event: Event) {
+        let lib = match event {
+            Event::Touched(lib)
+            | Event::Linked(lib)
+            | Event::Replaced(lib)
+            | Event::Rewritten(lib)
+            | Event::LosesFirstName(lib) => usize::from(lib.0),
+            _ => return,
+        };
+        let machine = self.0.borrow();
+        let file = &machine.files[lib];
+        let current = file.current();
+        let at = self.1.path(lib);
+        let alias = self.1.alias_path(lib);
+        let here = if file.first_gone() {
+            alias.clone()
+        } else {
+            at.clone()
+        };
+        match event {
+            Event::Touched(_) => self.1.touch(&here),
+            Event::Linked(_) => {
+                if !alias.exists() {
+                    self.1.link(&here, &alias);
+                }
+            }
+            Event::Replaced(_) => {
+                let away = current - 1;
+                self.1.link(&here, &self.1.old_path(lib, away));
+                let bytes = file.bytes(current).to_vec();
+                let fresh = self.1.staging_path(lib);
+                self.1.write_bytes(&fresh, &bytes);
+                self.1.move_over(&fresh, &at);
+            }
+            Event::Rewritten(_) => {
+                let bytes = file.bytes(current).to_vec();
+                self.1.write_bytes(&here, &bytes);
+            }
+            Event::LosesFirstName(_) => {
+                if at.exists() && alias.exists() {
+                    self.1.unlink(&at);
+                }
+            }
+            _ => unreachable!("file events only"),
         }
     }
 
@@ -268,6 +460,11 @@ impl World {
             began_ns,
             found,
         })
+    }
+
+    /// The file of a library, as the course has changed it.
+    pub(super) fn lib_file(&self, lib: usize) -> LibFile {
+        self.0.borrow().files[lib].clone()
     }
 
     /// How many programs p11scope has room for, where the course says it.
@@ -332,9 +529,8 @@ impl World {
     pub(crate) fn hook(&self, endpoint: u32, object: u32, path: &str) {
         let mut machine = self.0.borrow_mut();
         machine.objects.insert(endpoint, object);
-        let lib = (0..LIBS).find(|lib| path.ends_with(&file_name(Lib(*lib))));
-        let lib = lib.expect("a library of this world");
-        machine.hooked[usize::from(lib)].get_or_insert(endpoint);
+        let key = machine.hooked_as(path);
+        machine.hooked.entry(key).or_insert(endpoint);
     }
 
     /// Nothing is counted and recorded any more; what was, can still be read.
@@ -467,10 +663,12 @@ impl Machine {
             run.seen[lib] |= mapped[lib] && now == before;
             run.looked_after[lib] |= mapped[lib] && now == before;
         }
+        let version = self.runs[now].version;
         Found::Maps {
             mapped,
             complete_ns: complete.then_some(0),
             refused,
+            version,
         }
     }
 
@@ -484,6 +682,53 @@ impl Machine {
             }
             Event::Refuses(lib) => {
                 self.refused.insert(usize::from(lib.0));
+            }
+            Event::Touched(_) => {}
+            Event::Linked(lib) => {
+                let file = &mut self.files[usize::from(lib.0)];
+                if !file.alias {
+                    file.alias_version = Some(file.current());
+                    file.alias = true;
+                }
+            }
+            Event::Replaced(lib) => {
+                let lib = usize::from(lib.0);
+                let file = &mut self.files[lib];
+                let next = file.current() + 1;
+                file.versions.push(format!("lib{lib}-v{next}").into_bytes());
+                file.first_gone = false;
+            }
+            Event::Rewritten(lib) => {
+                let lib = usize::from(lib.0);
+                let file = &mut self.files[lib];
+                let next = file.current() + 1;
+                file.versions.push(format!("lib{lib}-v{next}").into_bytes());
+            }
+            Event::LosesFirstName(lib) => {
+                let file = &mut self.files[usize::from(lib.0)];
+                if file.alias && !file.first_gone {
+                    file.first_gone = true;
+                }
+            }
+            Event::OnOverlay(lib) => {
+                let file = &mut self.files[usize::from(lib.0)];
+                if file.view.is_none() {
+                    file.view = Some((VIEW_A_MINOR, VIEW_A_MOUNT));
+                }
+            }
+            Event::SecondDevice(lib) => {
+                let file = &mut self.files[usize::from(lib.0)];
+                file.view = Some((VIEW_B_MINOR, VIEW_B_MOUNT));
+            }
+            Event::Loads(who, lib) => {
+                self.loaded(who, lib, true);
+                let change = self.programs.happens(event);
+                assert!(matches!(change, Change::Nothing));
+            }
+            Event::Unloads(who, lib) => {
+                self.loaded(who, lib, false);
+                let change = self.programs.happens(event);
+                assert!(matches!(change, Change::Nothing));
             }
             Event::Lost => self.lose_next = true,
             Event::Late => self.late = true,
@@ -502,8 +747,11 @@ impl Machine {
                 }
                 Change::Forked { parent, child } => {
                     let who = self.programs.images[child].who;
-                    let exec_id = self.runs[self.run_of_image[parent]].exec_id;
+                    let parent_run = self.run_of_image[parent];
+                    let exec_id = self.runs[parent_run].exec_id;
+                    let version = self.runs[parent_run].version;
                     self.new_process(who, child, exec_id);
+                    self.runs.last_mut().expect("just made").version = version;
                 }
                 Change::Replaced { old, new } => {
                     self.runs_a_program(self.run_of_image[old], new);
@@ -611,10 +859,45 @@ impl Machine {
     /// together count as a power of two of their own, so that a number in the
     /// report shows which calls it holds. Only the first goes through the
     /// kernel side; the others are added to its row.
+    /// The run loads the current version, or unloads what it had.
+    fn loaded(&mut self, who: Who, lib: Lib, mapped: bool) {
+        let Some(image) = self.programs.image_of(who) else {
+            return;
+        };
+        let run = self.run_of_image[image];
+        let lib = usize::from(lib.0);
+        self.runs[run].version[lib] = mapped.then(|| self.files[lib].current());
+    }
+
+    /// Which library version a hooked path is: a replaced-away version by
+    /// its suffix, the second name by what it holds, the path by what is
+    /// current.
+    fn hooked_as(&self, path: &str) -> (u8, u32) {
+        for lib in 0..LIBS {
+            let name = file_name(Lib(lib));
+            let Some(rest) = path.rsplit('/').next().unwrap().strip_prefix(name.as_str()) else {
+                continue;
+            };
+            if rest.is_empty() {
+                return (lib, self.files[usize::from(lib)].current());
+            }
+            if let Some(version) = rest.strip_prefix(".old.") {
+                return (lib, version.parse().expect("a version"));
+            }
+            if rest == ".alias" {
+                let version = self.files[usize::from(lib)].alias_version;
+                return (lib, version.expect("a linked version"));
+            }
+        }
+        panic!("a library of this world: {path}");
+    }
+
     fn calls(&mut self, run: usize, lib: usize, _: u64) {
         self.calls_made += 1;
         let times = 1u64 << self.calls_made.min(62);
-        let hook = self.hooked[lib];
+        let id = u8::try_from(lib).expect("a library");
+        let hook = self.runs[run].version[lib]
+            .and_then(|version| self.hooked.get(&(id, version)).copied());
         self.runs[run].passes_since[lib] = 0;
         self.runs[run].looked_after[lib] = false;
         self.runs[run].calls[lib].push(Calls {

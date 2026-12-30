@@ -6,6 +6,7 @@
 
 use crate::clock::posed;
 use crate::discovery::caller_registry::{ExeIdentity, ProcessSource};
+use crate::discovery::inventory_attach_set::tests as fx;
 use crate::process::Life;
 use crate::process::leader_exit::{LeaderExitObservation, LeaderExitReadBudget};
 use p11scope_ebpf_common::inventory_callers::entry::{
@@ -23,7 +24,9 @@ use p11scope_made_up_world::said::{Calls, Facts, Name, Ran};
 use p11scope_made_up_world::{Event, LIBS, Lib, Moment, Who};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// More endpoints than the made-up libraries have functions.
@@ -133,7 +136,29 @@ impl Sight {
 }
 
 #[derive(Clone)]
-pub(crate) struct World(Rc<RefCell<Machine>>);
+pub(crate) struct World(Rc<RefCell<Machine>>, Arc<Files>);
+
+/// The library files of the made-up world: real files in a folder of their
+/// own. The machine changes them as the course says; the adapter pins them.
+#[derive(Debug)]
+pub(super) struct Files {
+    folder: tempfile::TempDir,
+}
+
+impl Files {
+    pub(super) fn new() -> Self {
+        let folder = tempfile::tempdir().expect("a folder for the libraries");
+        for lib in (0..LIBS).map(Lib) {
+            fx::provider(&folder, &file_name(lib), &file_name(lib));
+        }
+        Self { folder }
+    }
+
+    pub(super) fn path(&self, lib: usize) -> PathBuf {
+        let lib = Lib(u8::try_from(lib).expect("a library"));
+        self.folder.path().join(file_name(lib))
+    }
+}
 
 fn now_ns() -> u64 {
     crate::clock::monotonic_ns().expect("the clock is posed")
@@ -145,11 +170,19 @@ impl World {
             Event::Room(programs) => Some(*programs),
             _ => None,
         });
-        Self(Rc::new(RefCell::new(Machine {
-            course: course.iter().copied().collect(),
-            room,
-            ..Machine::default()
-        })))
+        Self(
+            Rc::new(RefCell::new(Machine {
+                course: course.iter().copied().collect(),
+                room,
+                ..Machine::default()
+            })),
+            Arc::new(Files::new()),
+        )
+    }
+
+    /// The library files of this world.
+    pub(super) fn files(&self) -> &Arc<Files> {
+        &self.1
     }
 
     /// p11scope does something: what happens before it happens now.

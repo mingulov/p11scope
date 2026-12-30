@@ -4,7 +4,7 @@
 //! `inventory --system`, but for the reading of `/proc` and of library files.
 //! Its report is put in the words that the world's judge reads.
 
-use super::machine::{Found, Sight, World, file_name, program_of};
+use super::machine::{Files, Found, Sight, World, program_of};
 use crate::attach::capture::world_lane::WorldLane;
 use crate::discovery::caller_registry::{
     CallerId, ModuleId, REFUSED_COUNT_SUBJECTS, RegistryGap, UseCoverage,
@@ -44,27 +44,9 @@ const FUNCTIONS: u64 = 2;
 
 /// The library files. They hold nothing: what a scan reads from a file is no
 /// part of this world.
-pub(super) struct Files {
-    folder: tempfile::TempDir,
-}
-
-impl Files {
-    pub(super) fn new() -> Self {
-        let folder = tempfile::tempdir().expect("a folder for the libraries");
-        for lib in (0..LIBS).map(Lib) {
-            fx::provider(&folder, &file_name(lib), &file_name(lib));
-        }
-        Self { folder }
-    }
-
-    pub(super) fn path(&self, lib: usize) -> PathBuf {
-        let lib = Lib(u8::try_from(lib).expect("a library"));
-        self.folder.path().join(file_name(lib))
-    }
-}
-
 /// What the user gets when the capture has ended.
 pub(super) struct Report {
+    files: Arc<Files>,
     pub shown: Presentation,
     /// The same gaps as those shown, with the numbers that stand in the texts.
     pub gaps: Vec<(RegistryGap, u64)>,
@@ -110,8 +92,9 @@ impl Report {
     }
 
     /// The report in the words of the world's judge.
-    pub(super) fn said(&self, files: &Files) -> Said {
+    pub(super) fn said(&self) -> Said {
         let shown = &self.shown;
+        let files = &self.files;
         let lib_of = |module: ModuleId| lib_of(shown, files, module);
         // A row and a gap name a program by the place it has among the callers.
         let number = |caller: CallerId| {
@@ -230,7 +213,7 @@ fn lib_of(shown: &Presentation, files: &Files, module: ModuleId) -> usize {
 }
 
 /// Plays the course to its end. `explain` also asks for the decisions.
-pub(super) fn play(world: &World, files: &Arc<Files>, explain: bool) -> Report {
+pub(super) fn play(world: &World, explain: bool) -> Report {
     let mut coordinator = InventoryCoordinator::new(
         Scope::System,
         HookRegistry::builtin(),
@@ -248,7 +231,7 @@ pub(super) fn play(world: &World, files: &Arc<Files>, explain: bool) -> Report {
     }
     let mut watch = Watch {
         world: world.clone(),
-        files: Arc::clone(files),
+        files: Arc::clone(world.files()),
         coordinator,
         stream: EventLogState::new(None),
         state: StreamState::new(),
@@ -340,6 +323,7 @@ impl Watch {
         let registry = coordinator.registry();
         let gaps = registry.gaps().iter().cloned();
         Report {
+            files: Arc::clone(&self.files),
             gaps: gaps.zip(registry.gap_repeats().iter().copied()).collect(),
             decisions,
             shown: self.view(now_ns()),

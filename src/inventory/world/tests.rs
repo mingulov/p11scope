@@ -2,40 +2,34 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 
 use super::machine::World;
-use super::watch::{Files, Report, play};
+use super::watch::{Report, play};
 use p11scope_made_up_world::course::course;
 use p11scope_made_up_world::search::{Plan, caught, search};
 use p11scope_made_up_world::{Event, Fault, Kind, judge, same};
-use std::sync::Arc;
 use std::time::Duration;
 
 /// The report of a course, or why there is none, and what is wrong with it.
 /// `explain` puts what p11scope decided on the way in the report.
-fn played_and_told(
-    course: &[Event],
-    files: &Arc<Files>,
-    explain: bool,
-) -> (Option<Report>, Vec<Fault>) {
+fn played_and_told(course: &[Event], explain: bool) -> (Option<Report>, Vec<Fault>) {
     let (report, faults) = caught(|| {
         let _clock = crate::clock::posed::pose_all();
         let world = World::new(course);
-        let report = play(&world, files, explain);
+        let report = play(&world, explain);
         let complete = world.lost_records() == 0 && world.room().is_none();
-        let faults = judge(&world.ran(), complete, &report.said(files));
+        let faults = judge(&world.ran(), complete, &report.said());
         (report, faults)
     });
     (report, faults)
 }
 
-fn played(course: &[Event], files: &Arc<Files>) -> (Option<Report>, Vec<Fault>) {
-    played_and_told(course, files, false)
+fn played(course: &[Event]) -> (Option<Report>, Vec<Fault>) {
+    played_and_told(course, false)
 }
 
-/// Each thread of a search has its own library files.
+/// Each course gets its own library files.
 fn player() -> impl Fn(&[Event]) -> (Vec<String>, Vec<Fault>) {
-    let files = Arc::new(Files::new());
     move |course| {
-        let (report, faults) = played(course, &files);
+        let (report, faults) = played(course);
         (report.map_or_else(Vec::new, |report| report.says()), faults)
     }
 }
@@ -57,7 +51,7 @@ fn a_course_from_a_file() {
         return;
     };
     let words = std::fs::read_to_string(file).expect("the file with the course");
-    let (report, faults) = played_and_told(&course(&words), &Arc::new(Files::new()), true);
+    let (report, faults) = played_and_told(&course(&words), true);
     if let Some(report) = report {
         println!("{}", report.decisions.as_deref().unwrap_or_default());
         println!("{}", report.text());
@@ -150,7 +144,7 @@ fn a_report_says_what_was() {
 
 /// The kinds of fault in the report of a course.
 fn kinds(words: &str) -> Vec<Kind> {
-    let (_, faults) = played(&course(words), &Arc::new(Files::new()));
+    let (_, faults) = played(&course(words));
     for fault in &faults {
         println!("{fault}");
     }
@@ -764,14 +758,13 @@ fn a_doubted_program_costs_no_other_program_its_row() {
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {
-    let files = Arc::new(Files::new());
     let plan = Plan {
         seed: 1,
         longest: 40,
     };
     for number in 0..30 {
         let course = plan.made_up(number);
-        let said = || played(&course, &files).0.map(|report| report.said(&files));
+        let said = || played(&course).0.map(|report| report.said());
         if let (Some(one), Some(other)) = (said(), said()) {
             assert_eq!(same(&one, &other).len(), 0);
         }

@@ -735,6 +735,17 @@ fn copy_tree(source: &Path, dest: &Path) -> Result<(), StageError> {
     Ok(())
 }
 
+/// Pruning goes by a folder's age, so every use makes it young again. The
+/// caller holds the folder's lock.
+fn renew_age(folder: &Path) -> Result<(), StageError> {
+    File::open(folder)
+        .and_then(|handle| handle.set_modified(std::time::SystemTime::now()))
+        .map_err(|error| StageError::PublishFailed {
+            path: folder.display().to_string(),
+            reason: os_error_reason(&error),
+        })
+}
+
 /// Best-effort pruning of digest directories older than [`PRUNE_AGE`]
 /// (never the digest in use) and abandoned temporary copies older than
 /// [`TMP_PRUNE_AGE`]. Only entries owned by the current euid go; a
@@ -916,6 +927,7 @@ pub fn stage_with_root(manifest_dir: &Path, root: &Path) -> Result<StageLease, S
             reason: format!("stage changed before acquiring reader lease: {reason}"),
         })?;
     }
+    renew_age(&stage)?;
     prune_old_stages(root, &stage, euid);
     Ok(StageLease {
         path: stage,

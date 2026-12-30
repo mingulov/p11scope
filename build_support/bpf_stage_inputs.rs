@@ -11,11 +11,11 @@
 
 use super::{
     LOCK_SH, Sha256, StageError, StageLease, euid, hex_digest, lock_digest, open_verified_chain,
-    os_error_reason, ownership_refusal,
+    os_error_reason, ownership_refusal, renew_age,
 };
 use sha2::Digest as _;
 use std::{
-    fs::{DirBuilder, File, OpenOptions},
+    fs::{DirBuilder, OpenOptions},
     io::{self, Write as _},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
@@ -76,10 +76,7 @@ pub fn publish_linked_input(
             return Err(failed(&file, "written file does not verify".to_string()));
         }
     }
-    // Pruning goes by the folder's age: a folder in use is a young one.
-    File::open(&folder)
-        .and_then(|handle| handle.set_modified(std::time::SystemTime::now()))
-        .map_err(|error| failed(&folder, os_error_reason(&error)))?;
+    renew_age(&folder)?;
     Ok(StageLease {
         path: file,
         _lock: lock,

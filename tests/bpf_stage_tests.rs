@@ -320,6 +320,13 @@ fn equal_sources_in_distinct_checkouts_share_a_leased_address() {
     assert_eq!(staged.metadata().unwrap().mode() & 0o777, 0o600);
 }
 
+fn age_a_week(folder: &Path) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
+    std::fs::File::open(folder)
+        .and_then(|handle| handle.set_modified(old))
+        .expect("age folder");
+}
+
 #[test]
 fn aged_stage_cannot_be_pruned_until_reader_finishes() {
     let source_holder = tempfile::tempdir().expect("source parent");
@@ -341,13 +348,8 @@ fn aged_stage_cannot_be_pruned_until_reader_finishes() {
     let lock_inode = token.metadata().expect("A lock token").ino();
     let staged_file = address.join("ebpf/src/lib.rs");
     drop(published);
-    let times = std::fs::FileTimes::new()
-        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600));
-    std::fs::File::open(&address)
-        .expect("open A stage")
-        .set_times(times)
-        .expect("age A");
     let reader = bpf_stage::stage_with_root(&source, &root).expect("acquire A for use");
+    age_a_week(&address);
     let other = bpf_stage::stage_with_root(&changed, &root).expect("publish B and prune");
     assert_ne!(other.path().join("ebpf/src/lib.rs"), staged_file);
     assert_eq!(
@@ -356,12 +358,35 @@ fn aged_stage_cannot_be_pruned_until_reader_finishes() {
     );
     drop(reader);
     drop(other);
+    age_a_week(&address);
     bpf_stage::stage_with_root(&changed, &root).expect("prune without A reader");
     assert!(!address.exists(), "unleased old stage can now be pruned");
     assert_eq!(
         token.metadata().expect("A lock token persists").ino(),
         lock_inode
     );
+}
+
+#[test]
+fn a_stage_used_today_is_not_pruned_for_its_first_use() {
+    let source_holder = tempfile::tempdir().expect("source parent");
+    let changed_holder = tempfile::tempdir().expect("changed source parent");
+    let source = fake_manifest(source_holder.path());
+    let changed = fake_manifest(changed_holder.path());
+    std::fs::write(
+        changed.join("crates/ebpf/src/lib.rs"),
+        "pub fn changed() {}\n",
+    )
+    .expect("different source bytes");
+    let (_root_holder, root) = stage_root("renewed");
+    let address = bpf_stage::stage_with_root(&source, &root)
+        .expect("publish A")
+        .path()
+        .to_path_buf();
+    age_a_week(&address);
+    drop(bpf_stage::stage_with_root(&source, &root).expect("use A today"));
+    bpf_stage::stage_with_root(&changed, &root).expect("publish B and prune");
+    assert!(address.exists(), "a stage used today is kept");
 }
 
 #[test]
@@ -621,16 +646,10 @@ fn old_linked_inputs_are_pruned_and_held_ones_stay() {
     let publish = |bytes: &[u8]| {
         bpf_stage::publish_linked_input(&stage, "unit.bc", bytes, "linker").expect("keep input")
     };
-    let age = |file: &Path| {
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
-        std::fs::File::open(file.parent().expect("input folder"))
-            .and_then(|folder| folder.set_modified(old))
-            .expect("age folder");
-    };
     let held = publish(b"held");
     let dropped = publish(b"dropped").path().to_path_buf();
-    age(held.path());
-    age(&dropped);
+    age_a_week(held.path().parent().expect("input folder"));
+    age_a_week(dropped.parent().expect("input folder"));
     bpf_stage::stage_with_root(&manifest, &root).expect("build again");
     assert!(held.path().exists(), "a held input is never removed");
     assert!(!dropped.exists(), "an old input nobody holds is removed");

@@ -13,10 +13,9 @@
 //! one name still shows the file as it was, the object is unchanged: a
 //! container that changes its copy, or ends, takes only its own name along.
 //!
-//! `inventory` opens the files anew in every pass, and keeps the files that
-//! were named to it apart from those that it found. The names of a file are
-//! remembered while anybody uses it, so all of these come to one object, under
-//! the name that was there first.
+//! `inventory` opens the files anew in every pass, and keeps files that were
+//! named to it apart from those it found. The names of a file are remembered
+//! while anybody uses it, so all of these are one object, with the first name.
 
 mod question;
 

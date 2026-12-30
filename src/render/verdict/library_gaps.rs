@@ -227,9 +227,7 @@ pub(crate) fn add_library_gaps<'a>(
         // table takes the row away again.
         let foreign: BTreeSet<&str> = (module.skipped.iter())
             .filter(|skip| !names.contains(skip.subject.as_str()))
-            .filter(|skip| {
-                crate::discovery::scan::is_another_library_reason(&skip.reason)
-            })
+            .filter(|skip| crate::discovery::scan::is_another_library_reason(&skip.reason))
             .map(|skip| skip.reason.as_str())
             .collect();
         for reason in foreign {

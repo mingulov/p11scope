@@ -27,6 +27,67 @@ fn library(dir: &std::path::Path, file: &str, names: &[&str]) -> PathBuf {
     so
 }
 
+/// A shared library with a static 2.40 table and the getter that hands
+/// it out. Only the first table function is exported; the other two are
+/// hidden, so only the table itself hooks them.
+fn tabled_library(dir: &std::path::Path) -> PathBuf {
+    let source = dir.join("tabled.c");
+    std::fs::write(
+        &source,
+        "long C_Initialize(void *p) { (void)p; return 1; }\n\
+         __attribute__((visibility(\"hidden\"))) long I_Finalize(void *p)\n\
+             { (void)p; return 2; }\n\
+         __attribute__((visibility(\"hidden\"))) long I_GetInfo(void *p)\n\
+             { (void)p; return 3; }\n\
+         struct version { unsigned char major, minor; };\n\
+         struct table { struct version version; void *entry[68]; };\n\
+         static struct table T = { {2, 40},\n\
+             { (void*)C_Initialize, (void*)I_Finalize, (void*)I_GetInfo } };\n\
+         long C_GetFunctionList(void *p) { *(void**)p = (void*)&T; return 0; }\n",
+    )
+    .expect("write the fixture source");
+    let so = dir.join("tabled.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-fno-ipa-icf", "-o"])
+        .arg(&so)
+        .arg(&source)
+        .status()
+        .expect("run cc");
+    assert!(built.success(), "cc failed for tabled");
+    so
+}
+
+/// A listed file's own function table is hooked before the first call, not
+/// only what the file exports.
+#[test]
+fn a_listed_library_has_its_table_hooked_before_the_first_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let tabled = tabled_library(dir.path());
+    let engine = module_only_capture(std::slice::from_ref(&tabled));
+    // The search found the static table in the file itself.
+    let read: Vec<u64> = engine
+        .learn
+        .run_modules()
+        .iter()
+        .filter(|module| module.is_read_from_file())
+        .flat_map(|module| module.tables.iter())
+        .flat_map(|table| table.entries.iter())
+        .map(|entry| entry.file_offset)
+        .collect();
+    assert_eq!(read.len(), 3, "the table in the file");
+    // ...and the plan hooks every entry before the first call.
+    let hooked: BTreeSet<u64> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .map(|slot| slot.file_offset)
+        .collect();
+    for offset in &read {
+        assert!(hooked.contains(offset), "hooked: {hooked:?}");
+    }
+}
+
 /// The engine a `profile --system --module-only` of these files starts with.
 fn module_only_capture(files: &[PathBuf]) -> Engine {
     let args = crate::cli::CaptureArgs {
@@ -103,14 +164,14 @@ fn a_listed_library_with_no_hooked_function_is_named() {
     assert_eq!(
         rows_about(&engine, &getters),
         [
-            "calls may be missing: --module-only does not read its function table, and only the \
+            "calls may be missing: no function table was found in it, and only the \
              functions that hand the table out are hooked"
         ]
     );
     assert_eq!(
         rows_about(&engine, &part),
         [format!(
-            "calls may be missing: --module-only does not read its function table, and the file \
+            "calls may be missing: no function table was found in it, and the file \
              does not export {} of the standard functions",
             names.len() - 2
         )]

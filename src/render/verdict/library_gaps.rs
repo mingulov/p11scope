@@ -21,10 +21,10 @@ const TABLE_UNKNOWN: &str = "calls may be missing: its function table was not id
 /// no answer.
 const CENSUS_TIMEOUT: &str =
     "calls may be missing: the file-descriptor census timed out while proving this file";
-/// `--module-only` hooks what the file exports, and here that is no PKCS#11
+/// No function table was found in the file, and what it exports is no PKCS#11
 /// function at all, only the ones a program asks for the table with.
-const ONLY_TABLE_GETTERS: &str = "calls may be missing: --module-only does not read its function \
-                                  table, and only the functions that hand the table out are hooked";
+const ONLY_TABLE_GETTERS: &str = "calls may be missing: no function table was found in it, \
+                                  and only the functions that hand the table out are hooked";
 
 /// Whether a `modules_skipped` row leaves some functions of its file watched.
 pub(in crate::render) fn is_partly_watched(reason: &str) -> bool {
@@ -231,7 +231,7 @@ pub(crate) fn add_library_gaps<'a>(
                 rows.insert((
                     module.path.clone(),
                     format!(
-                        "{MAY_BE_MISSING}--module-only does not read its function table, and the \
+                        "{MAY_BE_MISSING}no function table was found in it, and the \
                          file does not export {not_exported} of the standard functions"
                     ),
                 ));

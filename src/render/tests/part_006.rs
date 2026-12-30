@@ -871,7 +871,7 @@ fn a_library_whose_calls_may_be_missing_reads_as_that() {
     for (name, reason) in [
         (
             "/opt/softokn.so",
-            "calls may be missing: --module-only does not read its function table, and only the \
+            "calls may be missing: no function table was found in it, and only the \
              functions that hand the table out are hooked",
         ),
         (
@@ -898,7 +898,7 @@ fn a_library_whose_calls_may_be_missing_reads_as_that() {
     assert!(out.contains("1 provider file not watched"), "{out}");
     assert!(out.contains("1 provider file partially covered"), "{out}");
     assert!(
-        out.contains("  /opt/softokn.so: calls may be missing: --module-only does not read"),
+        out.contains("  /opt/softokn.so: calls may be missing: no function table was found"),
         "{out}"
     );
     assert!(

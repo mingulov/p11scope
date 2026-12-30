@@ -84,6 +84,9 @@ pub(in crate::discovery::engine) fn discover_plan(
     if !a.module_only.is_empty() {
         discovered.inputs.set_module_only(&a.module_only);
         super::module_only::pin_module_only(a, scope, &mut discovered, named_view)?;
+        // The listed files' own tables, like `--prearm-module`: every
+        // function is hooked before the first call.
+        discovered.read_tables_of_named_files();
         super::module_only::finish_discovered_plan(&mut discovered)?;
         return Ok(discovered);
     }

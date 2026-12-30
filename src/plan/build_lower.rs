@@ -444,11 +444,32 @@ pub(super) fn lower_scanned_with(
     // is uncertain, so no PKCS#11 name is presented (mislabel guard).
     if any_authorized {
         let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
+        // The table entries that live in this object, by name: only
+        // beside one of these is an export another place of the same
+        // function. An entry forwarded elsewhere names bytes of another
+        // object (a forgery plants exactly that mismatch).
+        let mut own_entries: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+        for index in 0..scanned.tables.len() {
+            for (entry, object) in scanned_table_rows(module, index) {
+                if object == module.object {
+                    own_entries
+                        .entry(entry.name)
+                        .or_default()
+                        .push(entry.file_offset);
+                }
+            }
+        }
         for (name, file_offset) in module.exports.iter() {
             if getter_kind(name).is_some() || standard_name_of(name).is_none() {
                 continue;
             }
             if !targeted.insert(*file_offset) {
+                continue;
+            }
+            let same_function = own_entries.get(name.as_str()).is_some_and(|offsets| {
+                offsets.iter().any(|offset| *offset != *file_offset)
+            });
+            if !same_function {
                 continue;
             }
             entries_seen += 1;

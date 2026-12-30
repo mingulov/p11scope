@@ -122,9 +122,9 @@ fn e06_unique_provider_reached_within_bounded_frames() {
         "both provider-free views are retained"
     );
     assert!(
-        engine.publish.plan.modules.is_empty(),
-        "no provider is mapped yet: {:?}",
-        engine.publish.plan.modules
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "no provider is mapped yet"
     );
 
     let child = system_scope_spawn_loaded(&driver, &provider);
@@ -153,9 +153,9 @@ fn e06_unique_provider_reached_within_bounded_frames() {
     }
     let first_seen =
         first_seen.expect("the unique provider is discovered within eight reconciliation frames");
-    assert!(
-        first_seen <= 4,
-        "one reconcile reaches it: first seen at frame {first_seen}"
+    assert_eq!(
+        first_seen, 1,
+        "staged before the first frame: first seen at frame {first_seen}"
     );
     assert!(
         engine.view_table.views.iter().any(|view| view.pid() == newcomer),

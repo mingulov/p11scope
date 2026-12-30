@@ -38,6 +38,10 @@ use std::{
     process::Command,
 };
 
+#[path = "bpf_stage_inputs.rs"]
+mod inputs;
+pub use inputs::{INPUT_PREFIX, publish_linked_input};
+
 /// Fixed staging root, identical on every build host. This must not be
 /// derived from the checkout, the target dir, or TMPDIR: any of those
 /// would reintroduce the checkout path into the staged location.
@@ -757,7 +761,8 @@ fn prune_old_stages(root: &Path, current: &Path, euid: u32) {
         if path == current {
             continue;
         }
-        let is_digest = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let digest = name.strip_prefix(INPUT_PREFIX).unwrap_or(&name);
+        let is_digest = digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
         let is_own_tmp = name.starts_with(".tmp-") && name.starts_with(&format!(".tmp-{euid}-"));
         if is_digest && old_enough(&path, PRUNE_AGE) {
             // Recheck age and ownership under the exclusive lock, and
@@ -783,18 +788,22 @@ fn owned_by(path: &Path, euid: u32) -> bool {
 /// Prefix remaps that keep host-specific absolute paths out of the BPF
 /// objects' DWARF without touching codegen. The staged sources remap to
 /// the `/p11scope/crates` tree so debug info reads as if built from a
-/// checkout at `/p11scope`; the checkout itself (the inner build's
-/// working directory), the cargo home (registry sources) and the actual
+/// checkout at `/p11scope`; the cargo home (registry sources) and the actual
 /// inner toolchain sysroot remap away any residual references. The
 /// sysroot is queried from the rustc that will compile the BPF crates,
 /// never guessed from home directories.
-pub fn remap_prefixes(
-    stage: &Path,
-    manifest_dir: &Path,
-) -> Result<Vec<(String, String)>, StageError> {
+///
+/// The checkout is not remapped, on purpose: nothing is compiled from it,
+/// and these flags are what cargo compares to decide whether an object is
+/// built, so a checkout path here would rebuild everything in every new
+/// worktree. The build script refuses an object that names the checkout.
+///
+/// The stage remap must stay: the stage path is made from the source
+/// content, and it is what tells cargo that an object in a reused target
+/// folder belongs to other sources.
+pub fn remap_prefixes(stage: &Path) -> Result<Vec<(String, String)>, StageError> {
     Ok(vec![
         (stage.display().to_string(), "/p11scope/crates".to_string()),
-        (manifest_dir.display().to_string(), "/p11scope".to_string()),
         (
             cargo_home()?.display().to_string(),
             "/p11scope/cargo".to_string(),

@@ -52,7 +52,10 @@ records both exact compiler commits and keeps the shared BPF tools fixed.
 Before compiling, the build stages the BPF crate sources at the fixed
 content-addressed root `/var/tmp/p11scope-bpf-stage` (one directory per
 source-tree hash). The fixed stage path removes the original checkout path
-from the BPF source location. To check for reproducibility, build from two
+from the BPF source location. The native bitcode the BPF linker reads is kept
+beside it (`in-<hash>` directories, named by the bytes and the `bpf-linker`
+that reads them), so the compiler flags of an object name no path inside the
+checkout and a copied `target` directory keeps its BPF objects. To check for reproducibility, build from two
 independent checkouts and compare the selected objects byte for byte with the
 same absolute stage root, toolchains, dependency inputs and build options.
 

@@ -509,34 +509,34 @@ fn remap_prefixes_cases() {
             .map_err(|error| error.to_string())?;
         // SAFETY: this test is the only mutator of these variables.
         unsafe { std::env::set_var("P11SCOPE_PREPARED_BPF_RUSTC", &fake) };
-        let prefixes = bpf_stage::remap_prefixes(Path::new("/stage"), Path::new("/checkout"))
-            .map_err(|error| error.to_string())?;
+        let prefixes =
+            bpf_stage::remap_prefixes(Path::new("/stage")).map_err(|error| error.to_string())?;
         assert_eq!(
             prefixes.len(),
-            4,
-            "stage, checkout, cargo home, sysroot: {prefixes:?}"
+            3,
+            "stage, cargo home, sysroot: {prefixes:?}"
         );
         assert_eq!(prefixes[0].1, "/p11scope/crates");
-        assert_eq!(prefixes[1].1, "/p11scope");
-        assert_eq!(prefixes[2].1, "/p11scope/cargo");
-        assert_eq!(prefixes[3].1, "/p11scope/sysroot");
+        assert_eq!(prefixes[0].0, "/stage", "the stage path is in the flags");
+        assert_eq!(prefixes[1].1, "/p11scope/cargo");
+        assert_eq!(prefixes[2].1, "/p11scope/sysroot");
         assert_eq!(
-            prefixes[3].0, "/probe-sysroot",
+            prefixes[2].0, "/probe-sysroot",
             "remap follows the configured rustc"
         );
-        let sysroot = PathBuf::from(&prefixes[3].0);
+        let sysroot = PathBuf::from(&prefixes[2].0);
         assert!(sysroot.is_absolute(), "sysroot is absolute");
         // An explicit CARGO_HOME wins over the HOME fallback.
         unsafe { std::env::set_var("CARGO_HOME", "/probe-cargo-home") };
-        let overridden = bpf_stage::remap_prefixes(Path::new("/stage"), Path::new("/checkout"))
-            .map_err(|error| error.to_string())?;
-        assert_eq!(overridden[2].0, "/probe-cargo-home");
+        let overridden =
+            bpf_stage::remap_prefixes(Path::new("/stage")).map_err(|error| error.to_string())?;
+        assert_eq!(overridden[1].0, "/probe-cargo-home");
         // With neither variable set the remap refuses instead of leaking.
         unsafe {
             std::env::remove_var("CARGO_HOME");
             std::env::remove_var("HOME");
         }
-        match bpf_stage::remap_prefixes(Path::new("/stage"), Path::new("/checkout")) {
+        match bpf_stage::remap_prefixes(Path::new("/stage")) {
             Err(StageError::CargoHomeUnknown) => {}
             other => return Err(format!("missing cargo home must refuse, got {other:?}")),
         }
@@ -558,4 +558,80 @@ fn remap_prefixes_cases() {
         }
     }
     result.expect("remap cases hold");
+}
+
+#[test]
+fn linked_input_path_depends_on_content_and_salt_not_on_the_checkout() {
+    let (_root_holder, root) = stage_root("inputs");
+    let checkouts = [(); 2].map(|()| tempfile::tempdir().expect("manifest parent"));
+    let paths = checkouts.each_ref().map(|checkout| {
+        let manifest = fake_manifest(checkout.path());
+        let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
+        let publish = |bytes: &[u8], salt: &str| {
+            let kept = bpf_stage::publish_linked_input(&stage, "unit.bc", bytes, salt)
+                .expect("keep input");
+            assert_eq!(std::fs::read(kept.path()).expect("read input"), bytes);
+            assert!(kept.path().starts_with(&root));
+            assert!(!kept.path().starts_with(checkout.path()));
+            kept.path().to_path_buf()
+        };
+        [
+            publish(b"bitcode", "linker 1"),
+            publish(b"bitcode2", "linker 1"),
+            publish(b"bitcode", "linker 2"),
+        ]
+    });
+    assert_eq!(paths[0], paths[1], "two checkouts name one path");
+    let [first, other_bytes, other_linker] = &paths[0];
+    assert!(first != other_bytes && first != other_linker && other_bytes != other_linker);
+}
+
+#[test]
+fn linked_input_is_never_taken_on_trust() {
+    let manifest_holder = tempfile::tempdir().expect("manifest parent");
+    let manifest = fake_manifest(manifest_holder.path());
+    let (_root_holder, root) = stage_root("inputs-tamper");
+    let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
+    let publish = || bpf_stage::publish_linked_input(&stage, "unit.bc", b"bitcode", "linker");
+    let path = publish().expect("keep input").path().to_path_buf();
+    std::fs::write(&path, b"other").expect("tamper");
+    let again = publish().expect("rewrite input");
+    assert_eq!(std::fs::read(again.path()).expect("read input"), b"bitcode");
+    drop(again);
+    let elsewhere = manifest_holder.path().join("elsewhere");
+    std::fs::write(&elsewhere, b"bitcode").expect("write target");
+    std::fs::remove_file(&path).expect("remove input");
+    std::os::unix::fs::symlink(&elsewhere, &path).expect("plant link");
+    let again = publish().expect("replace link");
+    let metadata = std::fs::symlink_metadata(again.path()).expect("stat input");
+    assert!(metadata.is_file(), "a link is replaced, never followed");
+    assert_eq!(std::fs::read(&elsewhere).expect("read target"), b"bitcode");
+    drop(again);
+    let folder = path.parent().expect("input folder");
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o750)).expect("open folder");
+    assert!(matches!(publish(), Err(StageError::RootUntrusted { .. })));
+}
+
+#[test]
+fn old_linked_inputs_are_pruned_and_held_ones_stay() {
+    let manifest_holder = tempfile::tempdir().expect("manifest parent");
+    let manifest = fake_manifest(manifest_holder.path());
+    let (_root_holder, root) = stage_root("inputs-prune");
+    let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
+    let publish = |bytes: &[u8]| {
+        bpf_stage::publish_linked_input(&stage, "unit.bc", bytes, "linker").expect("keep input")
+    };
+    let age = |file: &Path| {
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
+        std::fs::File::open(file.parent().expect("input folder"))
+            .and_then(|folder| folder.set_modified(old))
+            .expect("age folder");
+    };
+    let held = publish(b"held");
+    let dropped = publish(b"dropped").path().to_path_buf();
+    age(held.path());
+    age(&dropped);
+    bpf_stage::stage_with_root(&manifest, &root).expect("build again");
+    assert!(held.path().exists(), "a held input is never removed");
+    assert!(!dropped.exists(), "an old input nobody holds is removed");
 }

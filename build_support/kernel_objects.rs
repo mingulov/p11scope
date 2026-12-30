@@ -8,8 +8,12 @@ use sha2::{Digest, Sha256};
 use std::{
     env,
     ffi::OsString,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::{
+        ffi::OsStrExt as _,
+        fs::{MetadataExt as _, PermissionsExt as _},
+    },
     path::{Path, PathBuf},
+    process::Command,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -396,4 +400,48 @@ pub fn sha256_hex(path: &Path) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// What tells one bpf-linker from another, for the path of the files it links:
+/// cargo does not notice a new linker, so without this a copied target folder
+/// would keep objects the old one made. Every `bpf-linker` on PATH counts
+/// (the first may be a shim), and a change of one reruns the build script.
+pub fn linker_identity(cwd: &Path) -> String {
+    let path_env = std::env::var_os("PATH").unwrap_or_default();
+    let version = Command::new("bpf-linker")
+        .arg("--version")
+        .output()
+        .expect("run bpf-linker --version");
+    assert!(version.status.success(), "bpf-linker --version failed");
+    let mut identity = String::from_utf8_lossy(&version.stdout).into_owned();
+    for candidate in clang_resolve::candidate_files_in("bpf-linker", &path_env, cwd) {
+        println!("cargo:rerun-if-changed={}", candidate.display());
+        let metadata = candidate.metadata().expect("bpf-linker metadata");
+        identity.push_str(&format!(
+            "{}\n{} {}.{}\n",
+            candidate.display(),
+            metadata.len(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+        ));
+    }
+    identity
+}
+
+/// An object must read the same from every checkout, so one that names this
+/// checkout or its build folder is refused instead of shipped.
+pub fn refuse_checkout_paths(object: &Path, folders: &[&Path]) -> Result<(), String> {
+    let bytes =
+        std::fs::read(object).map_err(|error| format!("reading {}: {error}", object.display()))?;
+    for folder in folders {
+        let name = folder.as_os_str().as_bytes();
+        if !name.is_empty() && bytes.windows(name.len()).any(|window| window == name) {
+            return Err(format!(
+                "{} names the build folder {}: a kernel object must not depend on where it was built",
+                object.display(),
+                folder.display()
+            ));
+        }
+    }
+    Ok(())
 }

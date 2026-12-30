@@ -388,6 +388,7 @@ fn build_object(object: &RustObject, config: Config) {
         units.push("loader_gate");
     }
     let mut native_bitcodes = Vec::new();
+    let linker = kernel_objects::linker_identity(&manifest_dir);
     for unit in units {
         let suffix = object.suffix;
         let bitcode = out_dir.join(format!("{unit}-{suffix}.bc"));
@@ -488,12 +489,17 @@ fn build_object(object: &RustObject, config: Config) {
             &format!("native {unit} ({suffix})"),
         );
         // Cargo does not fingerprint the contents of a native link-arg file.
-        // A content-addressed name changes rustc's link flags, so any C change
-        // rebuilds the BPF ELF.
+        // A content-addressed path changes rustc's link flags, so any C change
+        // rebuilds the BPF ELF. The path is not under OUT_DIR, which differs
+        // per checkout; the copy there stays for whoever reads the build.
         let digest = kernel_objects::sha256_hex(&bitcode);
-        let linked_bitcode = out_dir.join(format!("{unit}-{suffix}-{digest}.bc"));
-        std::fs::rename(&bitcode, &linked_bitcode).expect("naming native bitcode by content");
-        native_bitcodes.push(linked_bitcode);
+        let name = format!("{unit}-{suffix}-{digest}.bc");
+        let kept = out_dir.join(&name);
+        std::fs::rename(&bitcode, &kept).expect("naming native bitcode by content");
+        let bytes = std::fs::read(&kept).expect("reading native bitcode");
+        let linked = bpf_stage::publish_linked_input(&stage_lease, &name, &bytes, &linker)
+            .unwrap_or_else(|error| panic!("keeping native bitcode for the linker: {error}"));
+        native_bitcodes.push(linked);
     }
 
     let target_dir = out_dir.join(object.target_dir);
@@ -545,7 +551,7 @@ fn build_object(object: &RustObject, config: Config) {
     // Host-absolute paths must not leak into the BPF objects: remap the staged
     // sources, the checkout, the cargo home (registry sources) and the inner
     // toolchain sysroot out of embedded paths.
-    for (from, to) in bpf_stage::remap_prefixes(bpf_stage, &manifest_dir)
+    for (from, to) in bpf_stage::remap_prefixes(bpf_stage)
         .unwrap_or_else(|error| panic!("BPF remap prefixes: {error}"))
     {
         push_flag(&mut flags, "--remap-path-prefix");
@@ -662,9 +668,12 @@ fn build_object(object: &RustObject, config: Config) {
             &["p11_instance_exec_birth", "p11_instance_scope_gap"],
         );
     }
-    for bitcode in native_bitcodes {
+    for bitcode in &native_bitcodes {
         push_flag(&mut flags, "-C");
-        push_flag(&mut flags, &format!("link-arg={}", bitcode.display()));
+        push_flag(
+            &mut flags,
+            &format!("link-arg={}", bitcode.path().display()),
+        );
     }
     export(&mut flags, &["DISCOVERY_STATE"]);
     // Counter objects are identical across FULL, P0 and unsafe builds.
@@ -717,9 +726,12 @@ fn build_object(object: &RustObject, config: Config) {
         .status()
         .expect("failed to spawn selected Cargo for crates/ebpf");
     assert!(status.success(), "building crates/ebpf failed: {status}");
+    drop(native_bitcodes);
     drop(stage_lease);
 
     let built = target_dir.join(target).join("release/p11scope-ebpf");
+    kernel_objects::refuse_checkout_paths(&built, &[&manifest_dir, &out_dir])
+        .unwrap_or_else(|error| panic!("{error}"));
     std::fs::copy(&built, out_dir.join(object.output))
         .unwrap_or_else(|e| panic!("copying {} to OUT_DIR: {e}", built.display()));
 }

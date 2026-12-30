@@ -670,7 +670,9 @@ and never proves an app identity. See the app identity rows of
   missing". A library that the program had before its functions were hooked,
   with the watch already running, is counted in `uncounted_before_ns` too, and
   it makes the report partial; one that was mapped before the watch is only
-  said. The top-level `calls_before_hooks` (additive within v1) is that
+  said. The watch starts when the libraries of the first look have their hooks.
+  Where only `maybe_uncounted_before_ns` is known, the report is partial when
+  that instant lies after this start. The top-level `calls_before_hooks` (additive within v1) is that
   sentence, the same as in the text. `state` is:
   - `counted`: a counting feed (actual call observations) covers the
     edge since `since_ns`; `count` and `last_seen_ns` are meaningful.

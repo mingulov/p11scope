@@ -68,6 +68,13 @@ impl CoverageState {
     }
 }
 
+#[cfg(test)]
+impl CaptureCoverage {
+    pub(crate) fn watch_began_for_test(&self) -> Option<u64> {
+        self.watch_began_ns
+    }
+}
+
 /// Per-endpoint attach state from the capture facade's receipts. Bounded by
 /// the endpoint budget N: each endpoint is attached or failed at most once.
 pub(crate) struct CaptureCoverage {
@@ -298,6 +305,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             preadmission: PreadmissionStash::new(PREADMISSION_STASH_LIMIT),
             stopped: false,
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn coverage_for_test(&self) -> &CoverageState {
+        &self.coverage
     }
 
     /// What a look found has its hooks at `at_ns`. The first such moment is

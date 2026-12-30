@@ -36,6 +36,11 @@ versioned separately and are opaque, exact dispatch keys.
   not fully read, and when a program had a library before its functions were
   hooked. It now says the same sentence about calls made before the hooks, in
   its text and in `calls_before_hooks` of its JSON.
+- A report could say complete although calls were missing: in `profile`, `trace`
+  and metrics mode when a library built its function list only after the probes
+  attached, and in `inventory --cgroup` when a program loaded a library during
+  the recording. All commands now compare when the last function was hooked with
+  the beginning that the report names.
 - A manifest could put a hook in the middle of an instruction, which ended the
   watched program. A place from a manifest now gets a hook only where the file
   exports that name or a function starts, as the places that p11scope reads
@@ -50,9 +55,10 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Changed
 
-- `inventory` no longer reports a gap because a program ended: its counts are
-  read after its end, and a count that no row takes is still named. The weaker
-  way to tell programs apart (`exact image authority unavailable`) is a note
+- `inventory` says in plain words what the end of a program costs: its calls are
+  counted to the end, but a library that it loaded after the last look is not
+  listed. The same is said when a running program loaded one after the last
+  look. The weaker way to tell programs apart (`exact image authority unavailable`) is a note
   where calls are counted.
 - The profile report JSON holds the sentence about calls made before the hooks
   were set (`evidence.calls_before_hooks`), in the words of the text.

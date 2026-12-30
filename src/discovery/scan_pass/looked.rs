@@ -86,7 +86,9 @@ impl LookedMembers {
     /// Whether `pid` maps other files `now` than when it was looked at. What
     /// was not read then says nothing.
     pub(crate) fn is_changed(&self, pid: u32, now: MappedFiles) -> bool {
-        let known: Vec<_> = self.of_pid(pid).flatten().collect();
+        let known: Vec<_> = (self.of_pid(pid).flatten())
+            .filter(|then| matches!(then, MappedFiles::Files(_)))
+            .collect();
         !known.is_empty() && !known.contains(&now)
     }
 
@@ -119,6 +121,16 @@ mod tests {
         };
         assert!(holds(files, files));
         assert!(!holds(files, Some(MappedFiles::Files(2))));
+        let changed = |then, now| {
+            let mut looked = LookedMembers::default();
+            looked.note([(task, then)]);
+            looked.is_changed(pid, now)
+        };
+        assert!(changed(files, MappedFiles::Files(2)));
+        assert!(!changed(files, MappedFiles::Files(1)));
+        for unknown in [None, Some(MappedFiles::Unreadable)] {
+            assert!(!changed(unknown, MappedFiles::Files(1)), "{unknown:?}");
+        }
         assert!(!holds(None, files), "not read when it was looked at");
         assert!(!holds(files, None), "not read now");
         assert!(!holds(None, None));

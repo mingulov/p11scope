@@ -555,6 +555,9 @@ impl ReceiptHost {
 }
 
 impl LaneHost<Pin> for ReceiptHost {
+    fn note_all_hooked(&mut self, _at_ns: Option<u64>) {
+        self.order.push("all_hooked");
+    }
     fn begin_capture_coverage(&mut self, _scope: CaptureScopeCoverage) {}
     fn abandon_capture_coverage(&mut self) {}
     fn note_stop_backlog(&mut self, backlog: TargetDelta) {
@@ -701,6 +704,25 @@ fn multi_lane_attaches_a_whole_provider_in_one_pass() {
         (6734, 0),
         "one Multi pass attaches the whole 6734-endpoint provider"
     );
+}
+
+/// The watch begins when nothing that a look found waits for its hooks any
+/// more: not at the activation, and not while 512 of 600 are set.
+#[test]
+fn the_watch_begins_when_the_hooks_of_the_first_look_are_set() {
+    let log = Log::default();
+    let mut host = ReceiptHost::with_delta(TargetDelta::default());
+    let mut lane = NativeLane::start(ScriptedLane::new(&log), &mut host, windows(), None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    assert!(!host.order.contains(&"all_hooked"), "no look yet");
+    host.delta = fabricated_delta(600);
+    lane.after_pass(&mut host);
+    assert_eq!(host.receipts.last(), Some(&(512, 88)));
+    assert!(!host.order.contains(&"all_hooked"), "88 still wait");
+    lane.after_pass(&mut host);
+    assert_eq!(host.receipts.last(), Some(&(88, 0)));
+    assert!(host.order.contains(&"all_hooked"));
 }
 
 /// Old kernels keep the exact provisional Singles quantum: 512 attach

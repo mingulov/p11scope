@@ -3421,12 +3421,30 @@ and the report stays `COMPLETE`:
   so their calls are not in the report. The note appears only when a child was
   seen, and gives no number when the children ended too fast to be counted.
 
-`inventory` says `coverage: complete` or `coverage: partial` by the same rule,
-and gives the same note for `--pid`. It can say `partial` for a program that
-ended during the capture, where `profile` says `complete`: `inventory` finds
-libraries by looking at the program about once a second, so it cannot tell
-whether the program loaded another one between the last look and its end
-(`scan pass produced no observation`).
+Every command compares the same two times for each library: the beginning that
+the report names ("since the probes attached", for `inventory` the moment when
+the libraries of its first look had their hooks), and the moment when the last
+function of the library got its hook. If the hooks came later, and a program
+could use the library before, calls are missing and the report is `partial`
+("a library was used before it was hooked"). This also holds for a library that
+was mapped all along but builds its function list only when a program asks for
+it. Calls made before the beginning are only told: "Mapped before the watch
+started, earlier calls are not counted".
+
+`inventory` follows the same rule, and gives the same note for `--pid`. It finds
+libraries by looking at the programs about once a second, where the other
+commands also follow the loader. So it says `partial` for three things that the
+other commands can know:
+
+- a program ended: a library that it loaded after the last look is not listed
+  (`programs that ended, libraries loaded last may be missing`);
+- a program that still runs loaded a library after the last look (`libraries
+  loaded after the last look`);
+- a look at the programs failed (`one look at the programs failed`).
+
+A library or a program that came and went between two looks leaves no trace
+there. A `complete` report of `inventory` says so in one line; `profile` and
+`run` see such libraries.
 
 Discovery normally scans the target's mapped memory. An optional `--manifest`
 is explicit operator attestation of exact accepted function-name/offset claims,

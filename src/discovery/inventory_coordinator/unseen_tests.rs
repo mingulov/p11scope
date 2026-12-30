@@ -174,6 +174,27 @@ fn every_command_counts_the_same_programs() {
     assert_eq!(engine.unseen_programs(), expected);
 }
 
+/// `inventory` finds libraries only by looking. A program that it read and that
+/// ended can have loaded one after that, so the report says so, in a cgroup as
+/// over the machine. One that goes on says nothing.
+#[test]
+fn a_program_that_ended_after_it_was_read_makes_the_report_partial() {
+    let me = std::process::id();
+    for scene in [Scene::system, Scene::cgroup] {
+        for (read, wanted) in [(&[1, me][..], 0), (&[1, me, GONE], 1)] {
+            let mut scene = scene();
+            scene.read((10, 20), read);
+            scene.0.note_unseen_at_stop(&[1, me], 0);
+            scene.0.commit_batch(false).unwrap();
+            let gaps = scene.0.registry.gaps();
+            let rows = (gaps.iter())
+                .filter(|gap| gap.subject == p11scope_unseen::ENDED_PROGRAMS_SUBJECT)
+                .count();
+            assert_eq!(rows, wanted, "{read:?}");
+        }
+    }
+}
+
 /// A program that a pass read does not count when it ends, whether its end
 /// is recorded after the pass, during it, or once it is off the list.
 #[test]

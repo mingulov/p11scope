@@ -863,3 +863,44 @@ fn a_record_that_comes_after_its_program_made_room_counts_nothing() {
     // The next program with that number counts as ever.
     assert_eq!(end(&mut book, PID, 70), Ended::Unread { waited: false });
 }
+
+/// Programs that were read and ended later count apart, once each: by the
+/// record of the end, by a list that lacks them, or by a look at the stop.
+/// Another program in the same process (exec) ends the one before it.
+#[test]
+fn a_program_that_ended_after_it_was_read_counts_once() {
+    let read = || {
+        let mut book = UnseenPrograms::default();
+        list(&mut book, &[1, PID], 10);
+        book.read(1, 12, None);
+        book.read(PID, 12, None);
+        book
+    };
+    let mut goes_on = read();
+    goes_on.finish(&[1, PID], only(&[1, PID]));
+    assert_eq!(goes_on.ended_after_read(), 0);
+
+    let mut told = read();
+    assert_eq!(end(&mut told, PID, 20), Ended::Read);
+    list(&mut told, &[1], 30);
+    told.finish(&[1], only(&[1]));
+    assert_eq!(told.ended_after_read(), 1);
+
+    let mut missed = read();
+    list(&mut missed, &[1], 30);
+    assert_eq!(end(&mut missed, PID, 20), Ended::Read);
+    missed.finish(&[1], only(&[1]));
+    assert_eq!(missed.ended_after_read(), 1);
+
+    let mut at_the_stop = read();
+    at_the_stop.finish(&[1], only(&[1]));
+    assert_eq!(at_the_stop.ended_after_read(), 1);
+
+    let mut replaced = read();
+    replaced.started(PID, 20, true);
+    assert_eq!(replaced.ended_after_read(), 1);
+    replaced.started(PID, 21, true);
+    assert_eq!(replaced.ended_after_read(), 1, "nobody read the second one");
+    replaced.finish(&[1, PID], only(&[1, PID]));
+    assert_eq!(counts(&replaced), (0, 1, 0));
+}

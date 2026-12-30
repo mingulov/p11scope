@@ -227,3 +227,40 @@ fn cgroup_runtime_precommit_exec_witness_invalidates_original_job_and_retires_ol
         "witness staging precedes scoped final commit: {entries:?}"
     );
 }
+
+/// In a cgroup, as in every scope, the first look decides when the watch
+/// began, also when it found no library: one that a later look finds, in a
+/// program that ran all along, was used before its hooks.
+#[test]
+fn a_library_that_a_later_look_finds_in_a_cgroup_came_after_the_beginning() {
+    let (_fixture, child, mut coordinator) = cgroup_provider_scene();
+    let (capture, _log) = crate::inventory_capture::tests::cgroup_runtime_exec_lane(child.id());
+    let mut lane = NativeLane::start(capture, &mut coordinator, LaneWindows::PROVISIONAL, None)
+        .map_err(|(_, reason)| reason)
+        .unwrap();
+    let began = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+        let coverage = coordinator.coverage_for_test().capture().unwrap();
+        coverage.watch_began_for_test()
+    };
+    assert_eq!(began(&coordinator), None, "nobody looked yet");
+    lane.after_cgroup_commit(&mut coordinator);
+    let beginning = began(&coordinator).expect("the first look found nothing to hook");
+    let found = coordinator
+        .cgroup_collector(
+            CgroupWalkState::default(),
+            CgroupWalkLimits::default(),
+            CollectionControl::new(None),
+            None,
+            scopekit_cgroup::walk::CollectionProgress::new(),
+        )
+        .unwrap()();
+    let looked_ns = now_ns();
+    coordinator
+        .apply_cgroup_collection(found, looked_ns)
+        .unwrap();
+    coordinator.commit_batch(false).unwrap();
+    lane.after_cgroup_commit(&mut coordinator);
+    assert_eq!(began(&coordinator), Some(beginning), "the first one stays");
+    let edge = coordinator.registry().edges().next().unwrap();
+    assert!(edge.mapping_first_seen_ns > beginning);
+}

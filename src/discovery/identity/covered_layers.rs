@@ -108,20 +108,10 @@ fn prune_layers(layers: &mut Vec<Layer>, is_live: impl Fn(&Path) -> bool) {
 /// one. A path that is gone, or another file system there, says its overlay
 /// left; any other error keeps the layer, as before.
 fn cover_is_mounted(cover: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt as _;
-    let Ok(path) = std::ffi::CString::new(cover.as_os_str().as_bytes()) else {
-        return true;
-    };
-    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: a NUL-terminated path that lives through the call; statfs only reads.
-    if unsafe { libc::statfs(path.as_ptr(), fs.as_mut_ptr()) } != 0 {
-        return !matches!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ENOENT | libc::ENOTDIR)
-        );
+    match scopekit_identity::file::opened::file_system_magic_at(cover) {
+        Ok(magic) => magic == OVERLAYFS_SUPER_MAGIC,
+        Err(error) => !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)),
     }
-    // SAFETY: statfs answered zero, so it filled the structure.
-    unsafe { fs.assume_init() }.f_type as u64 == OVERLAYFS_SUPER_MAGIC
 }
 
 /// `in_the_copy` runs while a copy without the overlays is there.

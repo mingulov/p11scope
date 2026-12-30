@@ -52,6 +52,9 @@ include!("tests/part_022.rs");
 include!("tests/part_023.rs");
 include!("tests/part_024.rs");
 include!("tests/part_025.rs");
+include!("tests/one_file_identity_table.rs");
+include!("tests/one_file_identity_table_static.rs");
+include!("tests/one_file_identity_table_timed.rs");
 include!("tests/one_kernel_file.rs");
 
 /// Shared-raw scrub, stale-claim site: a view that filed a raw and

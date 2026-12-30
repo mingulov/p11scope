@@ -102,3 +102,69 @@ pub fn mapping_file_key_in_mountinfo(
 pub fn is_missing_mount_id_error(error: &str) -> bool {
     error.contains("is missing from the mount table")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crate_file() -> std::fs::File {
+        std::fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap()
+    }
+
+    #[test]
+    fn mount_table_device_wins_over_stat_device() {
+        // Recorded btrfs shape: the mount table prints 0:35 for the mount
+        // whose files stat 0:37. The crafted table carries the recorded
+        // device with the live mount id, so the test bites on any host.
+        let file = crate_file();
+        let mount_id = fd_mount_id(&file).unwrap();
+        let table = format!(
+            "{mount_id} 1 0:35 /@ / rw,relatime shared:1 - btrfs /dev/sda3 \
+             rw,compress=zstd:3,subvol=/@\n"
+        );
+        let key = mapping_file_key_in_mountinfo(&file, &table).unwrap();
+        assert_eq!((key.device_major, key.device_minor), (0, 35));
+        assert_eq!(key.mount_id, mount_id.parse::<u64>().unwrap());
+        use std::os::unix::fs::MetadataExt as _;
+        assert_eq!(key.inode, file.metadata().unwrap().ino());
+        assert_eq!(key.row_key(), ObjectKey::from_row(0, 35, key.inode));
+    }
+
+    #[test]
+    fn missing_mount_row_is_an_error() {
+        let file = crate_file();
+        let table = "999999999 1 0:35 /@ / rw - btrfs /dev/sda3 rw\n";
+        let error = mapping_file_key_in_mountinfo(&file, table).unwrap_err();
+        assert!(is_missing_mount_id_error(&error), "{error}");
+    }
+
+    #[test]
+    fn bad_mount_device_is_an_error() {
+        let file = crate_file();
+        let mount_id = fd_mount_id(&file).unwrap();
+        let table = format!("{mount_id} 1 nodice /@ / rw - btrfs /dev/sda3 rw\n");
+        let error = mapping_file_key_in_mountinfo(&file, &table).unwrap_err();
+        assert!(error.contains("invalid mount device"), "{error}");
+        assert!(!is_missing_mount_id_error(&error));
+    }
+
+    #[test]
+    fn live_mount_table_resolves() {
+        let file = crate_file();
+        let key = mapping_file_key(&file).unwrap();
+        let mount_id = fd_mount_id(&file).unwrap();
+        assert_eq!(key.mount_id, mount_id.parse::<u64>().unwrap());
+        assert!(key.mount_id != 0);
+    }
+
+    #[test]
+    fn row_key_drops_the_mount() {
+        let key = MappingFileKey {
+            mount_id: 21,
+            device_major: 0,
+            device_minor: 35,
+            inode: 45_598,
+        };
+        assert_eq!(key.row_key(), ObjectKey::from_row(0, 35, 45_598));
+    }
+}

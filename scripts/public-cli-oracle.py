@@ -2221,19 +2221,26 @@ def one_file_identity_judge(celldir):
                     f"trace pid {pid}: {name} want {attempts[name]}, "
                     f"got {per_pid.get((pid, name), 0)}")
     detail.append("trace exact per pid" + setup_use)
-    # Inventory watches all shapes at once: exact per caller.
+    # Inventory watches all shapes at once: exact per caller, and each
+    # caller maps one library, so exactly one module edge. A second
+    # edge is the file admitted twice, even when every call landed on
+    # the first (attribution luck is not a merge).
     inventory = parse(read(top / "inventory.json"))
     by_id = {row["id"]: row["pid"] for row in inventory["callers"]}
     seen = {}
+    edges = {}
     for edge in inventory["edges"]:
         pid = by_id[edge["caller"]]
         seen[pid] = seen.get(pid, 0) + ((edge.get("entries") or {}).get("count") or 0)
+        edges[pid] = edges.get(pid, 0) + 1
     for wl in sorted(top.glob("inventory.*.wl")):
         pid, attempts = one_file_identity_ledger(read(wl), wl.name)
         loop = sum(attempts.values())
         count = seen.get(pid, 0)
         require(loop == count, f"inventory pid {pid}: want {loop}, got {count}")
-    detail.append("inventory exact per caller")
+        require(edges.get(pid, 0) == 1,
+                f"inventory pid {pid}: want 1 module edge, got {edges.get(pid, 0)}")
+    detail.append("inventory exact per caller over one edge each")
     # Which table rows each shape proves, from the recorded facts.
     rows = ["two_overlays_one_lower", "copy_up_of_first"]
     rows.append("overlay_pre68" if old_kernel else "overlay_post68_agree")

@@ -5455,5 +5455,112 @@ class OneFileJudge(unittest.TestCase):
                 self.judge("stays", old=0, **wrong)
 
 
+class OneFileIdentityJudgeTests(unittest.TestCase):
+    """One file under several names: every ledgered call in the rows, one edge each."""
+
+    PROGS = {"a": 101, "b": 102, "c": 103, "e": 104, "d": 105, "f": 106}
+    ITERS = {"a": 2, "b": 1, "c": 2, "e": 2, "d": 2, "f": 2}
+    SHAPES = {"s1": ("a", "b"), "s2": ("c", "e"), "s3": ("d", "f")}
+
+    @classmethod
+    def ledger(cls, prog):
+        rows = [{"name": name, "attempts": cls.ITERS[prog], "successful": cls.ITERS[prog]}
+                for name in _ORACLE_MOD["NAMES"]]
+        return "LEDGER " + json.dumps(
+            {"schema": "p11scope/public-cli-ledger/v1", "pid": cls.PROGS[prog],
+             "complete": True, "functions": rows}) + "\n"
+
+    @classmethod
+    def report(cls, progs, *, short=()):
+        total = {name: sum(cls.ITERS[prog] for prog in progs) for name in _ORACLE_MOD["NAMES"]}
+        for name in short:
+            total[name] -= 1
+        return {"functions": [{"names": [name], "calls": total[name]}
+                              for name in _ORACLE_MOD["NAMES"]]}
+
+    @classmethod
+    def trace_text(cls):
+        lines = []
+        tick = 0
+        for prog, pid in sorted(cls.PROGS.items(), key=lambda item: item[1]):
+            for name in _ORACLE_MOD["NAMES"]:
+                for _ in range(cls.ITERS[prog]):
+                    tick += 1
+                    lines.append("00:00:01.%06d pid %d tid %d %s -> CKR_OK 3.0us"
+                                 % (tick, pid, pid, name))
+        total = len(lines)
+        evidence = {key: 0 for key in _ORACLE_MOD["LOSS_COUNTERS"]}
+        evidence.update({
+            "coverage_retired_slots": 0,
+            "gap_classes": {"observation": {"status": "exact", "causes": []}},
+            "drain_proven": True, "final_drain": True,
+            "completeness": "COMPLETE", "verdict_detail": "clean_proven",
+            "trace_truncated": False, "semantic_capture_failures": 0})
+        counts = {"stats_entered": total, "stats_returned": total, "raw_calls": total}
+        return "\n".join(["CAPTURE privacy=allowlisted", *lines,
+                          "COUNT_EVIDENCE " + json.dumps(counts),
+                          "EVIDENCE " + json.dumps(evidence)]) + "\n"
+
+    @classmethod
+    def celldir(cls, tmp, *, double_edge=False, short_shape=None):
+        names = _ORACLE_MOD["NAMES"]
+        for command in ("run", "profile", "metrics"):
+            for shape, progs in cls.SHAPES.items():
+                for prog in progs:
+                    (tmp / f"{command}-{shape}.{prog}.wl").write_text(cls.ledger(prog))
+                short = names[:1] if short_shape == (command, shape) else ()
+                (tmp / f"{command}-{shape}.json").write_text(
+                    json.dumps(cls.report(progs, short=short)))
+        for prog, pid in cls.PROGS.items():
+            (tmp / f"trace.{prog}.wl").write_text(cls.ledger(prog))
+            (tmp / f"inventory.{prog}.wl").write_text(cls.ledger(prog))
+        (tmp / "trace.txt").write_text(cls.trace_text())
+        callers = [{"id": f"c{index}", "pid": pid}
+                   for index, pid in enumerate(cls.PROGS.values())]
+        edges = [{"caller": f"c{index}",
+                  "entries": {"count": cls.ITERS[prog] * len(names)}}
+                 for index, prog in enumerate(cls.PROGS)]
+        if double_edge:
+            edges.append({"caller": "c0", "entries": {"count": 0}})
+        (tmp / "inventory.json").write_text(
+            json.dumps({"callers": callers, "edges": edges, "gaps": []}))
+        (tmp / "facts.json").write_text(json.dumps({
+            "kernel": "6.12.111",
+            "s1_xino": "uuid=on",
+            "s1_lower": {"dev": [0, 67], "ino": 10},
+            "s1_ma": {"dev": [0, 72], "ino": 10},
+            "s1_mb": {"dev": [0, 74], "ino": 10},
+            "s2_ino_equal": False,
+            "s2_stat_maps_differ": True,
+            "s2_files": [{"dev": [0, 70], "ino": 258}, {"dev": [0, 71], "ino": 257}],
+            "s3_same_file": True,
+            "s3_ids_differ": True,
+            "s3_ids": ["82", "83"]}))
+        return tmp
+
+    def test_exact_shapes_pass_and_name_their_rows(self):
+        with tempfile.TemporaryDirectory() as raw:
+            shown = _ORACLE_MOD["one_file_identity_judge"](self.celldir(Path(raw)))
+        self.assertIn("run exact on s1/s2/s3", shown)
+        self.assertIn("inventory exact per caller over one edge each", shown)
+        for row in ("two_overlays_one_lower", "copy_up_of_first", "overlay_post68_agree",
+                    "btrfs_stat_maps_split", "bind_mount_two_mount_ids"):
+            self.assertIn(row, shown)
+
+    def test_a_second_module_edge_is_refused_even_with_every_call_counted(self):
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaisesRegex(_ORACLE_MOD["EvidenceError"],
+                                        "want 1 module edge, got 2"):
+                _ORACLE_MOD["one_file_identity_judge"](
+                    self.celldir(Path(raw), double_edge=True))
+
+    def test_a_short_shape_is_refused(self):
+        with tempfile.TemporaryDirectory() as raw:
+            with self.assertRaisesRegex(_ORACLE_MOD["EvidenceError"],
+                                        "profile s1: want .* got .*"):
+                _ORACLE_MOD["one_file_identity_judge"](
+                    self.celldir(Path(raw), short_shape=("profile", "s1")))
+
+
 if __name__ == "__main__":
     unittest.main()

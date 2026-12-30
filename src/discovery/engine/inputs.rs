@@ -85,6 +85,7 @@ impl CaptureInputs {
     }
 
     /// The pin gaps of staged files that could not be hooked, once each.
+    #[cfg(test)]
     pub(in crate::discovery::engine) fn staged_skips(&self) -> &[Skipped] {
         &self.staged_skips
     }
@@ -202,7 +203,10 @@ impl CaptureInputs {
     }
 
     /// Takes the pin gaps of this staged file; its hooks arrived.
-    pub(in crate::discovery::engine) fn take_staged_skips_for(&mut self, subject: &str) -> Vec<Skipped> {
+    pub(in crate::discovery::engine) fn take_staged_skips_for(
+        &mut self,
+        subject: &str,
+    ) -> Vec<Skipped> {
         let mut taken = Vec::new();
         self.staged_skips.retain(|skip| {
             if skip.subject == subject {

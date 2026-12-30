@@ -229,26 +229,27 @@ class DiscoveryFlow(unittest.TestCase):
         # derived from decoded publications, independently of absolute PCs.
         cases = [
             ('count-pointer', 'interface_list_return',
-             ('r3 = *(u64 *)(r10 - 0x30)', 'r0 = *(u64 *)(r10 - 0x38)'),
+             ('r3 = *(u64 *)(r10 - 0x30)', 'r4 = *(u64 *)(r10 - 0x50)'),
              0, 'r3 = *(u64 *)(r10 - 0x38)'),
             ('count32-width', 'interface_list_return',
-             ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r0', 'call 0x70'), 0, 'r2 = 0x8'),
+             ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r7', 'r7 = r4', 'call 0x70'),
+             0, 'r2 = 0x8'),
             ('count64-width', 'interface_list_return',
              ('r2 = 0x8', 'call 0x70'), 0, 'r2 = 0x4'),
             ('count64-result-width', 'interface_list_return',
-             ('r1 = *(u64 *)(r10 - 0x58)', 'r5 = r8', 'r8 = r9'),
+             ('r1 = *(u64 *)(r10 - 0x58)', 'r5 = *(u64 *)(r10 - 0x80)'),
              0, 'w1 = *(u32 *)(r10 - 0x58)'),
             ('count64-failure-edge', 'interface_list_return',
              ('r2 = 0x8', 'call 0x70'), 10, '@count-join'),
             ('count32-failure-edge', 'interface_list_return',
-             ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r0', 'call 0x70',
-              'r5 = r8', 'r8 = r9', 'r9 = *(u64 *)(r10 - 0x80)'), 6, '@publish'),
+             ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r7', 'r7 = r4', 'call 0x70',
+              'r5 = r7', 'r7 = *(u64 *)(r10 - 0x80)'), 6, '@publish'),
             ('base-null-edge', 'interface_list_return',
-             ('r1 = *(u64 *)(r10 - 0x58)', 'r5 = r8', 'r8 = r9',
-              'r9 = *(u64 *)(r10 - 0x80)'), 4, '@publish'),
+             ('r9 = *(u64 *)(r10 - 0x38)', 'r7 = *(u64 *)(r10 - 0x48)'),
+             2, '@invert'),
             ('count-zero-edge', 'interface_list_return',
-             ('r1 = *(u64 *)(r10 - 0x58)', 'r5 = r8', 'r8 = r9',
-              'r9 = *(u64 *)(r10 - 0x80)'), 5, '@publish'),
+             ('r1 = *(u64 *)(r10 - 0x58)', 'r5 = *(u64 *)(r10 - 0x80)'),
+             2, '@publish'),
             ('active-count-limit', 'interface_list_return',
              ('r3 = 0x10', 'r3 += -0x1', 'r3 *= r2'), 0, 'r3 = 0x11'),
             ('span-stride', 'interface_list_return', ('r2 = 0xc',), 0, 'r2 = 0x8'),
@@ -264,7 +265,7 @@ class DiscoveryFlow(unittest.TestCase):
              ('*(u64 *)(r10 - 0x58) = r9', 'r2 = 0xffffffff ll'),
              0, '*(u64 *)(r10 - 0x58) = r8'),
             ('publish-count', 'interface_list_return', ('r1 <<= 0x8',), 0, 'r1 <<= 0x10'),
-            ('publish-symbol', 'interface_list_return', ('r5 <<= 0x28',), 0, 'r5 <<= 0x20'),
+            ('publish-symbol', 'interface_list_return', ('r7 <<= 0x28',), 0, 'r7 <<= 0x20'),
             ('worker-packed-source', 'interface_list_worker',
              ('r4 = *(u64 *)(r0 + 0x8)', 'r9 = r4'), 0, 'r4 = *(u64 *)(r0 + 0x0)'),
             ('worker-symbol-width', 'interface_list_worker', ('r9 >>= 0x28',), 0, 'r9 >>= 0x20'),
@@ -286,12 +287,15 @@ class DiscoveryFlow(unittest.TestCase):
                     name, lines = C.function(text, function, 'fixture')
                     site = instruction_site(lines, sequence, offset)
                     if replacement == '@publish':
-                        target = instruction_site(lines, ('r2 = r5', 'r2 &= 0xffffff'))[0]
+                        target = instruction_site(lines, ('r2 = r7', 'r2 &= 0xffffff'))[0]
                         replacement = site[1].split('goto ')[0] + f'goto {target - site[0] - 1:+#x}'
+                    elif replacement == '@invert':
+                        self.assertIn('!=', site[1])
+                        replacement = site[1].replace('!=', '==')
                     elif replacement == '@count-join':
                         self.assertTrue(site[1].startswith('goto '))
                         target = instruction_site(lines, (
-                            'r1 = *(u64 *)(r10 - 0x58)', 'r5 = r8', 'r8 = r9'))[0]
+                            'r1 = *(u64 *)(r10 - 0x58)', 'r5 = *(u64 *)(r10 - 0x80)'))[0]
                         replacement = f'goto {target - site[0] - 1:+#x}'
                     elif replacement == '@classifier':
                         links = C.D.internal_call_targets(C.joined(split, 'uretprobe', '.text'))
@@ -394,15 +398,15 @@ class DiscoveryFlow(unittest.TestCase):
         # Save -0x28 before the masked-index slice, then replace its low word
         # with -0x60 before the later reload used as memset's destination.
         changes = {
-            493: 'r1 = r10',
-            494: 'r1 += -0x28',
-            495: '*(u64 *)(r10 - 0x78) = r1',
-            496: 'r1 = r10',
-            497: 'r1 += -0x60',
-            498: '*(u32 *)(r10 - 0x78) = w1',
-            622: 'r1 = *(u64 *)(r10 - 0x78)',
-            623: 'r2 = 0x0',
-            624: 'r3 = 0x1a',
+            495: 'r1 = r10',
+            496: 'r1 += -0x28',
+            497: '*(u64 *)(r10 - 0x78) = r1',
+            498: 'r1 = r10',
+            499: 'r1 += -0x60',
+            500: '*(u32 *)(r10 - 0x78) = w1',
+            624: 'r1 = *(u64 *)(r10 - 0x78)',
+            625: 'r2 = 0x0',
+            626: 'r3 = 0x1a',
         }
         for variant, elf, disassembly in self.objects:
             text = C.sections(disassembly)
@@ -414,7 +418,7 @@ class DiscoveryFlow(unittest.TestCase):
                 old, new = instruction_change(lines, (pc, ops[pc]), replacement)
                 changed = change_function(changed, 'interface_list_worker', old, new)
             partial_line = next(line for line in changed.splitlines()
-                                if C.D.line_pc(line) == 498 and '*(u32 *)(r10 - 0x78) = w1' in line)
+                                if C.D.line_pc(line) == 500 and '*(u32 *)(r10 - 0x78) = w1' in line)
             with self.subTest(variant=variant, control='no-overwrite'):
                 no_store = change_function(changed, 'interface_list_worker', partial_line,
                                            partial_line.replace('*(u32 *)(r10 - 0x78) = w1', 'r1 = r1'))
@@ -534,7 +538,7 @@ class DiscoveryFlow(unittest.TestCase):
                                      'r3 = 0xfffffffd ll', 'r3 = 0xffffff ll')
             secs = C.sections(marked)
             for function, sequence, offset, replacement in [
-                ('interface_list_return', ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r0', 'call 0x70'),
+                ('interface_list_return', ('r2 = 0x4', '*(u64 *)(r10 - 0x80) = r7', 'r7 = r4', 'call 0x70'),
                  0, 'r2 = 0x8'),
                 ('interface_list_worker', ('r1 = r4', 'r1 &= 0xff', '*(u64 *)(r10 - 0x60) = r1'),
                  2, '*(u64 *)(r10 - 0x60) = r4'),

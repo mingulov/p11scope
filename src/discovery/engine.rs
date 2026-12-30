@@ -48,7 +48,7 @@ use crate::discovery::refresh_queue::{
     AskedBy, RefreshIntake, RefreshQueue, RefreshRequest, RetirementProof, classify_retirement,
 };
 use crate::discovery::scan::{
-    CaptureWorkBudget, HINT_NOT_MAPPED_REASON, IN_ANOTHER_LIBRARY_REASON, LoaderElfFacts,
+    CaptureWorkBudget, HINT_NOT_MAPPED_REASON, LoaderElfFacts,
     LoaderFactsKey, MAPPING_CHANGED_REASON, MAPPINGS_KEPT_CHANGING_REASON, NO_TABLE_FOUND_MARKER,
     ObjectExports, ScanLimits, ScanOutcome, ScanRequest, ScannedEntry, ScannedInterface,
     ScannedModule, ScannedTable, Skipped, decode_exact_table, decode_observed_words,

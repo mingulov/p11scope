@@ -141,7 +141,11 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     assert_eq!(engine.view_table.views.len(), 2);
-    assert!(engine.publish.plan.modules.is_empty());
+    assert!(
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "no provider is mapped yet"
+    );
     let loader_view = engine
         .view_table.views
         .iter()
@@ -167,9 +171,9 @@ fn polling_rescan_upgrades_retained_view_that_gains_a_provider() {
         }
     }
     let upgraded = upgraded.expect("polling finds the gained provider");
-    assert!(
-        upgraded <= 4,
-        "the first reconcile upgrades it: frame {upgraded}"
+    assert_eq!(
+        upgraded, 1,
+        "staged before the first frame: frame {upgraded}"
     );
     assert!(
         engine.turnover.exploratory_dirty.contains(&loader_view),

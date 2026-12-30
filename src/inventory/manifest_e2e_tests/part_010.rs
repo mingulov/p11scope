@@ -39,20 +39,82 @@ fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> 
     keep_workload_on_failure(signer, outcome, "SHORT_TOOLS")
 }
 
+/// The refusals of a call's input that end its program's history, as the
+/// report words them. "slot" is left out: the report gives that word also to a
+/// setup call that ends nothing.
+const HISTORY_ENDING_REFUSALS: [&str; 5] = ["custody", "coverage", "domain", "module", "position"];
+
 /// Calls of known processes that were lost: those of tools, as the signer's
-/// row is whole.
+/// row is whole. A report names them as calls that found no route, as calls
+/// whose input was refused, or as calls past the outcome limit.
 fn calls_lost_while_known(report: &serde_json::Value) -> Result<u64> {
     let gaps = report["gaps"].as_array().context("gaps")?;
-    gaps.iter()
-        .filter(|gap| gap["subject"] == "semantic calls unrouted")
-        .filter_map(|gap| gap["reason"].as_str())
-        .filter(|reason| !reason.ends_with("with 0 bindings"))
-        .map(|reason| {
+    let mut lost = 0;
+    for gap in gaps {
+        let reason = gap["reason"].as_str().unwrap_or_default();
+        let named_first = || {
             let calls = reason.split(' ').next().unwrap_or_default();
             let calls = calls.parse::<u64>();
             calls.with_context(|| format!("lost calls in {reason:?}"))
-        })
-        .sum()
+        };
+        lost += match gap["subject"].as_str() {
+            Some("semantic calls unrouted") if !reason.ends_with("with 0 bindings") => {
+                named_first()?
+            }
+            Some("semantic call outcome capacity") => named_first()?,
+            Some("semantic input refused") if HISTORY_ENDING_REFUSALS.contains(&reason) => {
+                gap["repeats"].as_u64().context("repeats of a refusal")?
+            }
+            _ => 0,
+        };
+    }
+    Ok(lost)
+}
+
+/// Whether key tracking lost nothing but what the report names: each lost
+/// result of an operation needs a lost call of a known process beside it.
+fn every_loss_is_named(tracking_gaps: &[serde_json::Value], lost: u64) -> bool {
+    let own_loss = serde_json::json!("outcome_lost");
+    tracking_gaps.is_empty()
+        || lost > 0 && tracking_gaps.iter().all(|gap| gap["reason"] == own_loss)
+}
+
+#[test]
+fn a_refused_call_of_a_known_process_names_a_lost_result() -> Result<()> {
+    let row = |subject: &str, reason: &str, repeats: u64| {
+        serde_json::json!({ "subject": subject, "reason": reason, "repeats": repeats })
+    };
+    let lost = |rows: Vec<serde_json::Value>| {
+        calls_lost_while_known(&serde_json::json!({ "gaps": rows }))
+    };
+    let slot = row("semantic input refused", "slot", 2);
+    let unrouted = "semantic calls unrouted";
+    let others = "semantic calls unrouted from other callers";
+    let shed = "10823 calls shed without a route (unobserved=10823)";
+    assert_eq!(
+        lost(vec![
+            slot.clone(),
+            row("semantic input refused", "custody", 128),
+            slot.clone(),
+            row(others, shed, 1),
+        ])?,
+        128
+    );
+    assert_eq!(
+        lost(vec![
+            row("semantic call outcome capacity", "7 calls refused at the limit", 1),
+            row(unrouted, "5 calls shed from 2 bindings", 1),
+            row(unrouted, "9 calls shed with 0 bindings", 1),
+            row("semantic input refused", "position", 3),
+        ])?,
+        15
+    );
+    let tracking = [serde_json::json!({ "reason": "outcome_lost", "subject": "model" })];
+    assert!(!every_loss_is_named(&tracking, lost(vec![slot])?));
+    assert!(every_loss_is_named(&tracking, 128));
+    assert!(!every_loss_is_named(&[row("model", "other", 1)], 128));
+    assert!(every_loss_is_named(&[], 0));
+    Ok(())
 }
 
 /// What a run says about the rule, when nothing in it was wrong.
@@ -211,17 +273,18 @@ fn short_tools_run(
     }
     ensure!(
         whole,
-        "the signer's {signed} signatures are not in one key row: {rows:?}; gaps {}",
-        observations["gaps"]
+        "the signer's {signed} signatures are not in one key row: {rows:?}; gaps {}; report gaps {}",
+        observations["gaps"],
+        report["gaps"]
     );
     // A longer tool can be followed already when its calls are lost: its own
     // history ends then, and the report says so. The signer's row is whole.
-    let own_loss = serde_json::json!("outcome_lost");
     let gap_rows = observations["gaps"]["rows"].as_array().context("gap rows")?;
     ensure!(
-        gap_rows.is_empty() || lost > 0 && gap_rows.iter().all(|gap| gap["reason"] == own_loss),
-        "key tracking lost something: {}",
-        observations["gaps"]
+        every_loss_is_named(gap_rows, lost),
+        "key tracking lost something: {}; report gaps {}",
+        observations["gaps"],
+        report["gaps"]
     );
     Ok(match lost {
         0 => ShortTools::NoToolHit,

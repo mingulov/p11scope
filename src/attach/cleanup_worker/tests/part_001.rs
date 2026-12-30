@@ -799,12 +799,13 @@ fn fast_session_detaches_well_under_one_second() {
         DetachOrder,
     );
     let mut out = Vec::new();
-    // The posed clock: the drive naps through it, so a busy machine changes
-    // nothing, and a full-cadence sleep still reads a full second there.
-    let _clock = crate::clock::posed::pose();
-    let start = crate::clock::now();
+    // Real clock on purpose: the drive naps through the posed clock
+    // without waiting, so posed time would count instant naps, not the
+    // wait this test bounds. Ten milliseconds of work against a
+    // 500 ms bound holds anywhere.
+    let start = std::time::Instant::now();
     let exit = drive_cleanup(worker, || false, &mut out, Duration::from_secs(1));
-    let elapsed = crate::clock::elapsed(&start);
+    let elapsed = start.elapsed();
     assert!(matches!(exit, CleanupExit::Completed(_)));
     assert!(
         elapsed < Duration::from_millis(500),

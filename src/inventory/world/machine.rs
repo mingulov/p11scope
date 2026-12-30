@@ -388,8 +388,12 @@ impl Machine {
     }
 
     fn run_of(&self, pid: u32) -> Option<&Run> {
+        self.live_run_of(pid).map(|run| &self.runs[run])
+    }
+
+    fn live_run_of(&self, pid: u32) -> Option<usize> {
         let who = Who(u8::try_from(pid.checked_sub(FIRST_PID)?).ok()?);
-        self.run_for(who).map(|run| &self.runs[run])
+        self.run_for(who)
     }
 
     fn exe(&self, run: &Run) -> ExeIdentity {
@@ -417,7 +421,6 @@ impl Machine {
         };
         let mapped = self.programs.images[self.runs[now].image].mapped;
         let run = &mut self.runs[now];
-        run.seen_unrecorded |= run.unrecorded && now == before;
         let complete = now == before && !self.cut_short.contains(&who);
         for lib in 0..LIBS as usize {
             run.seen[lib] |= mapped[lib] && now == before;
@@ -687,7 +690,11 @@ impl ProcessSource for World {
 
     fn exe_identity(&self, pid: u32) -> Option<ExeIdentity> {
         self.go_on();
-        let machine = self.0.borrow();
+        let mut machine = self.0.borrow_mut();
+        if let Some(run) = machine.live_run_of(pid) {
+            let run = &mut machine.runs[run];
+            run.seen_unrecorded |= run.unrecorded;
+        }
         machine.run_of(pid).map(|run| machine.exe(run))
     }
 

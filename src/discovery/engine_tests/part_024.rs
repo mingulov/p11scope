@@ -390,8 +390,9 @@ fn lifecycle_completed_discovery_agreement_survives_real_child_exit() {
     assert!(engine.expected_target_exit());
     assert!(engine.view_table.views.is_empty());
     assert!(
-        engine.publish.modules.is_empty(),
-        "the live scan view really retired"
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "only the staged file survives the exit"
     );
     // U-14: this fixture is manifest-backed (`discover_before_load` passes
     // `args.manifests`), so its object stays pinned independently of the

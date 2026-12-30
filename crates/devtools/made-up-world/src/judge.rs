@@ -108,8 +108,8 @@ struct Judge<'a> {
     /// Each thing that called has its own power of two, so a number told says
     /// which calls it holds.
     numbered: bool,
-    /// The programs that p11scope saw, and read the counters of, before their
-    /// start was recorded.
+    /// The programs that p11scope saw, and went on to read counters or to end a
+    /// pass, before their start was recorded.
     late: BTreeSet<Name>,
     faults: Vec<Fault>,
 }
@@ -196,7 +196,7 @@ impl<'a> Judge<'a> {
     /// one.
     fn cause(&self, name: Name) -> &'static str {
         if self.late.contains(&name) {
-            "; the counters were read after it was seen, before its start was recorded"
+            "; it was seen, and the run went on, before its start was recorded"
         } else {
             ""
         }
@@ -232,6 +232,18 @@ impl<'a> Judge<'a> {
     }
 
     fn what_is_told(&mut self) {
+        for module in &self.said.modules {
+            if let Some((0, _)) = module.unidentified {
+                let text = format!(
+                    "library {}: calls of unidentified programs are named, and there are none",
+                    module.lib
+                );
+                self.faults.push(Fault {
+                    kind: Kind::WrongVerdict,
+                    text,
+                });
+            }
+        }
         for row in &self.said.rows {
             let Some(name) = row.name else {
                 if row.calls > 0 {

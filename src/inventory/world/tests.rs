@@ -98,11 +98,11 @@ const KNOWN: [(Kind, &[&str]); 11] = [
     // a record that is not there, and the calls before it stand at that program.
     (
         Kind::SomeoneElses,
-        &["the counters were read after it was seen, before its start was recorded"],
+        &["it was seen, and the run went on, before its start was recorded"],
     ),
     (
         Kind::WrongVerdict,
-        &["the counters were read after it was seen, before its start was recorded"],
+        &["it was seen, and the run went on, before its start was recorded"],
     ),
     // Calls of two programs of a process were read before the record that says
     // when the second one started.

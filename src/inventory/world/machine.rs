@@ -61,7 +61,8 @@ struct Run {
     /// seen it.
     unrecorded: bool,
     seen_unrecorded: bool,
-    /// p11scope read the counters while it was seen and not recorded.
+    /// p11scope read the counters or ended a pass while it was seen and not
+    /// recorded.
     counted_unrecorded: bool,
 }
 
@@ -186,6 +187,7 @@ impl World {
             for lib in 0..LIBS as usize {
                 run.passes_since[lib] += u32::from(run.seen[lib]);
             }
+            run.counted_unrecorded |= run.unrecorded && run.seen_unrecorded;
         }
         if machine.course.is_empty() {
             machine.quiet += 1;

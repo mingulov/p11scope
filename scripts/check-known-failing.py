@@ -21,7 +21,8 @@ Known-issue authority is the typed `p11scope/known-issues/v1` block in the
 `## Known limitations in 0.7.2` section of docs/known-limitations.md; it
 also registers the KI entries of every later release section (`## Known
 limitations in 0.7.3`, `## Known limitations in 0.8.1`, `## Known
-limitations in 0.8.2`, `## Known limitations in 0.8.3`), so a new KI cannot
+limitations in 0.8.2`, `## Known limitations in 0.8.3`, `## Known
+limitations in 0.8.4`), so a new KI cannot
 ship unregistered. Any other `## Known limitations in X` section
 fails closed until it is named in the checker. Until
 that section lands, only an empty list is valid; once

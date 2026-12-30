@@ -160,7 +160,7 @@ impl DiscoveryLifecycleFixture {
             ["uncorroborated"]
         );
         assert!(
-            engine.publish.modules.is_empty(),
+            (engine.publish.modules.iter()).all(|module| module.scanned.is_read_from_file()),
             "the child has not mapped the provider"
         );
         engine
@@ -174,6 +174,22 @@ impl DiscoveryLifecycleFixture {
     fn discover_scan_only_before_load(&self) -> Engine {
         let pid = self.child.pid();
         let mut args = system_args(vec![self.provider.clone()], None);
+        args.scope = crate::cli::ScopeArg::Pid(pid);
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
+        let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))
+            .expect("scan-only discovery before dlopen");
+        assert!(
+            (engine.publish.modules.iter()).all(|module| module.scanned.is_read_from_file()),
+            "the child has not mapped the provider"
+        );
+        engine
+    }
+
+    /// U-14 unstaged: the scan-only sibling with no `--module` hint, so
+    /// nothing is staged and a late load keeps its `late_discovery` window.
+    fn discover_scan_only_before_load_unstaged(&self) -> Engine {
+        let pid = self.child.pid();
+        let mut args = system_args(Vec::new(), None);
         args.scope = crate::cli::ScopeArg::Pid(pid);
         let view = ProcessView::open(ProcessViewId::for_test(0), pid).expect("retain the owned generation");
         let engine = Engine::discover(&args, &Scope::Pid(pid), Some(view))

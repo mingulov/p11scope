@@ -80,7 +80,7 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
     use crate::render::PrearmWatchEnd;
 
     let mut fixture = DiscoveryLifecycleFixture::start();
-    let mut engine = fixture.discover_scan_only_before_load();
+    let mut engine = fixture.discover_scan_only_before_load_unstaged();
     // Pin the wall tick quantum: the pins below measure terminal-assembly
     // logic, not scheduler wall time under parallel load.
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);

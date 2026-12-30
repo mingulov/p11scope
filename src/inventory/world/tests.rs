@@ -423,6 +423,344 @@ fn a_call_after_the_end_of_the_counting_is_in_no_row() {
     assert_eq!(kinds(words), []);
 }
 
+/// One missed proof must not cost a program its row for good: the library it
+/// calls is refused for one pass, then back. All calls stay in the row.
+#[test]
+fn a_call_stays_in_its_row_when_its_library_is_refused_for_one_pass() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with the proof missing for two passes.
+#[test]
+fn a_call_stays_in_its_row_when_its_library_is_refused_for_two_passes() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with the proof missing for five passes.
+#[test]
+fn a_call_stays_in_its_row_when_its_library_is_refused_for_five_passes() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// One library of a program is refused; the row of its other library keeps
+/// every call, and the other program that shares it is not touched.
+#[test]
+fn a_call_stays_in_its_row_when_another_library_is_refused_for_one_pass() {
+    let words = "A starts
+                 A loads x
+                 A loads y
+                 B starts
+                 B loads x
+                 p11scope has published
+                 A calls x 3 times
+                 B calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses y
+                 A calls x 1 times
+                 p11scope has published
+                 A calls x 2 times
+                 B calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends
+                 B ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with the proof missing for two passes.
+#[test]
+fn a_call_stays_in_its_row_when_another_library_is_refused_for_two_passes() {
+    let words = "A starts
+                 A loads x
+                 A loads y
+                 B starts
+                 B loads x
+                 p11scope has published
+                 A calls x 3 times
+                 B calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses y
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses y
+                 p11scope has published
+                 A calls x 2 times
+                 B calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends
+                 B ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with the proof missing for five passes.
+#[test]
+fn a_call_stays_in_its_row_when_another_library_is_refused_for_five_passes() {
+    let words = "A starts
+                 A loads x
+                 A loads y
+                 B starts
+                 B loads x
+                 p11scope has published
+                 A calls x 3 times
+                 B calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses y
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses y
+                 p11scope has published
+                 the next look refuses y
+                 p11scope has published
+                 the next look refuses y
+                 p11scope has published
+                 the next look refuses y
+                 p11scope has published
+                 A calls x 2 times
+                 B calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends
+                 B ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// One pass does not read the program at all; the next one does again. All
+/// calls stay in the row.
+#[test]
+fn a_call_stays_in_its_row_when_one_pass_does_not_read_its_program() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look misses A
+                 A calls x 1 times
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with two passes not reading the program.
+#[test]
+fn a_call_stays_in_its_row_when_two_passes_do_not_read_its_program() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look misses A
+                 A calls x 1 times
+                 p11scope has published
+                 the next look misses A
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The same with five passes not reading the program.
+#[test]
+fn a_call_stays_in_its_row_when_five_passes_do_not_read_its_program() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look misses A
+                 A calls x 1 times
+                 p11scope has published
+                 the next look misses A
+                 p11scope has published
+                 the next look misses A
+                 p11scope has published
+                 the next look misses A
+                 p11scope has published
+                 the next look misses A
+                 p11scope has published
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The program runs another one while its proof is missing: what was held is
+/// given up with its number, and every call is told exactly once.
+#[test]
+fn calls_held_over_an_exec_are_told_once() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 A becomes another program
+                 A loads x
+                 A calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The program ends while its proof is missing: what was held is given up
+/// with its number, and every call is told exactly once.
+#[test]
+fn calls_held_when_the_program_ends_are_told_once() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 A ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// A fork while the proof is missing: parent and child keep every call in
+/// their own rows once the proof is back.
+#[test]
+fn calls_held_over_a_fork_stay_in_their_rows() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 A forks C
+                 C calls x 1 times
+                 the next look refuses x
+                 p11scope has published
+                 p11scope has published
+                 A calls x 2 times
+                 C calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends
+                 C ends";
+    assert_eq!(kinds(words), []);
+}
+
+/// The capture ends while the proof is missing: what was held is given up in
+/// one numbered gap, and every call is told exactly once.
+#[test]
+fn calls_held_when_the_capture_ends_are_told_once() {
+    let words = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look refuses x
+                 A calls x 1 times
+                 p11scope has published
+                 the next look refuses x
+                 p11scope has published
+                 the user stops p11scope";
+    assert_eq!(kinds(words), [Kind::TakenBack]);
+}
+
+/// Two programs share one library; only one of them is doubted. The other
+/// one's row stays right at every pass.
+#[test]
+fn a_doubted_program_costs_no_other_program_its_row() {
+    let words = "A starts
+                 A loads x
+                 B starts
+                 B loads x
+                 p11scope has published
+                 A calls x 3 times
+                 B calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 the next look at A is cut short
+                 A calls x 1 times
+                 p11scope has published
+                 the next look at A is cut short
+                 p11scope has published
+                 A calls x 2 times
+                 B calls x 2 times
+                 p11scope has published
+                 p11scope has published
+                 A ends
+                 B ends";
+    assert_eq!(kinds(words), []);
+}
+
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {

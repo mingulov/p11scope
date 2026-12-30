@@ -14,7 +14,7 @@ use crate::discovery::inventory_attach_set::tests as fx;
 use crate::inspect_system::{
     AdmissionRecord, AdmissionSummary, Catalog, CatalogLowering, CatalogObject, CompleteMemberScan,
     MemberGeneration, MemberStatus, MemberWorkDisposition, Observation, ObservationEvidence,
-    ProcessRecord,
+    PidGap, ProcessRecord,
 };
 use crate::inventory::*;
 use crate::inventory_diagnostics::{
@@ -424,6 +424,25 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
     let read = sights.iter();
     let read = read.filter(|sight| matches!(sight.found, Found::Maps { .. }));
     let read = read.count();
+    // A refused file leaves the member gap the real doubt leaves: the users
+    // lose their scans above, and the gap says which file was refused.
+    let skipped = sights.iter().flat_map(|sight| {
+        let Found::Maps { refused, .. } = &sight.found else {
+            return Vec::new();
+        };
+        refused
+            .iter()
+            .enumerate()
+            .filter(|(_, refused)| **refused)
+            .map(|(lib, _)| PidGap {
+                pid: Some(sight.pid),
+                subject: files.path(lib).to_str().expect("a plain path").to_string(),
+                reason: p11scope_providers::FileRefusal::StillChanging.text().into(),
+                generic: false,
+                repeats: 1,
+            })
+            .collect()
+    });
     Catalog {
         collection_start_ns: Some(began_ns),
         collection_end_ns: Some(now_ns()),
@@ -457,7 +476,7 @@ fn catalog(files: &Files, policy: AdmissionPolicy, began_ns: u64, sights: &[Sigh
             unresolved: 0,
         },
         admission_scope: crate::plan::AdmissionScope::Shared,
-        skipped: Vec::new(),
+        skipped: skipped.collect(),
         notes: Vec::new(),
         explanation: None,
         excluded: Vec::new(),

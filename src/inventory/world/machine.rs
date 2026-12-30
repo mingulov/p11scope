@@ -87,6 +87,8 @@ struct Machine {
     room: Option<usize>,
     missed: BTreeSet<Who>,
     cut_short: BTreeSet<Who>,
+    /// The libraries the next look refuses.
+    refused: BTreeSet<usize>,
     tickets: u64,
     /// How many times something has called.
     calls_made: u32,
@@ -113,10 +115,12 @@ pub(super) struct Sight {
 
 pub(super) enum Found {
     /// The libraries it maps. `complete_ns` is when the look ended, if it saw
-    /// all of one and the same program.
+    /// all of one and the same program. `refused` names the mapped libraries
+    /// the look refused: their users lose the proof for this pass.
     Maps {
         mapped: [bool; LIBS as usize],
         complete_ns: Option<u64>,
+        refused: [bool; LIBS as usize],
     },
     NotReached,
     Ended,
@@ -209,6 +213,7 @@ impl World {
         let mut machine = self.0.borrow_mut();
         machine.missed.clear();
         machine.cut_short.clear();
+        machine.refused.clear();
         sights
     }
 
@@ -421,7 +426,10 @@ impl Machine {
         };
         let mapped = self.programs.images[self.runs[now].image].mapped;
         let run = &mut self.runs[now];
-        let complete = now == before && !self.cut_short.contains(&who);
+        // A refused file takes the proof from the programs that use it, the
+        // way `DoubtedPrograms::withdraw_scans` does; the mappings stay shown.
+        let refused = std::array::from_fn(|lib| mapped[lib] && self.refused.contains(&lib));
+        let complete = now == before && !self.cut_short.contains(&who) && !refused.contains(&true);
         for lib in 0..LIBS as usize {
             run.seen[lib] |= mapped[lib] && now == before;
             run.looked_after[lib] |= mapped[lib] && now == before;
@@ -429,6 +437,7 @@ impl Machine {
         Found::Maps {
             mapped,
             complete_ns: complete.then_some(0),
+            refused,
         }
     }
 
@@ -439,6 +448,9 @@ impl Machine {
             }
             Event::CutShort(who) => {
                 self.cut_short.insert(who);
+            }
+            Event::Refuses(lib) => {
+                self.refused.insert(usize::from(lib.0));
             }
             Event::Lost => self.lose_next = true,
             Event::Late => self.late = true,

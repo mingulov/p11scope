@@ -58,6 +58,9 @@ pub enum Event {
     Unloads(Who, Lib),
     /// The next look at the programs does not get to this one.
     Missed(Who),
+    /// The next look refuses this library file: the programs that map it
+    /// lose the proof that they were read completely, for that pass only.
+    Refuses(Lib),
     /// The next look at this program does not come to its end.
     CutShort(Who),
     /// The kernel has no room for the next record.
@@ -135,6 +138,7 @@ impl fmt::Display for Event {
             Self::Forks(who, child) => write!(out, "{who} forks {child}"),
             Self::Unloads(who, lib) => write!(out, "{who} unloads {lib}"),
             Self::Missed(who) => write!(out, "the next look misses {who}"),
+            Self::Refuses(lib) => write!(out, "the next look refuses {lib}"),
             Self::CutShort(who) => write!(out, "the next look at {who} is cut short"),
             Self::Lost => write!(out, "the next record is lost"),
             Self::Late => write!(out, "the next records come late"),
@@ -188,6 +192,7 @@ fn event(line: &str) -> Event {
         ["the", "next", "records", "come", "late"] => Event::Late,
         ["the", "next", "look", "at", one, "is", "cut", "short"] => Event::CutShort(who(one)),
         ["the", "next", "look", "misses", one] => Event::Missed(who(one)),
+        ["the", "next", "look", "refuses", file] => Event::Refuses(lib(file)),
         ["the", "user", "stops", "p11scope"] => Event::Stop,
         ["p11scope", "has", "room", "for", programs, "programs"] => {
             Event::Room(usize::try_from(number(programs)).expect("a small number"))
@@ -265,6 +270,7 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
         3 => (who(), lib()).prop_map(|(who, lib)| Event::Unloads(who, lib)),
         5 => who().prop_map(Event::Missed),
         3 => who().prop_map(Event::CutShort),
+        1 => lib().prop_map(Event::Refuses),
         3 => time.prop_map(Event::GoesBy),
         3 => Just(Event::Late),
         1 => Just(Event::Lost),
@@ -371,7 +377,7 @@ mod tests {
     #[test]
     fn a_course_is_the_same_as_its_text() {
         let words = "A starts\nA loads x\nB starts\nA calls x 3 times\np11scope has published\n\
-                     A forks C\nthe next look misses C\nC becomes another program\nA unloads x\n\
+                     A forks C\nthe next look misses C\nthe next look refuses x\nC becomes another program\nA unloads x\n\
                      the next record is lost\nB starts itself anew\n200 ms go by\nB ends\n\
                      A enters x\nA thread 2 enters x\nA returns\nA thread 2 jumps out\n\
                      A opens a session in x\nA closes session 1 in x\nA makes a key in x\n\
@@ -414,7 +420,7 @@ mod tests {
         }
         assert!(short);
         // All the events that there are.
-        assert_eq!(kinds.len(), 24);
+        assert_eq!(kinds.len(), 25);
     }
 
     #[test]

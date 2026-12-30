@@ -3,7 +3,7 @@
 //! split-from: src/plan.rs
 
 use super::*;
-use p11scope_file_functions::{GetterKind, OLD_FIELDS, getter_kind, table_shape};
+use p11scope_file_functions::{GetterKind, OLD_FIELDS, getter_kind, standard_name_of, table_shape};
 
 /// Mislabel guard: an unlinked heuristic table's ordinal label is a positional
 /// guess — its slots are named `unknown`, never e.g. `C_Sign`. Only
@@ -405,6 +405,40 @@ pub(super) fn lower_scanned_with(
             subject: presented_name(authorized, &skip.subject).to_string(),
             reason: skip.reason.clone(),
         }));
+    }
+    // Decision 154: a function is its name with every place. An export of
+    // a standard non-getter name at an offset no table entry targets is
+    // another place of the same function (OpenSC `C_GetInfo`): hook it too,
+    // count-only, under the export's own spelling. The export is an
+    // executable definition from the pin's proof lists, like a pre-arm
+    // target. Getters keep their own coverage (pre-arm pieces when the
+    // file is staged, count-only seeds when it is scanned).
+    let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
+    for (name, file_offset) in module.exports.iter() {
+        if getter_kind(name).is_some() || standard_name_of(name).is_none() {
+            continue;
+        }
+        if !targeted.insert(*file_offset) {
+            continue;
+        }
+        entries_seen += 1;
+        targets.push(Target {
+            name: name.as_str(),
+            object: module.object,
+            object_path: scanned.path.as_str(),
+            file_offset: *file_offset,
+            fork_safe: false,
+            semantic_authorized: false,
+            standard_layout_evidence: None,
+            name_authorized: true,
+            unproven: None,
+            table: None,
+            ordinal: standard_ordinal(name).map(|ordinal| SlotOrdinal {
+                table_file_offset: None,
+                ordinal,
+            }),
+            aliases: exports.aliases_at(name, *file_offset),
+        });
     }
     Discovered {
         object: module.object,

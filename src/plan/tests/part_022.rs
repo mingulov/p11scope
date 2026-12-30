@@ -388,13 +388,15 @@ fn a_guess_into_another_file_beside_a_proven_table_is_named_and_not_attached() {
     let plan = build_from_reconciled_modules(std::slice::from_ref(&module));
     assert!(plan.slots.iter().all(|slot| slot.object == own));
     assert_eq!((plan.slots.len(), named_guesses(&plan)), (68, 1));
-    // Alone, the same table is all there is to go by.
+    // Alone, the exports are still proven places to go by (decision 154):
+    // the untied foreign guess is named and trimmed, the 67 non-getter
+    // exports stay hooked.
     let mut alone = module;
     alone.scanned.tables.remove(0);
     alone.entry_objects.remove(0);
     alone.forward_verified.remove(0);
     let plan = build_from_reconciled_modules(&[alone]);
-    assert_eq!((plan.slots.len(), named_guesses(&plan)), (68, 0));
+    assert_eq!((plan.slots.len(), named_guesses(&plan)), (67, 1));
 }
 
 #[test]

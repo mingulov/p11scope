@@ -624,8 +624,8 @@ fn getter_export_table_with_unpinned_nonnull_stays_count_only() {
     let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
     assert_eq!(
         plan.slots.len(),
-        91,
-        "the usable observations remain available"
+        92,
+        "the usable observations remain available, with the unpinned entry's export place"
     );
     assert_plan_count_only(&plan, "getter-export table with an unpinned non-NULL entry");
 }

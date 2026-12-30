@@ -136,6 +136,47 @@ fn sole_scan_semantic(module: &ReconciledModule) -> bool {
     !plan.slots.is_empty() && plan.slots.iter().all(|slot| slot.semantic_authorized)
 }
 
+/// Decision 154: the export of a standard name at another offset than
+/// the table's entry is another place of the same function: both are
+/// hooked, and the export's own name is known there.
+#[test]
+fn an_export_at_another_offset_than_the_table_entry_is_hooked_too() {
+    let mut module = sole_complete_module();
+    let moved = module
+        .exports
+        .iter()
+        .position(|(name, _)| name == "C_Sign")
+        .expect("C_Sign export");
+    let entry_offset = module.scanned.tables[0]
+        .entries
+        .iter()
+        .find(|entry| entry.name == "C_Sign")
+        .expect("C_Sign entry")
+        .file_offset;
+    let mut exports = module.exports.to_vec();
+    exports[moved].1 = 0x9000;
+    module.exports = std::sync::Arc::from(exports);
+    let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
+    let at = |offset: u64| {
+        plan.slots
+            .iter()
+            .find(|slot| slot.file_offset == offset)
+            .unwrap_or_else(|| {
+                panic!(
+                    "slot at {offset:#x}: {:?}",
+                    plan.slots
+                        .iter()
+                        .map(|slot| slot.file_offset)
+                        .collect::<Vec<_>>()
+                )
+            })
+    };
+    at(entry_offset);
+    let placed = at(0x9000);
+    assert_eq!(placed.names, vec!["C_Sign".to_string()]);
+    assert!(!placed.semantic_authorized);
+}
+
 #[test]
 fn sole_complete_single_full_table_mints_scan_semantics() {
     let module = sole_complete_module();
@@ -240,7 +281,9 @@ fn stale_supported_nonstandard_table_stays_count_only() {
     module.entry_objects[0].pop();
     assert_eq!(module.scanned.tables[0].decoded_slot_count(), 67);
     let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
-    assert_eq!(plan.slots.len(), 67);
+    // Decision 154: the dropped entry's export is another place of the same
+    // function, so it stays hooked beside the 67 table rows.
+    assert_eq!(plan.slots.len(), 68);
     assert!(
         plan.slots.iter().all(|slot| !slot.semantic_authorized
             && slot.semantics == p11scope_ebpf_common::SlotSemantics::COUNT_ONLY),

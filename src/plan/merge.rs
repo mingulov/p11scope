@@ -634,11 +634,14 @@ pub(super) fn merge(
             for target in &module.targets {
                 if let Some(admit) = admitted_instance.get(piece).and_then(|slot| slot.as_ref()) {
                     // Spilled heuristic tables are evidence, never slots. A
-                    // scan target naming no admitted table fails closed.
+                    // scan target naming no admitted table fails closed. A
+                    // scan target naming no table at all is an export place
+                    // (decision 154): a proven definition, not table
+                    // evidence, so it is admitted like a manifest target.
                     let admitted_table = target
                         .table
-                        .and_then(|index| admit.get(index).copied())
-                        .unwrap_or(false);
+                        .map(|index| admit.get(index).copied().unwrap_or(false))
+                        .unwrap_or(true);
                     if !admitted_table {
                         continue;
                     }

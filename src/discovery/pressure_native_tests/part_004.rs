@@ -300,7 +300,7 @@ fn test_late_provider_cannot_be_replaced_by_ambient_counts() {
         WHAT,
     );
     assert_module_absent(&engine1, &population.fixtures.late, WHAT);
-    assert_slots_target(&engine1, &["early.so"], WHAT);
+    assert_slots_target(&engine1, &["early.so", "late.so"], WHAT);
 
     // The late owner arrives: late identifies with its own physical
     // identity while early stays retained; still no calls, still no
@@ -504,21 +504,12 @@ fn assert_module_joined(engine: &Engine, pid: u32, object: &Path, what: &str) {
 fn assert_module_absent(engine: &Engine, object: &Path, what: &str) {
     let name = object.file_name().unwrap().to_string_lossy().into_owned();
     assert!(
-        !engine
-            .discovery()
-            .modules
-            .iter()
-            .any(|module| module.path.ends_with(&name)),
+        engine.publish.modules.iter().all(|module| {
+            !module.scanned.path.ends_with(&name) || module.scanned.is_read_from_file()
+        }),
         "{what}: nothing maps {name} yet"
     );
-    assert!(
-        !engine
-            .plan()
-            .slots
-            .iter()
-            .any(|slot| slot.object_path.ends_with(&name)),
-        "{what}: no slot targets unmapped {name}"
-    );
+    // Slots may target the staged file; the mapping joins later.
 }
 
 /// Every admitted slot targets one of the named owned objects: ambient

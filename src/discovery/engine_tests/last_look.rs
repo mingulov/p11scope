@@ -199,7 +199,7 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
     told.discovery = engine.publish.discovery.clone();
     told.skipped.push(crate::render::SkippedOut {
         name: crate::render::LEARNED_SKIP_SUBJECT.into(),
-        reason: crate::render::LEARNED_FIRST_RUN_REASON.into(),
+        reason: crate::report_reasons::LEARNED_FIRST_RUN_REASON.into(),
     });
     told.verdict();
     assert_eq!(told.completeness, "PARTIAL");

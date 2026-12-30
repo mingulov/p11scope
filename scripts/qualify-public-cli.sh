@@ -753,8 +753,9 @@ one_file_cell() {
 # and inventory watch all shapes at once in one cgroup and attribute by
 # pid/caller. The three run shapes run beside each other, then the three
 # paired shapes beside each other, then the shared pair alone; each S1
-# dance gets its own two views over the shared lower file, and the S1
-# programs are released after the fast ones (overlay files arm late).
+# dance gets its own two views over the shared lower file. The S1
+# dances wait two seconds after the observers are up (overlay files
+# arm late) before any program runs.
 # Every ledgered call must be in the rows. Guest-only: the scene mounts
 # overlays, btrfs and binds, which never happens on a host.
 one_file_identity_cell() {
@@ -1062,17 +1063,16 @@ PY
     || { result "$cell" 0 'shared prog d failed' failed; return 1; }; pd=$STARTED
   ofi_start all-f "$S3/src/lib.so" 12 5000 "$top/all.gf" "$top/trace.f.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog f failed' failed; return 1; }; pf=$STARTED
-  ( exec "$P" trace --cgroup "$CGSH" --duration 8 -o "$tout" ) \
+  ( exec "$P" trace --cgroup "$CGSH" --duration 15 -o "$tout" ) \
     > "$cell.trace.stdout" 2> "$cell.trace.stderr" & tr=$!; register "$tr" || true
-  ( exec "$P" inventory --cgroup "$CGSH" --duration 8 -o "$iout" ) \
+  ( exec "$P" inventory --cgroup "$CGSH" --duration 15 -o "$iout" ) \
     > "$cell.inventory.stdout" 2> "$cell.inventory.stderr" & iv=$!; register "$iv" || true
   observer_gate trace "$cell.trace.stderr" "$tr" || { result "$cell" 0 'trace not ready' failed; return 1; }
   observer_gate inventory "$cell.inventory.stderr" "$iv" || { result "$cell" 0 'inventory not ready' failed; return 1; }
-  # The fast programs first; the S1 pair two seconds later, when the
-  # overlay files have had time to arm.
-  touch "$top/all.gc" "$top/all.ge" "$top/all.gd" "$top/all.gf"
+  # The overlay files arm late: two seconds pass before any program
+  # runs, and the window is long enough to confirm all six after that.
   sleep 2
-  touch "$top/all.ga" "$top/all.gb"
+  touch "$top/all.ga" "$top/all.gb" "$top/all.gc" "$top/all.ge" "$top/all.gd" "$top/all.gf"
   sleep 1; cp -- "$S1/v2.so" "$S1S/ma/lib.so" || { result "$cell" 0 'shared copy-up failed' failed; return 1; }
   ofi_ledger "$top/trace.a.wl" "$pa" shared.a \
     || { result "$cell" 0 'shared ledger a missing' failed; return 1; }

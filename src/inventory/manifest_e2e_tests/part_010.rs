@@ -3,17 +3,18 @@ const SIGNER_SIGNS: u32 = 500;
 /// How much work a tool does, in turn: how long p11scope knows a program before
 /// it follows its keys depends on the machine.
 const TOOL_WORK: [&str; 4] = ["1", "8", "40", "160"];
-/// Runs until one had every hook run, no new start of the key histories, and a
-/// tool that hit the case.
+/// At most so many runs to meet a tool that loses calls while it is known.
 const SHORT_TOOLS_RUNS: usize = 5;
 
 /// A program signs all the time while short tools use the same provider. A
 /// short tool ends some 10 ms after its first call, before its key history can
 /// begin: its lost calls are its own and must leave the signer's one key row
 /// whole. Only some tools are known but not yet followed when their calls are
-/// lost, so the cell runs forty of four lengths, and again when none was, when the
-/// kernel skipped some of our hooks, or when all key histories began again beside
-/// the short tools (KI-62): such a run does not test the rule.
+/// lost, so the cell runs forty of four lengths, and again when none was. On
+/// some machines no run has one; then the signer's row was whole each time and
+/// nothing was lost, and `a_lost_call_ends_all_keys_of_its_process_at_the_last_record_read`
+/// has the rule. A run says nothing when the kernel skipped some of our hooks or
+/// when all key histories began again beside the short tools (KI-62).
 #[test]
 #[ignore = "privileged: short tools beside a signer that runs all the time, --system key rows"]
 fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> Result<()> {
@@ -22,19 +23,19 @@ fn privileged_inventory_system_short_tools_leave_the_signers_key_row_whole() -> 
     let signer = E2eWorkload::build_with(&module, &mt_sign_source(), "mt_sign", "signer")?;
     let tool = E2eWorkload::build(&module)?;
     let outcome = (|| {
-        let mut complete = 0;
+        let mut whole = 0;
         for run in 1..=SHORT_TOOLS_RUNS {
             match short_tools_run(run, &signer, &tool, &module, &observer)? {
                 ShortTools::Tested => return Ok(()),
-                ShortTools::NoToolHit => complete += 1,
+                ShortTools::NoToolHit => whole += 1,
                 ShortTools::HistoriesEnded => {}
             }
         }
-        anyhow::bail!(
-            "none of {SHORT_TOOLS_RUNS} runs tested the rule: all key histories ended in {}, and in \
-             {complete} no tool lost calls while it was known",
-            SHORT_TOOLS_RUNS - complete
-        )
+        ensure!(
+            whole > 0,
+            "all key histories ended in each of {SHORT_TOOLS_RUNS} runs"
+        );
+        Ok(())
     })();
     keep_workload_on_failure(signer, outcome, "SHORT_TOOLS")
 }

@@ -135,18 +135,26 @@ impl InventoryAttachSet {
         };
         let mut wanted: BTreeMap<AttachModuleKey, BTreeSet<(PinnedObjectId, u64)>> =
             BTreeMap::new();
+        let mut reported: BTreeMap<AttachModuleKey, bool> = BTreeMap::new();
         for (module, key) in keyed() {
             let of_file = demand.remove(&module.object).unwrap_or_default();
+            let was = pins.was_reported(module.object);
+            reported
+                .entry(key.clone())
+                .and_modify(|it| *it |= was)
+                .or_insert(was);
             wanted.entry(key).or_default().extend(of_file);
         }
         for (module, key) in keyed() {
-            let Some(wanted) = &wanted.remove(&key) else {
+            let (Some(wanted), Some(reported)) = (wanted.remove(&key), reported.remove(&key))
+            else {
                 continue;
             };
             let verdict = self.admit(
                 &key,
                 &module.path,
-                wanted,
+                &wanted,
+                reported,
                 &slot_names,
                 &mut resolved,
                 pins,
@@ -245,6 +253,7 @@ impl InventoryAttachSet {
         key: &AttachModuleKey,
         path: &str,
         wanted: &BTreeSet<(PinnedObjectId, u64)>,
+        reported: bool,
         slot_names: &BTreeMap<(PinnedObjectId, u64), Vec<String>>,
         resolved: &mut BTreeMap<PinnedObjectId, Resolution>,
         pins: &PinnedObjects,
@@ -368,7 +377,7 @@ impl InventoryAttachSet {
         else {
             let endpoints = kept + fresh.len();
             let members = self.members_of(key, wanted, resolved);
-            self.record_module(key, endpoints, members);
+            self.record_module(key, endpoints, members, reported);
             self.keep_named(key, path);
             return AttachVerdict::Admitted {
                 endpoints,
@@ -379,7 +388,7 @@ impl InventoryAttachSet {
         // before: `kept` alone can count targets another module added.
         let verdict = if kept > 0 && self.modules.contains_key(key) {
             let members = self.members_of(key, wanted, resolved);
-            self.record_module(key, kept, members);
+            self.record_module(key, kept, members, reported);
             self.keep_named(key, path);
             // The plan's growth-omission prefix, so
             // `plan::growth_omitted_count` reads the omitted count.

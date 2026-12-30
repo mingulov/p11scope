@@ -186,6 +186,22 @@ fn key_for(pins: &PinnedObjects, sha256: &str) -> AttachModuleKey {
     super::module_key(pins, id).unwrap()
 }
 
+/// `path` held with no scan rendering yet: a zero raw maps key, so the pin
+/// reads held-only (`was_reported` false) while its identity triple stays the
+/// file's own, exactly as the later scan pass pins it.
+pub(crate) fn held_pins(path: &Path, sha256: &str) -> PinnedObjects {
+    let key = ObjectKey {
+        device: Device { major: 0, minor: 0 },
+        inode: 0,
+    };
+    let mut pins = PinnedObjects::empty();
+    assert!(
+        pins.absorb(real_scan_pin(path, Some(key), 1, sha256))
+            .is_empty()
+    );
+    pins
+}
+
 /// `path` pinned under another raw maps key and mount: a container view.
 fn view_pins(path: &Path, minor: u64, mount_id: u64, sha256: &str) -> PinnedObjects {
     let inode = std::fs::metadata(path).map(|metadata| {

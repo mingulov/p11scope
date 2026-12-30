@@ -85,6 +85,10 @@ const MEMBERSHIP_FACTOR: usize = 4;
 pub(super) struct ModuleRecord {
     pub(super) endpoints: usize,
     members: Option<Vec<EndpointId>>,
+    /// Whether a scan mapped the object under a rendering yet: false while
+    /// the module is held only, true from the first admission that reports
+    /// it. The witness and count paths admit the membership only then.
+    reported: bool,
 }
 
 /// The read side the capture facade (Task 6 C3) attaches through. Until it
@@ -208,23 +212,26 @@ impl InventoryAttachSet {
         self.modules.get(module).map(|record| record.endpoints)
     }
 
-    /// The stored key of a registry module: the set files one object under
-    /// its scan-mapped key once a scan reports it, beside the held-only key
-    /// of earlier passes. Both name one file; the mapped key's membership
-    /// is the one witness and count paths admit, so it wins.
+    /// The stored key of a registry module: identity plus digest, one entry
+    /// for one file whether held or reported.
     pub(crate) fn stored_module_key(
         &self,
         identity: crate::discovery::identity::KernelFileIdentity,
         sha256: &str,
     ) -> Option<AttachModuleKey> {
-        [true, false].iter().find_map(|reported| {
-            let key = AttachModuleKey {
-                identity,
-                sha256: sha256.to_string(),
-                reported: *reported,
-            };
-            self.modules.contains_key(&key).then_some(key)
-        })
+        let key = AttachModuleKey {
+            identity,
+            sha256: sha256.to_string(),
+        };
+        self.modules.contains_key(&key).then_some(key)
+    }
+
+    /// Whether the stored module was reported by a scan yet (see
+    /// [`ModuleRecord`]): the witness admits only reported memberships.
+    pub(crate) fn module_reported(&self, module: &AttachModuleKey) -> bool {
+        self.modules
+            .get(module)
+            .is_some_and(|record| record.reported)
     }
 
     /// The admitted modules whose recorded membership holds `endpoint`
@@ -323,6 +330,7 @@ impl InventoryAttachSet {
         key: &AttachModuleKey,
         endpoints: usize,
         members: Vec<EndpointId>,
+        reported: bool,
     ) {
         for member in &members {
             let hint = &mut self.drain_hint[member.0 as usize];
@@ -341,11 +349,12 @@ impl InventoryAttachSet {
         let bound = self.limit().saturating_mul(MEMBERSHIP_FACTOR);
         let others = self.memberships - leaving.len();
         let members = (others + members.len() <= bound).then_some(members);
-        if self
-            .modules
-            .get(key)
-            .is_none_or(|previous| previous.endpoints != endpoints || previous.members != members)
-        {
+        let reported = self.modules.get(key).is_some_and(|it| it.reported) || reported;
+        if self.modules.get(key).is_none_or(|previous| {
+            previous.endpoints != endpoints
+                || previous.members != members
+                || previous.reported != reported
+        }) {
             self.invalidate_count_memberships();
         }
         self.memberships = others + members.as_ref().map_or(0, Vec::len);
@@ -372,7 +381,13 @@ impl InventoryAttachSet {
                 .or_default()
                 .insert(key.clone());
         }
-        self.modules
-            .insert(key.clone(), ModuleRecord { endpoints, members });
+        self.modules.insert(
+            key.clone(),
+            ModuleRecord {
+                endpoints,
+                members,
+                reported,
+            },
+        );
     }
 }

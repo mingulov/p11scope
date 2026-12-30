@@ -529,20 +529,18 @@ impl Scene {
         {
             members.push((pid, start));
         }
-        let (key, sha256, identity, reported) = {
+        let (key, sha256, identity) = {
             let summary = pins.pinned().find(|summary| summary.path == path).unwrap();
             (
                 summary.key,
                 summary.sha256.to_string(),
                 summary.identity,
-                pins.was_reported(summary.id),
             )
         };
         let object = crate::inspect_system::CatalogObject {
             path: path.clone(),
             key,
             identity: Some(identity),
-            reported,
             sha256: Some(sha256),
             build_id: None,
             identity_source: Some("mountinfo"),

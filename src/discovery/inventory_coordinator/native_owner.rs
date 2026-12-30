@@ -365,7 +365,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let attach_key = AttachModuleKey {
                     identity: summary.identity,
                     sha256: sha256.clone(),
-                    reported: pins.was_reported(module.object),
                 };
                 let verdict = verdicts.get(&attach_key);
                 let key = ModuleKey::known(summary.identity, Some(sha256));

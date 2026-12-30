@@ -572,7 +572,6 @@ fn object<'a>(
         path: path.to_string(),
         key: pinned.key,
         identity: Some(pinned.identity),
-        reported: pins.was_reported(pinned.id),
         sha256: Some(pinned.sha256.to_string()),
         build_id: None,
         identity_source: Some("mountinfo"),

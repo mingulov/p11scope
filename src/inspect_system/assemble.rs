@@ -152,9 +152,6 @@ pub(crate) struct CatalogObject {
     /// The owner's identity for a pinned object; `None` for a scanned
     /// finding that earned no pin, which no identity can name.
     pub identity: Option<crate::discovery::identity::KernelFileIdentity>,
-    /// Whether a scan mapped the object (evidence for the attach key,
-    /// never identity); false beside `None` above.
-    pub reported: bool,
     pub sha256: Option<String>,
     pub build_id: Option<String>,
     pub identity_source: Option<&'static str>,
@@ -532,7 +529,6 @@ pub(super) fn assemble(
                     path: inputs[index].scanned.path.clone(),
                     key: inputs[index].scanned.key,
                     identity: None,
-                    reported: false,
                     sha256: None,
                     build_id: None,
                     identity_source: None,
@@ -598,7 +594,6 @@ pub(super) fn assemble(
             path: pin.path.to_string(),
             key: pin.key,
             identity: Some(pin.identity),
-            reported: aggregate.was_reported(object),
             sha256: Some(pin.sha256.to_string()),
             build_id: pin.build_id.map(str::to_string),
             identity_source: Some(pin.identity_source),
@@ -617,7 +612,6 @@ pub(super) fn assemble(
             path: scanned.path.clone(),
             key: scanned.key,
             identity: None,
-            reported: false,
             sha256: None,
             build_id: None,
             identity_source: None,

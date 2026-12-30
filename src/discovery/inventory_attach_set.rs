@@ -214,7 +214,6 @@ fn module_key(pins: &PinnedObjects, object: PinnedObjectId) -> Option<AttachModu
     Some(AttachModuleKey {
         identity: summary.identity,
         sha256: summary.sha256.to_string(),
-        reported: pins.was_reported(object),
     })
 }
 

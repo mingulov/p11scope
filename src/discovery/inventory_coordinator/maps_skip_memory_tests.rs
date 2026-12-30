@@ -409,7 +409,6 @@ fn applied_pass_groups_co_mappers_of_one_object_together() {
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
             8, 1, 1,
         )),
-        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -504,7 +503,6 @@ fn only_admitted_object_mappers_join_the_never_skip_set() {
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
             8, 1, inode,
         )),
-        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -578,7 +576,6 @@ fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
             8, 1, inode,
         )),
-        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -752,7 +749,6 @@ fn provider_object() -> crate::inspect_system::CatalogObject {
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
             8, 1, 1,
         )),
-        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,

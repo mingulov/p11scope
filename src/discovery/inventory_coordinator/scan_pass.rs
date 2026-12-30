@@ -375,7 +375,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let modules: BTreeSet<ModuleKey> = self
             .attach_set
             .modules_with_member(endpoint)
-            .filter(|key| key.reported)
+            .filter(|key| self.attach_set.module_reported(key))
             .map(|key| ModuleKey::known(key.identity, Some(key.sha256.clone())))
             .collect();
         if modules.is_empty() {

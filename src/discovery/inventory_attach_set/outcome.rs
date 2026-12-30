@@ -62,14 +62,13 @@ pub(crate) fn info_kind_for_slot_names(names: &[String]) -> Option<u8> {
 }
 
 /// A module's identity, as the catalog and the caller registry key it:
-/// the owner's identity plus the whole-file digest. `reported` tells a
-/// scan-mapped object from a held-only one (no rendering yet to attach
-/// through); it is evidence, never identity.
+/// the owner's identity plus the whole-file digest. Whether a scan mapped
+/// the object yet is a fact of the set's record, never of the key: one file
+/// is one entry while held and once reported.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AttachModuleKey {
     pub identity: crate::discovery::identity::KernelFileIdentity,
     pub sha256: String,
-    pub reported: bool,
 }
 
 /// The admission verdict the inventory output shows for one module.

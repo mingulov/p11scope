@@ -547,7 +547,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .map(|(identity, sha256)| AttachModuleKey {
                             identity,
                             sha256: sha256.clone(),
-                            reported: object.reported,
                         });
                 let verdict = attach_key.as_ref().and_then(|key| verdicts.get(key));
                 retirement_admission_known &= !observation.double_loaded

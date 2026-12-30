@@ -94,6 +94,8 @@ In 0.8.4 such a call no longer costs the program its rows. What stays:
   already have given the number of a removed key to another one. Keys used until
   shortly after the return can be missing. The same holds when the thread ends
   inside the call.
+  A session or key that was known before and is used again then has two rows:
+  one marked lost, one for the time after.
 - A program that is never without a running call, as a server with many busy
   threads, still gets no key and no session row while that lasts, and rows from
   that time can be missing for good. The key history goes on only at a moment

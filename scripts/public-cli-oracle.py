@@ -2163,10 +2163,8 @@ def one_file_identity_judge(celldir):
     profile and metrics watch each shape alone in its cgroup; trace and
     inventory watch all shapes at once in one cgroup and attribute by
     pid/caller. Every ledgered call of the six loop functions must be in
-    the rows. Before Linux 6.8 inventory cannot read the file from before
-    the change any more (KI-63): there it may leave out the pre-change
-    program's calls iff its report names every one it leaves out. Returns
-    what was counted and which rows of the one-file table each shape proves.
+    the rows, on every kernel. Returns what was counted and which rows
+    of the one-file table each shape proves.
     """
     top = Path(celldir)
     facts = parse(read(top / "facts.json"))
@@ -2229,24 +2227,12 @@ def one_file_identity_judge(celldir):
     for edge in inventory["edges"]:
         pid = by_id[edge["caller"]]
         seen[pid] = seen.get(pid, 0) + ((edge.get("entries") or {}).get("count") or 0)
-    note = ""
     for wl in sorted(top.glob("inventory.*.wl")):
         pid, attempts = one_file_identity_ledger(read(wl), wl.name)
         loop = sum(attempts.values())
         count = seen.get(pid, 0)
-        if old_kernel and wl.name == "inventory.a.wl" and count != loop:
-            left_out = sum(int(left) for gap in inventory["gaps"] for left in
-                           re.findall(r"; up to (\d+) calls made after that",
-                                      gap["reason"]))
-            require(left_out > 0 and count + left_out == loop,
-                    f"inventory pid {pid}: want {loop}, got {count}, "
-                    f"gaps name {left_out}")
-            note = (f"; {count} for the pre-change program: up to Linux 6.7 inventory "
-                    f"cannot read that file after the change (KI-63), and its report "
-                    f"names the {left_out} calls it left out")
-        else:
-            require(loop == count, f"inventory pid {pid}: want {loop}, got {count}")
-    detail.append("inventory exact per caller" + note)
+        require(loop == count, f"inventory pid {pid}: want {loop}, got {count}")
+    detail.append("inventory exact per caller")
     # Which table rows each shape proves, from the recorded facts.
     rows = ["two_overlays_one_lower", "copy_up_of_first"]
     rows.append("overlay_pre68" if old_kernel else "overlay_post68_agree")

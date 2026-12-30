@@ -60,3 +60,8 @@ mod tests;
 mod kernel_promotion_tests;
 #[cfg(test)]
 pub(crate) use self::kernel_promotion_tests::attribute_unselected_with_segment_proof;
+/// R77: an unanswered witness question is asked again in the next pass.
+/// Inline here (not in `confirm_shards_tests.rs`) so the passes below
+/// reach the pass-wide window helper beside the driver fix.
+#[cfg(test)]
+mod witness_retry_tests;

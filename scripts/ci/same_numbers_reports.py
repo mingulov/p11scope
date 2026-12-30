@@ -61,6 +61,11 @@ TRACE_MAPPED_BEFORE = re.compile(
 TRACE_EARLY_CALLS = re.compile(
     r"A program could use this library before all its functions were hooked, "
     r"calls until then are not counted: (.+)\.")
+# trace says at its end which provider files have no manifest.
+TRACE_ATTRIBUTION = re.compile(
+    r"Attribution: \d+ of \d+ mapped provider files? (?:has|have) no manifest "
+    r"\(.+\); (?:counts since probes attached are exact, )?"
+    r"names are unconfirmed\.")
 # The families as metadata_at_use spells them, with the size.
 METADATA_FAMILY = {"aes": "aes", "ec": "ec", "generic": "generic_secret",
                    "rsa": "rsa"}
@@ -234,6 +239,8 @@ def trace_numbers(path, meta, _state, folder):
                 errors[(name, code(rv))] += 1
         elif TRACE_EARLY_CALLS.fullmatch(line):
             early += TRACE_EARLY_CALLS.fullmatch(line)[1].split(", ")
+        elif TRACE_ATTRIBUTION.fullmatch(line):
+            continue
         elif TRACE_MAPPED_BEFORE.fullmatch(line):
             mapped_before += TRACE_MAPPED_BEFORE.fullmatch(line)[1].split(", ")
         elif total:

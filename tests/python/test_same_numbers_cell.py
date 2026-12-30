@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import same_numbers_compare as compare  # noqa: E402
 import same_numbers_run as run  # noqa: E402
 from same_numbers_cells import MATRIX, SETS  # noqa: E402
+import same_numbers_screen as screen  # noqa: E402
+from same_numbers_truth import Damaged  # noqa: E402
 
 MODULE = "/usr/lib/softhsm/libsofthsm2.so"
 CELL = ("softhsm", "plain", "profile-pid")
@@ -221,7 +223,8 @@ def inventory_screen(report, word="complete"):
     ended = sum(m["departed_use"]["entries"]["count"]
                 for m in report["modules"] if m["departed_use"])
     if ended:
-        lines.append(f"x.so: At least {ended} entries observed")
+        lines.append(f"application a (ended) -> module x.so [m0]: At least "
+                     f"{ended} entries observed")
     unbound = sum(m["unbound_use"]["entries"]
                   for m in report["modules"] if m["unbound_use"])
     if unbound:
@@ -449,6 +452,12 @@ class RuleCase(CompareCase):
 
     TRACE = ("softhsm", "plain", "trace-pid")
 
+    def test_trace_attribution_line(self):
+        line = ("Attribution: 2 of 2 mapped provider files have no manifest "
+                "(/s/a.so, /s/b.so); names are unconfirmed.\n")
+        self.cell(trace_report() + line, self.TRACE)
+        self.passed(self.TRACE)
+
     def test_trace_line_not_understood_is_damage(self):
         self.cell(trace_report().replace(
             "CALLER", "something else\nCALLER"), self.TRACE)
@@ -515,6 +524,59 @@ class RuleCase(CompareCase):
         found = self.judge()[1]
         self.assertEqual(found["calls"], 0)
         self.assertFalse([n for n in found if " C_" in n])
+
+
+class RealScreenCase(unittest.TestCase):
+    """Lines as p11scope printed them (the paths shortened)."""
+
+    LINES = (
+        "coverage: partial - 4 gaps, programs ended",
+        "key operations: 8 keys on 1 provider; rev 15 populated; 2 sessions",
+        "  /s/libsofthsm2.so: verify 11 completed, 1 returned an error, "
+        "0 active operations (probably EC 256-bit class: 3) (i0)",
+        "  unknown keys: generate_key_pair 2 completed, 0 returned errors, "
+        "0 active operations (not_appli...)",
+        "application driver [c0 pid 7 incarnation 0] -> module "
+        "/s/libsofthsm2.so [m0]: At least 1393 entries observed (capture "
+        "incomplete); mapped before the watch started",
+        "application driver (ended) -> module /s/libsofthsm2.so [m0]: At "
+        "least 128 entries observed; 1 of 1 mappings predate the watch, "
+        "earlier calls are not counted",
+        "  unidentified use: at least 129 entries observed",
+    )
+
+    def read(self, *lines):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "observer.out"
+            path.write_text("\n".join(lines) + "\n")
+            return screen.inventory_screen(path)
+
+    def test_inventory_lines(self):
+        got = self.read(*self.LINES)
+        self.assertEqual(got["ended entries"], 128)
+        self.assertEqual(got["tallies"][("verify", "failed")], 1)
+        self.assertEqual(got["tallies"][("verify", "completed")], 11)
+        self.assertEqual(got["tallies"][("generate_key_pair", "completed")], 2)
+
+    def test_a_line_that_is_not_understood_is_damage(self):
+        for line in (
+                "  /s/a.so: verify 11 completed, one failed, 0 active x",
+                "application driver (ended) -> module /s/a.so [m0]: some "
+                "entries observed"):
+            with self.assertRaises(Damaged):
+                self.read(*self.LINES, line)
+
+    def test_no_line_about_sessions_means_none(self):
+        lines = ["coverage: partial - calls may be missing",
+                 "0 completed calls; 0 returned errors; 0 entries without "
+                 "an observed return."]
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "observer.out"
+            path.write_text("\n".join(lines) + "\n")
+            self.assertEqual(screen.table_screen(path)["sessions"], (0, 0))
+            path.write_text("\n".join([*lines, "sessions: many"]) + "\n")
+            with self.assertRaises(Damaged):
+                screen.table_screen(path)
 
 
 class EndedProgramCase(CompareCase):

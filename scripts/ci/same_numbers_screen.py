@@ -28,13 +28,19 @@ CHILDREN = re.compile(
     r"report); `run` or `--cgroup` includes them\.")
 # inventory's totals.
 ALL_ENTRIES = re.compile(r"Entries at all providers: (\d+)\..*")
-ENDED_ENTRIES = re.compile(r".*\bAt least (\d+) entries observed.*")
+# Only the lines of ended programs; a line of a listed caller says "At least"
+# too, and its entries are in the report's edges.
+ENDED_ENTRIES = re.compile(
+    r"applications? .+ \(ended[^)]*\) -> module .+: "
+    r"At least (\d+) entries observed\b.*")
+ENDED_REST = re.compile(
+    r"ended programs at \d+ more provider files?: at least (\d+) entries")
 UNIDENTIFIED = re.compile(r"unidentified callers: at least (\d+) calls? .*")
 KEY_HEADER = re.compile(
     r"key operations: (\d+) keys? on \d+ providers?; rev (\d+) (\S+); "
     r"(\d+) sessions?")
 KEY_TALLY = re.compile(
-    r"  .+: (\w+) (\d+) completed, (\d+) returned errors?, "
+    r"  .+: (\w+) (\d+) completed, (\d+) returned (?:an )?errors?, "
     r"(\d+) active \w+(?:;.*| \(.*)?")
 
 
@@ -61,6 +67,10 @@ def children(lines):
     return "yes", int(count) if count else None
 
 
+def unread(line):
+    return Damaged(f"screen line not understood: {line[:120]}")
+
+
 def table_screen(path):
     """The screen of run, metrics and profile."""
     lines = lines_of(path)
@@ -69,7 +79,8 @@ def table_screen(path):
               "failed": collections.Counter(),
               "pending": 0, "reasons": collections.Counter(),
               "mechanisms": collections.Counter(), "summary": None,
-              "sessions": None, "logins": 0}
+              # No line about sessions is printed when there was none.
+              "sessions": (0, 0), "logins": 0}
     table = None
     for line in lines:
         head = line.split()
@@ -86,6 +97,8 @@ def table_screen(path):
             screen["logins"] = sum(
                 map(int, re.findall(r" x(\d+)", match[4] or "")))
             table = None
+        elif line.startswith("sessions: "):
+            raise unread(line)
         elif table == "functions" and (match := FUNCTION.fullmatch(line)):
             screen["functions"][match[1]] += int(match[2])
             screen["failed"][match[1]] += int(match[3])
@@ -113,8 +126,12 @@ def inventory_screen(path):
             screen["all entries"] = int(match[1])
         elif match := UNIDENTIFIED.fullmatch(line):
             screen["unidentified"] = int(match[1])
-        elif match := ENDED_ENTRIES.fullmatch(line):
+        elif match := (ENDED_ENTRIES.fullmatch(line)
+                       or ENDED_REST.fullmatch(line)):
             screen["ended entries"] += int(match[1])
+        elif ("(ended" in line and " -> module " in line
+              or line.startswith("ended programs at ")):
+            raise unread(line)
         elif match := KEY_HEADER.fullmatch(line):
             screen["keys"] = (int(match[1]), int(match[2]), match[3],
                               int(match[4]))
@@ -122,4 +139,7 @@ def inventory_screen(path):
             for column, value in zip(("completed", "failed", "active"),
                                      match.groups()[1:]):
                 screen["tallies"][(match[1], column)] += int(value)
+        elif line.startswith("  ") and " completed, " in line \
+                and " active " in line:
+            raise unread(line)
     return screen

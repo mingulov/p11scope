@@ -34,6 +34,9 @@ const NO_LIBRARY: &str = "native witness for an unknown module";
 /// The gap for counters that were not read to the end.
 const NOT_ALL_READ: &str = "native count refresh loss";
 
+/// The gap for calls of a library by programs that were not identified.
+const UNIDENTIFIED: &str = "used by an unidentified caller image";
+
 const SCOPE: &str = "a made-up world";
 const TICK: Duration = Duration::from_millis(10);
 /// Functions of each library.
@@ -164,6 +167,10 @@ impl Report {
                 .departed_use
                 .as_ref()
                 .is_some_and(|ended| ended.identities_saturated || ended.identities_dropped > 0),
+            unidentified_gap: shown
+                .gaps
+                .iter()
+                .any(|gap| gap.module == Some(module.id) && gap.subject == UNIDENTIFIED),
             unidentified: module.unbound_use.as_ref().map(|unbound| {
                 let reasons = unbound.reasons.keys();
                 (

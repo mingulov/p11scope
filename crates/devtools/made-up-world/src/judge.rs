@@ -233,9 +233,9 @@ impl<'a> Judge<'a> {
 
     fn what_is_told(&mut self) {
         for module in &self.said.modules {
-            if let Some((0, _)) = module.unidentified {
+            if module.unidentified_gap && module.unidentified.is_none() {
                 let text = format!(
-                    "library {}: calls of unidentified programs are named, and there are none",
+                    "library {}: a gap says that unidentified programs used it, and it has none",
                     module.lib
                 );
                 self.faults.push(Fault {

@@ -131,6 +131,8 @@ pub struct Module {
     pub unnamed_ended: bool,
     /// Calls of programs that were not identified, and why.
     pub unidentified: Option<(u64, Vec<String>)>,
+    /// A gap says that unidentified programs used it.
+    pub unidentified_gap: bool,
 }
 
 #[derive(Debug, Clone)]

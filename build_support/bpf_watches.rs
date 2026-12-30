@@ -31,22 +31,6 @@ const WALKED: &[&str] = &[
     "build_support",
 ];
 
-/// Environment names watched for a rebuild: the stage root, the prepared
-/// toolchain selectors, the homes `PATH` resolution depends on, and the
-/// feature flags that select BPF content.
-pub const ENV_NAMES: &[&str] = &[
-    "P11SCOPE_BPF_STAGE_ROOT",
-    "P11SCOPE_PREPARED_BPF_CARGO",
-    "P11SCOPE_PREPARED_BPF_RUSTC",
-    "CARGO_HOME",
-    "HOME",
-    "PATH",
-    "LD_LIBRARY_PATH",
-    "CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA",
-    "CARGO_FEATURE_WIDE_DETAILED_2112",
-    "CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES",
-];
-
 /// Why the watch list cannot be built. Any gap fails the build rather than
 /// silently watching nothing.
 #[derive(Debug, PartialEq, Eq)]

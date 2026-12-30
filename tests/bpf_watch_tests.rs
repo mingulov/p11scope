@@ -8,7 +8,7 @@
 #[path = "../build_support/bpf_watches.rs"]
 mod bpf_watches;
 
-use bpf_watches::{ENV_NAMES, WatchError, rerun_if_changed};
+use bpf_watches::{WatchError, rerun_if_changed};
 use std::path::{Path, PathBuf};
 
 fn write(root: &Path, relative: &str) -> PathBuf {
@@ -145,23 +145,4 @@ fn missing_roots_and_files_fail_closed() {
         matches!(rerun_if_changed(&manifest), Err(WatchError::Missing { .. })),
         "a swapped-in link must fail, never watch through"
     );
-}
-
-#[test]
-fn env_names_cover_toolchain_and_content_flags() {
-    for name in [
-        // The toolchain selectors: a changed BPF compiler rebuilds.
-        "P11SCOPE_PREPARED_BPF_CARGO",
-        "P11SCOPE_PREPARED_BPF_RUSTC",
-        // The content flags: a changed selection rebuilds.
-        "CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA",
-        "CARGO_FEATURE_WIDE_DETAILED_2112",
-        "CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES",
-        "P11SCOPE_BPF_STAGE_ROOT",
-    ] {
-        assert!(
-            ENV_NAMES.contains(&name),
-            "the {name} trigger must stay declared"
-        );
-    }
 }

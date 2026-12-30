@@ -205,9 +205,21 @@ fn main() {
         println!("cargo:rerun-if-changed={input}");
     }
     // The identity build resolves clang-18 via PATH and records the hit.
-    for name in bpf_watches::ENV_NAMES {
+    // The names stay here, next to the reads: a test pins that co-location.
+    for name in [
+        "P11SCOPE_BPF_STAGE_ROOT",
+        "P11SCOPE_PREPARED_BPF_CARGO",
+        "P11SCOPE_PREPARED_BPF_RUSTC",
+        "CARGO_HOME",
+        "HOME",
+        "PATH",
+        "LD_LIBRARY_PATH",
+    ] {
         println!("cargo:rerun-if-env-changed={name}");
     }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_WIDE_DETAILED_2112");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES");
     // The Inventory validator pins the DISCOVERY size this build compiled
     // (8 MiB, or 4 KiB here), so the small-ring build loads again.
     emit_cfg("p11scope_small_discovery_ring", config.small_discovery_ring);

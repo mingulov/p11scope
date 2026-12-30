@@ -142,6 +142,19 @@ fn tick_once(engine: &mut Engine) {
         .expect("a tick over listed files");
 }
 
+/// A staged file without hooks is queued work: the frame is not idle
+/// while one is missing, so the batch that asks again keeps running.
+#[test]
+fn a_missing_staged_file_keeps_the_frame_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.so");
+    let engine = module_only_capture(std::slice::from_ref(&missing));
+    assert!(
+        !engine.discovery_shallow_idle(),
+        "a missing listed file is queued work"
+    );
+}
+
 /// The live loop reaches the retry through the discovery batch, which
 /// module-only otherwise leaves before any refresh: a file that appears
 /// is hooked by the batch itself.

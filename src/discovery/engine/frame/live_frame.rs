@@ -160,9 +160,10 @@ impl Engine {
     }
     /// Whether a frame may skip the inventory sweep: no queued work, no
     /// refresh request or request-free arm/getter debt, no staged facts,
-    /// and a sweep-driven scope (pid scope's per-tick sweep is the cheap
-    /// generation authority). The `/proc` sweep itself is the only
-    /// deferred work, bounded by the run loop's periodic forced full frame.
+    /// no staged file without hooks, and a sweep-driven scope (pid scope's
+    /// per-tick sweep is the cheap generation authority). The `/proc`
+    /// sweep itself is the only deferred work, bounded by the run loop's
+    /// periodic forced full frame.
     pub(in crate::discovery::engine) fn discovery_shallow_idle(&self) -> bool {
         !matches!(self.inputs.scope(), Scope::Pid(_))
             && !self.retire.barrier_pending()
@@ -183,5 +184,6 @@ impl Engine {
             && !self.publish.hooks_are_held_back()
             && self.learn.is_idle()
             && !self.a_rewritten_file_is_due()
+            && self.unhooked_staged_files().is_empty()
     }
 }

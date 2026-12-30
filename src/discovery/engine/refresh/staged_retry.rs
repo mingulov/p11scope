@@ -11,6 +11,26 @@ use super::*;
 use crate::discovery::engine::module_only::count_trusted_reservation_rows;
 
 impl Engine {
+    /// The staged files with no pin yet: what the next pass asks again.
+    /// Empty when nothing is staged or everything staged is pinned.
+    pub(in crate::discovery::engine) fn unhooked_staged_files(&self) -> Vec<PathBuf> {
+        if self.inputs.staged_requested().is_empty() {
+            return Vec::new();
+        }
+        let pinned: BTreeSet<&Path> = self
+            .inputs
+            .named_inputs()
+            .iter()
+            .map(|input| Path::new(&input.path))
+            .collect();
+        self.inputs
+            .staged_requested()
+            .iter()
+            .filter(|path| !pinned.contains(path.as_path()))
+            .cloned()
+            .collect()
+    }
+
     /// Pins the staged files that have no hooks yet, reads their tables
     /// and applies a candidate carrying the new slots. `true` when the
     /// pass hooked something. A pass that may not add hooks, or a capture
@@ -29,22 +49,7 @@ impl Engine {
         {
             return Ok(false);
         }
-        if self.inputs.staged_requested().is_empty() {
-            return Ok(false);
-        }
-        let pinned: BTreeSet<&Path> = self
-            .inputs
-            .named_inputs()
-            .iter()
-            .map(|input| Path::new(&input.path))
-            .collect();
-        let missing: Vec<PathBuf> = self
-            .inputs
-            .staged_requested()
-            .iter()
-            .filter(|path| !pinned.contains(path.as_path()))
-            .cloned()
-            .collect();
+        let missing = self.unhooked_staged_files();
         if missing.is_empty() {
             return Ok(false);
         }

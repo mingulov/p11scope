@@ -33,6 +33,8 @@ owned_state! {
         /// sweeping the module tables every pass (INV-2: no per-pass compute
         /// scan).
         ids: ViewIdAllocator,
+        /// Processes without a hook on their loader that ended.
+        unhooked_ended: u64,
     }
 }
 
@@ -130,9 +132,18 @@ impl ViewTable {
         for view in settled.views() {
             self.scan_inputs.remove(view);
         }
-        self.views
+        let gone: Vec<ProcessView> = self
+            .views
             .extract_if(.., |view| settled.views().contains(&view.id()))
-            .collect()
+            .collect();
+        let unhooked = gone.iter().filter(|view| view.left_unhooked()).count();
+        self.unhooked_ended = self.unhooked_ended.saturating_add(unhooked as u64);
+        gone
+    }
+
+    /// How many processes without a hook on their loader were let go.
+    pub(in crate::discovery::engine) fn unhooked_ended(&self) -> u64 {
+        self.unhooked_ended
     }
 
     /// An exec was seen: the view's static links may be dead although they are
@@ -238,6 +249,7 @@ impl ViewTable {
             view_log: Vec::new(),
             #[allow(clippy::disallowed_methods)] // The one allocator of a capture.
             ids: ViewIdAllocator::new(),
+            unhooked_ended: 0,
         }
     }
 }

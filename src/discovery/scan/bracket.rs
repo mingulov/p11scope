@@ -49,6 +49,7 @@ pub(super) fn scan_view_examined_mode(
     if !view.still_the_same() {
         return Err(exited_before_discovery(request.pid));
     }
+    view.note_mapped_libraries();
     let started = crate::clock::now();
     let pid = request.pid;
     let refused_initial = |reason: String| {

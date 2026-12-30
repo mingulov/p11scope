@@ -4,6 +4,8 @@
 //! What this engine tells the book of the programs that nobody read.
 
 use super::*;
+use crate::discovery::scan_pass::SinceLastLook;
+use p11scope_unseen::last_look_rows;
 
 impl Engine {
     /// The scope is known: a capture of one process is about that one only.
@@ -50,6 +52,39 @@ impl Engine {
         let (mut live, lost) = scope_pids(self.inputs.scope());
         live.retain(|pid| pid_is_user_process(self.inputs.proc_root(), *pid));
         (live, lost.len())
+    }
+
+    /// The end of the capture: a program without a hook on its loader can have
+    /// loaded a library after the last look at it, and that is in no row.
+    ///
+    /// The watch of opened library files of `--system` does not take anybody
+    /// out: it marks only the filesystems of p11scope's own mount namespace,
+    /// and one mounted later is marked up to 30 s late with nothing said, so it
+    /// proves of no program that it opened no library.
+    pub(in crate::discovery::engine) fn name_last_look(&mut self) {
+        // Only the listed libraries are asked for, and their hooks are on the
+        // files before any program loads them.
+        if self.module_only_active() {
+            return;
+        }
+        let mut ended = self.view_table.unhooked_ended();
+        let mut running = Vec::new();
+        for view in self.view_table.views() {
+            if !view.left_unhooked() {
+                continue;
+            }
+            match view.still_the_same() {
+                true => running.push((view.pid(), view.mapped_libraries())),
+                false => ended = ended.saturating_add(1),
+            }
+        }
+        let since = SinceLastLook::of(running.iter().map(|(pid, then)| (*pid, then.as_ref())));
+        for (subject, reason) in last_look_rows(ended, since.loaded, since.unchecked) {
+            self.publish.file_late_gap(Skipped {
+                subject: subject.into(),
+                reason: reason.into(),
+            });
+        }
     }
 
     /// The end of the capture: lists the scope once more, for the programs that

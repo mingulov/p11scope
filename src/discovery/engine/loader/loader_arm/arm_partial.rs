@@ -59,6 +59,11 @@ impl Engine {
         #[cfg(test)]
         let generation_valid = generation_valid
             && !std::mem::take(&mut self.loader.lose_generation_after_arm_for_test);
+        if !self.loader_registry.ids_for_view(view_id).is_empty()
+            && let Some(view) = self.view_table.view(view_id)
+        {
+            view.set_left_unhooked(false);
+        }
         let outcome =
             match loader_arm_outcome(generation_valid, result, attribution::global_ledger()) {
                 // A group in its final exit fails its arm reads (`ENOENT` on

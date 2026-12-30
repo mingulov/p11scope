@@ -292,6 +292,14 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
             reason: s.reason.clone(),
         };
     }
+    // The rows about the last look keep their name and their words: counts
+    // that p11scope made.
+    if p11scope_unseen::is_last_look_row(&s.subject, &s.reason) {
+        return SkippedOut {
+            name: s.subject.clone(),
+            reason: s.reason.clone(),
+        };
+    }
     let function = kinds::function_id(&s.subject).is_some();
     // A gated null fact: the mislabel guard renamed an unlinked table's null
     // slot to `unknown`, and the nullness itself is still evidence worth

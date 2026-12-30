@@ -1827,6 +1827,20 @@ METRICS_SHORT_LIVED_REASON = (
     "in metrics mode (no file learning)"
 )
 METRICS_SKIP_REASONS = {METRICS_SHORT_LIVED_REASON}
+# The programs without a hook on the loader: what each loaded after the last
+# look at it is not known (crates/unseen `last_look_rows`).
+LAST_LOOK_REASONS_BY_SUBJECT = {
+    "programs that ended, libraries loaded last may be missing": {
+        "a program ended; a library that it loaded after p11scope's last look "
+        "is not listed"
+    },
+    "libraries loaded after the last look": {
+        "a program loaded a library after p11scope's last look; it is not listed"
+    },
+    "libraries not checked after the last look": {
+        "p11scope could not check what a running program loaded after its last look"
+    },
+}
 # The two minimal-row gaps: a learned note that never joined a pin
 # publishes its row without a digest (never an invented one). The
 # unjoined-note reason keeps its digest (its pin is known), so it never
@@ -6172,10 +6186,11 @@ def bounded_skip(item):
     member_stop_unavailable = item["name"] == MEMBER_STOP_SKIP_SUBJECT
     metrics_scope = item["name"] == METRICS_SKIP_SUBJECT
     capture_start = item["name"] == CAPTURE_START_SUBJECT
+    last_look = item["name"] in LAST_LOOK_REASONS_BY_SUBJECT
     require(
         entry or gated_null or run_tree or learned or handoff or coverage_retired
         or pause_arm_failed or member_stop_unavailable or metrics_scope
-        or capture_start
+        or capture_start or last_look
         or item["name"] == DISCOVERY_SUBJECT,
         f"unbounded capture skip subject: {item}",
     )
@@ -6197,6 +6212,8 @@ def bounded_skip(item):
         allowed = MEMBER_STOP_UNAVAILABLE_REASONS
     elif handoff:
         allowed = HANDOFF_REASONS_BY_SUBJECT[item["name"]]
+    elif last_look:
+        allowed = LAST_LOOK_REASONS_BY_SUBJECT[item["name"]]
     else:
         allowed = DISCOVERY_REASONS
     require(item["reason"] in allowed, f"unbounded capture skip reason: {item}")

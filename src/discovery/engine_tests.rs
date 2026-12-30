@@ -259,3 +259,5 @@ mod prearm_health;
 #[path = "closed_skip_debt_tests.rs"]
 mod closed_skip_debt;
 include!("engine_tests/part_178.rs");
+#[path = "engine_tests/last_look.rs"]
+mod last_look;

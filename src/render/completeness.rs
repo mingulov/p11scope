@@ -29,6 +29,8 @@ pub(crate) enum Cause {
     EndedAfterLastLook,
     /// Running programs loaded a library after the last look.
     LoadedAfterLastLook,
+    /// What running programs loaded after the last look could not be read.
+    UncheckedAfterLastLook,
     /// Libraries a program had before all their functions were hooked.
     UsedBeforeHooks(Vec<String>),
     /// Libraries mapped before the watch started. Calls made then were not
@@ -130,6 +132,9 @@ impl Cause {
             }
             Self::LoadedAfterLastLook => {
                 "libraries loaded after the last look are not listed".to_string()
+            }
+            Self::UncheckedAfterLastLook => {
+                "libraries of some programs could not be checked at the end".to_string()
             }
             Self::UsedBeforeHooks(_) => "a library was used before it was hooked".to_string(),
             Self::Check(_) | Self::MappedBeforeWatch(_) | Self::MaybeBeforeWatch(_) => {

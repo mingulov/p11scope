@@ -398,6 +398,10 @@ impl Engine {
         {
             return false;
         }
-        self.admits_generations() && !self.view_owns_provider(view_id)
+        let gated = self.admits_generations() && !self.view_owns_provider(view_id);
+        if gated && let Some(view) = self.view_table.view(view_id) {
+            view.set_left_unhooked(true);
+        }
+        gated
     }
 }

@@ -33,6 +33,19 @@ scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
 
+## Known limitations in 0.8.4
+
+<a id="ki-73"></a>
+### KI-73: A library that came and went between two looks is not listed
+
+p11scope looks at the programs from time to time. A library that a program
+without a hook on its loader loaded after one look and unloaded before the next
+is in no row, and its calls are not counted. The report cannot say which program
+did this. `inventory` with several looks says so in a line of its own.
+
+What to do: record with `run`, which hooks every program of the command, or name
+the library with `--module`.
+
 ## Known limitations in 0.8.3
 
 These limits are known in 0.8.3. The fixes in this release are listed

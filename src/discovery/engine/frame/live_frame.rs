@@ -55,6 +55,7 @@ impl Engine {
         self.file_owed_table_gaps();
         self.note_graph_inputs_mutated();
         self.count_unread_at_finish();
+        self.name_last_look();
         self.name_owed_arm_scans();
         self.name_owed_arms();
         if self.intake.pending().is_empty() {

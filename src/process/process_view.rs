@@ -3,6 +3,7 @@
 //! split-from: src/process.rs
 
 use super::*;
+use crate::discovery::scan_pass::Libraries;
 
 pub use p11scope_model::ProcessViewId;
 
@@ -82,6 +83,11 @@ pub struct ProcessView {
     /// re-scan"): `None` until sampled, `Some(None)` when no read ever
     /// succeeded. A failed later read keeps the earlier path.
     pub(super) sampled_exe: std::sync::Mutex<Option<Option<String>>>,
+    /// The loader of this process got no hook, on purpose: it had no library
+    /// that the capture watches.
+    pub(super) left_unhooked: std::sync::atomic::AtomicBool,
+    /// What it mapped before its last scan; `None` while that was never read.
+    pub(super) mapped_libraries: std::sync::Mutex<Option<Libraries>>,
 }
 
 pub(super) fn validated_with_admission_time<T>(
@@ -188,6 +194,8 @@ impl ProcessView {
             parked_mount_table: std::sync::Mutex::new(None),
             mount_table_parking: std::sync::OnceLock::new(),
             sampled_exe: std::sync::Mutex::new(None),
+            left_unhooked: std::sync::atomic::AtomicBool::new(false),
+            mapped_libraries: std::sync::Mutex::new(None),
         })
     }
 
@@ -202,6 +210,35 @@ impl ProcessView {
     pub(crate) fn was_scanned_whole(&self) -> bool {
         self.scanned_whole
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Its loader got no hook, or got one later.
+    pub(crate) fn set_left_unhooked(&self, unhooked: bool) {
+        self.left_unhooked
+            .store(unhooked, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn left_unhooked(&self) -> bool {
+        self.left_unhooked
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Reads what the process maps, before a scan of it: what it maps later is
+    /// not known to be scanned. A failed read keeps the earlier one.
+    pub(crate) fn note_mapped_libraries(&self) {
+        if let Some(now) = Libraries::now(self.pid()) {
+            *self.kept_libraries() = Some(now);
+        }
+    }
+
+    pub(crate) fn mapped_libraries(&self) -> Option<Libraries> {
+        self.kept_libraries().clone()
+    }
+
+    fn kept_libraries(&self) -> std::sync::MutexGuard<'_, Option<Libraries>> {
+        self.mapped_libraries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Samples the executable path of this live view: one readlink plus

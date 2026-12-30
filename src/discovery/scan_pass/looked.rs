@@ -61,6 +61,48 @@ impl Libraries {
     }
 }
 
+/// How long the look at the end of a capture may take.
+const LAST_LOOK_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the running programs loaded after the last look at each.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct SinceLastLook {
+    /// Programs that map a library that they did not map then.
+    pub(crate) loaded: u64,
+    /// Programs that run and could not be checked: no memory map, no earlier
+    /// record, or the time was over.
+    pub(crate) unchecked: u64,
+}
+
+impl SinceLastLook {
+    /// `programs` are the programs that were looked at and may still run, each
+    /// with what it mapped then.
+    pub(crate) fn of<'a>(programs: impl Iterator<Item = (u32, Option<&'a Libraries>)>) -> Self {
+        Self::within(programs, LAST_LOOK_LIMIT)
+    }
+
+    fn within<'a>(
+        programs: impl Iterator<Item = (u32, Option<&'a Libraries>)>,
+        limit: std::time::Duration,
+    ) -> Self {
+        let until = crate::clock::now() + limit;
+        let mut seen = Self::default();
+        for (pid, before) in programs {
+            let now = before
+                .filter(|_| crate::clock::now() < until)
+                .and_then(|before| Libraries::now(pid).map(|now| now.has_more_than(before)));
+            match now {
+                Some(true) => seen.loaded += 1,
+                Some(false) => {}
+                // One that is gone ended; that is told by its own row.
+                None if crate::process::look(pid).gone() => {}
+                None => seen.unchecked += 1,
+            }
+        }
+        seen
+    }
+}
+
 /// What one pass read of the memory maps, by pid.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MapsSeen {
@@ -142,6 +184,24 @@ mod tests {
             Some(MappedFiles::Unreadable)
         ));
         assert!(!LookedMembers::default().still_holds(pid, files));
+    }
+
+    /// A running program that cannot be checked is counted, never taken for
+    /// one that loaded nothing. One that is gone has a row of its own.
+    #[test]
+    fn a_program_that_cannot_be_checked_is_counted() {
+        let me = std::process::id();
+        let now = Libraries::now(me).unwrap();
+        let none = Libraries::of(&[]);
+        let seen =
+            |programs: &[(u32, Option<&Libraries>)]| SinceLastLook::of(programs.iter().copied());
+        let told = |loaded, unchecked| SinceLastLook { loaded, unchecked };
+        assert_eq!(seen(&[(me, Some(&now))]), told(0, 0));
+        assert_eq!(seen(&[(me, Some(&none))]), told(1, 0));
+        assert_eq!(seen(&[(me, None)]), told(0, 1), "no earlier record");
+        assert_eq!(seen(&[(u32::MAX, Some(&now))]), told(0, 0), "gone");
+        let late = SinceLastLook::within([(me, Some(&none))].into_iter(), Default::default());
+        assert_eq!(late, told(0, 1), "no time left");
     }
 
     #[test]

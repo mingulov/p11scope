@@ -6,16 +6,9 @@
 
 use super::*;
 use crate::discovery::caller_registry::CallerRecord;
-use crate::discovery::scan_pass::{Libraries, MemberOutcome};
+use crate::discovery::scan_pass::{MemberOutcome, SinceLastLook};
 use crate::inspect_system::MemberStatus;
-use p11scope_unseen::{
-    Born, ENDED_PROGRAMS_SUBJECT, LOADED_LAST_SUBJECT, UNSEEN_PROGRAMS_SUBJECT,
-    ended_after_read_text, loaded_last_text,
-};
-
-/// How long the stop may take to compare what the programs map now with what
-/// they mapped at the last look.
-const LAST_MAPS_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
+use p11scope_unseen::{Born, UNSEEN_PROGRAMS_SUBJECT, last_look_rows};
 
 /// One look at the process `pid`: `None` when it is gone.
 fn look_at<Source: ProcessSource>(source: &Source, pid: u32) -> Option<Option<Born>> {
@@ -355,20 +348,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// How many running programs loaded a library after their last scan. No
-    /// look follows, so it is in no row.
-    fn loaded_after_the_last_look(&self, live: &[u32]) -> u64 {
-        let until = crate::clock::now() + LAST_MAPS_LIMIT;
-        let before = self.looked_rows.libraries();
-        let loaded = live.iter().filter(|pid| {
-            before.get(pid).is_some_and(|before| {
-                crate::clock::now() < until
-                    && Libraries::now(**pid).is_some_and(|now| now.has_more_than(before))
-            })
-        });
-        loaded.count() as u64
-    }
-
     /// The report at the end of the capture: lists the scope once more, for
     /// the programs that started after the last pass.
     pub(crate) fn note_unseen_programs(&mut self) -> bool {
@@ -417,18 +396,22 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for reason in text.into_iter().chain(overflow) {
             self.note_scope_gap(UNSEEN_PROGRAMS_SUBJECT.into(), reason);
         }
+        // `inventory` has no hooks on the loader, so only its next look finds
+        // a library, and none follows these.
         let ended = self.engine.unseen.ended_after_read();
-        if ended > 0 {
-            // Until `inventory` has hooks on the loader, only the next look
-            // finds a library, and these had none.
-            let reason = ended_after_read_text(ended);
-            self.note_scope_gap(ENDED_PROGRAMS_SUBJECT.into(), reason);
+        let looked = self.looked_rows.looked();
+        let before = self.looked_rows.libraries();
+        let since = SinceLastLook::of(
+            live.iter()
+                .filter(|pid| looked.ever(**pid))
+                .map(|pid| (*pid, before.get(pid))),
+        );
+        let rows = last_look_rows(ended, since.loaded, since.unchecked);
+        let filed = !rows.is_empty();
+        for (subject, reason) in rows {
+            self.note_scope_gap(subject.into(), reason.into());
         }
-        let loaded = self.loaded_after_the_last_look(&live);
-        if loaded > 0 {
-            self.note_scope_gap(LOADED_LAST_SUBJECT.into(), loaded_last_text(loaded));
-        }
-        named || stop_lost > 0 || ended > 0 || loaded > 0
+        named || stop_lost > 0 || filed
     }
 }
 

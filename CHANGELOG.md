@@ -40,7 +40,15 @@ versioned separately and are opaque, exact dispatch keys.
   and metrics mode when a library built its function list only after the probes
   attached, and in `inventory --cgroup` when a program loaded a library during
   the recording. All commands now compare when the last function was hooked with
-  the beginning that the report names.
+  the beginning that the report names. That also holds for `inventory --cgroup`
+  and for a library whose use is unknown there.
+- A program in a group or on the whole system that has no library gets no hook
+  on its loader. `profile`, `trace` and metrics said complete when such a program
+  loaded a library late and called it, then ended or ran on. They now say what
+  `inventory` says: a program ended, or loaded a library after the last look. A
+  running program whose libraries cannot be read at the end is named too, in all
+  commands. Because of this, `--system` and `--cgroup` reports are partial more
+  often: a short helper program is enough.
 - A manifest could put a hook in the middle of an instruction, which ended the
   watched program. A place from a manifest now gets a hook only where the file
   exports that name or a function starts, as the places that p11scope reads

@@ -155,6 +155,25 @@ fn the_report_says_that_a_call_was_always_running() {
     assert_ne!(reason(&scene), "call_always_running");
 }
 
+/// Those words are only right while every program with a loss waits: not when
+/// another one lost records.
+#[test]
+fn another_loss_keeps_the_general_words() {
+    let mut scene = EarlyCallScene::new(crate::attach::Scope::System);
+    let ends = scene.start_during(&["C_DestroyObject"]);
+    scene.work();
+    scene.publish();
+    scene.use_and_publish(2);
+    scene.read(&ends);
+    scene.publish();
+    let coordinator = &mut scene.machine.scene.real.scene.coordinator;
+    let registry = coordinator.registry_mut();
+    registry.lose_a_departed_program_for_test();
+    let registry = coordinator.registry();
+    let reason = registry.joint_observations(registry.published_revision()).reason;
+    assert_eq!(reason, "authority_lost", "{:#?}", scene.gaps());
+}
+
 /// A thread that is cancelled inside a call returns from it never. If the call
 /// may free handles, that ends the history, for nobody knows what it did, but
 /// not the key tracking of the program. Another call costs nothing.

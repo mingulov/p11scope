@@ -607,16 +607,27 @@ impl CallerRegistry {
     }
 
     /// Calls lost their key details because a call was running whenever they
-    /// could have been proved: say that instead of the general words.
+    /// could have been proved: say that instead of the general words, but
+    /// only if every program with a loss is waiting so. A program that is gone
+    /// waits no more, and its loss keeps the general words.
     fn name_running_call(
         &self,
         observations: &mut crate::key_operation_projection::ObjectObservations,
     ) {
         let state = &self.instance_state;
         let general = ["authority_lost", "proof_refused_fallback"];
+        let feeds = || state.semantics.values().map(|record| &record.feed);
         if general.contains(&observations.reason)
-            && (state.folded_joint.running_call
-                || (state.semantics.values()).any(|record| record.feed.waits_for_running_call()))
+            && !state.folded_joint.lost
+            && !state.folded_joint.fallback
+            && feeds().any(|feed| feed.waits_for_running_call())
+            && !feeds().any(|feed| {
+                !feed.waits_for_running_call()
+                    && (feed.degraded_loss()
+                        || feed.watchdog_tripped()
+                        || feed.history_disposed_since_resume() > 0
+                        || feed.fell_back())
+            })
         {
             observations.reason = "call_always_running";
         }

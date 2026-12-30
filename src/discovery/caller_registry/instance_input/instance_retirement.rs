@@ -469,7 +469,14 @@ pub(crate) struct FoldedJointEvidence {
     pub(super) lost: bool,
     pub(super) fallback: bool,
     joint_history: bool,
-    pub(super) running_call: bool,
+}
+
+#[cfg(test)]
+impl crate::discovery::caller_registry::CallerRegistry {
+    /// A program that lost records and is gone.
+    pub(crate) fn lose_a_departed_program_for_test(&mut self) {
+        self.instance_state.folded_joint.lost = true;
+    }
 }
 
 impl FoldedJointEvidence {
@@ -504,7 +511,6 @@ impl FoldedJointEvidence {
             || feed.watchdog_tripped()
             || feed.history_disposed_since_resume() > 0;
         self.fallback = self.fallback || feed.fell_back();
-        self.running_call = self.running_call || feed.waits_for_running_call();
         self.joint_history = self.joint_history || feed.mode() == FeedMode::Joint;
     }
 

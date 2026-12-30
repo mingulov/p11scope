@@ -363,7 +363,7 @@ wait_loaded() { # LOG — the late workload's dlopen has returned
   done
   return 1
 }
-sample_shed() { # OPID GUARDS — GUARDS tasks guard the library files and hold
+sample_shed() { # OPID LEAST MOST — LEAST to MOST tasks guard the library files and hold
   # CAP_LEASE and nothing else. Every other task holds the minimal live set and no
   # CAP_SYS_ADMIN, effective and permitted (an effective-only check
   # would miss a permitted surplus that re-grants it). The shed is
@@ -397,7 +397,7 @@ PY
       SAMPLE_BAD="$SAMPLE_BAD $tid=$eff_hex/$prm_hex"
     fi
   done
-  [ "$_guards" -eq "$2" ] || SAMPLE_BAD="$SAMPLE_BAD guards=$_guards/$2"
+  [ "$_guards" -ge "$2" ] && [ "$_guards" -le "$3" ] || SAMPLE_BAD="$SAMPLE_BAD guards=$_guards/$2-$3"
   [ -z "$SAMPLE_BAD" ] && [ -n "$SAMPLE" ]
 }
 paranoid_values() { # current, 3, 4 deduplicated
@@ -669,7 +669,7 @@ done
 if ! grep -q "capturing:" "$CELLTMP/out/postsetup.err" 2>/dev/null; then
   pass=0
   detail="observer never reached capturing state"
-elif ! sample_shed "$opid" 1; then
+elif ! sample_shed "$opid" 1 1; then
   pass=0
   detail="before dlopen: unexpected CapEff/CapPrm on tasks:$SAMPLE_BAD (all:$SAMPLE)"
 else
@@ -680,7 +680,7 @@ else
     detail="$detail; late workload never loaded the provider"
   else
     sleep 2
-    if sample_shed "$opid" 1; then
+    if sample_shed "$opid" 1 1; then
       detail="$detail; after dlopen minimal-set-only:$SAMPLE"
     else
       pass=0
@@ -719,7 +719,9 @@ done
 if ! grep -q "native usage lane active" "$CELLTMP/out/postsetup-inv.err" 2>/dev/null; then
   pass=0
   detail="inventory never reached capture state"
-elif ! sample_shed "$opid" 0; then
+# Another program of this machine may use a library already, such as p11-kit:
+# its file has a guard before ours is loaded.
+elif ! sample_shed "$opid" 0 1; then
   pass=0
   detail="before dlopen: unexpected CapEff/CapPrm on tasks:$SAMPLE_BAD (all:$SAMPLE)"
 else
@@ -730,7 +732,7 @@ else
     detail="$detail; late workload never loaded the provider"
   else
     sleep 2
-    if sample_shed "$opid" 1; then
+    if sample_shed "$opid" 1 1; then
       detail="$detail; after dlopen minimal-set-only:$SAMPLE"
     else
       pass=0

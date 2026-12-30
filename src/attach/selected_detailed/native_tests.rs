@@ -3,9 +3,18 @@
 //! Can run directly with rustc --test; no Cargo/BPF build or kernel loading.
 use std::path::PathBuf;
 use std::process::Command;
+
+/// The checkout: cargo's, else where this file is run with `rustc --test`.
+/// Read at run time there, so no build depends on the folder it was started in.
+fn source_root() -> PathBuf {
+    option_env!("CARGO_MANIFEST_DIR").map_or_else(
+        || std::env::current_dir().expect("working folder"),
+        PathBuf::from,
+    )
+}
 #[test]
 fn actual_selected_native_gate_and_irreversible_state() {
-    let root = PathBuf::from(option_env!("CARGO_MANIFEST_DIR").unwrap_or(env!("PWD")));
+    let root = source_root();
     assert!(
         root.join("crates/ebpf/native/selected_detailed.c")
             .is_file(),
@@ -47,7 +56,7 @@ fn actual_selected_native_gate_and_irreversible_state() {
 
 #[test]
 fn actual_selected_bootstrap_uses_real_allocator_and_continuity() {
-    let root = PathBuf::from(option_env!("CARGO_MANIFEST_DIR").unwrap_or(env!("PWD")));
+    let root = source_root();
     let binary = std::env::temp_dir().join(format!(
         "p11scope-selected-bootstrap-{}",
         std::process::id()
@@ -86,7 +95,7 @@ fn actual_selected_bootstrap_uses_real_allocator_and_continuity() {
 
 #[test]
 fn actual_inventory_baseline_uses_identity_only_allocator() {
-    let root = PathBuf::from(option_env!("CARGO_MANIFEST_DIR").unwrap_or(env!("PWD")));
+    let root = source_root();
     assert!(
         root.join("crates/ebpf/native/selected_detailed_baseline.c")
             .is_file(),
@@ -130,7 +139,7 @@ fn actual_inventory_baseline_uses_identity_only_allocator() {
 
 #[test]
 fn actual_selected_leaf_object_contract_and_causal_mutations() {
-    let root = PathBuf::from(option_env!("CARGO_MANIFEST_DIR").unwrap_or(env!("PWD")));
+    let root = source_root();
     let object =
         std::env::temp_dir().join(format!("p11scope-selected-leaf-{}.o", std::process::id()));
     let output = Command::new("clang-18")

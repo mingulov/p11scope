@@ -275,6 +275,19 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
             AbsentUncovered,
         ),
         (
+            "two libraries of one program, one size question",
+            "C_GetInterfaceList",
+            1,
+            |engine, rows| {
+                let place = place_of("C_GetInterfaceList", 0);
+                hook(engine, "C_GetInterfaceList", ModuleId(9_999), place);
+                let other = row("C_GetInterfaceList", Some(ModuleId(9_999)), place, 1);
+                rows.push(other);
+                size_question(engine);
+            },
+            AbsentUncovered,
+        ),
+        (
             "another library has an answer more",
             "C_GetFunctionList",
             1,

@@ -170,6 +170,8 @@ fn privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_cop
             command.args(&through[1..]).arg(&this);
         }
         let command = command.args(["--exact", NAME, "--ignored", "--nocapture"]);
+        // Its line with the result would be taken for one of this test.
+        let command = command.stdout(std::process::Stdio::null());
         command.env(SCENE, scene).env(PLACE, place).status()
     };
     let dying = run("dies", &root, &[]);

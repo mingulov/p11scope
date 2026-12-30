@@ -172,10 +172,9 @@ fn mapped_code(file: &std::path::Path, offset: u64) -> Result<impl Fn() -> bool>
     })
 }
 
-/// The thread that answers writers keeps the two rights that it needs.
+/// The thread that answers writers keeps the one right that it needs.
 fn ensure_guard_has_few_rights() -> Result<()> {
-    use scopekit_hostenv::caps::{CAP_DAC_READ_SEARCH_BIT, CAP_LEASE_BIT};
-    let needed = (1u64 << CAP_DAC_READ_SEARCH_BIT) | (1 << CAP_LEASE_BIT);
+    let needed = 1u64 << scopekit_hostenv::caps::CAP_LEASE_BIT;
     for task in std::fs::read_dir("/proc/self/task")? {
         let task = task?.path();
         if std::fs::read_to_string(task.join("comm"))?.trim() != "p11scope-lease" {

@@ -14,11 +14,11 @@
 //! So the layers are read from the table of mounts, and the kernel itself says
 //! which of the files there is the one that is held open.
 
-use super::covered_layers::{absolute_folders, covered_layers};
+use super::covered_layers::{Layer, absolute_folders, covered_layers, table_of_one};
 use super::*;
 use scopekit_procfs::fdinfo::fdinfo_mnt_id_text;
 use scopekit_procfs::mountinfo::{
-    lower_rooted_candidates_from_mountinfo, rows, unescape_octal,
+    MountRow, lower_rooted_candidates_from_mountinfo, rows, unescape_octal,
     upper_rooted_candidate_from_mountinfo,
 };
 use scopekit_procfs::stat::{read_stat_path, stat_pair_from_stat};
@@ -159,8 +159,8 @@ fn links_can_be_unsafe() -> bool {
 /// seen from there, and that is not told.
 struct Viewpoint {
     root: PathBuf,
-    /// The root is this folder, and no other can be found.
-    only: Option<&'static Path>,
+    /// The root is this layer, and nothing else can be found.
+    only: Option<&'static Layer>,
     table: PathBuf,
     mounts: OnceCell<String>,
 }
@@ -194,9 +194,9 @@ impl Viewpoint {
                 all.push(Self::new(process.join("root"), process.join("mountinfo")));
             }
         }
-        all.extend(covered_layers().iter().map(|(folder, opened)| Self {
-            only: Some(folder),
-            ..Self::new(fd_path(opened), own.clone())
+        all.extend(covered_layers().iter().map(|layer| Self {
+            only: Some(layer),
+            ..Self::new(fd_path(&layer.opened), own.clone())
         }));
         all
     }
@@ -210,8 +210,19 @@ impl Viewpoint {
 
     fn path(&self, path: &Path) -> Option<PathBuf> {
         match self.only {
-            Some(folder) => (path == folder).then(|| self.root.clone()),
+            Some(layer) => (path == layer.folder).then(|| self.root.clone()),
             None => Some(self.root.join(path.strip_prefix("/").unwrap_or(path))),
+        }
+    }
+
+    /// The layers of the overlay that `file` is on, which was found here as `inside`.
+    fn layers_of(&self, file: &File, inside: &Path) -> Option<Layers> {
+        match self.only {
+            Some(layer) => {
+                let mount = rows(layer.mount.as_bytes()).next();
+                Layers::named(&layer.mount, mount, &layer.place.join(inside))
+            }
+            None => Layers::of(file, self.mounts()),
         }
     }
 }
@@ -240,6 +251,18 @@ impl Layers {
         // A program goes on with its library after an update has removed the name.
         let merged = merged.to_string_lossy();
         let merged = Path::new(merged.strip_suffix(" (deleted)").unwrap_or(&merged));
+        let own = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()));
+        let own = own.unwrap_or_default();
+        let mount = fdinfo_mnt_id_text(&own).unwrap_or_default().trim();
+        let mut table = rows(mounts.as_bytes());
+        // Not by the path: an earlier mount deeper in it can be hidden by a later one.
+        let mount = table.find(|row| row.mount_id == mount.as_bytes());
+        let alone = mount.map(|it| table_of_one(&it, &String::from_utf8_lossy(it.mount_point)));
+        Self::named(alone.as_deref().unwrap_or(mounts), mount, merged)
+    }
+
+    /// For the file at `merged` in `mounts`, on `mount` if that is known.
+    fn named(mounts: &str, mount: Option<MountRow<'_>>, merged: &Path) -> Option<Self> {
         let upper = upper_rooted_candidate_from_mountinfo(mounts, merged);
         let lower = lower_rooted_candidates_from_mountinfo(mounts, merged);
         let all = upper.into_iter().map(|it| (it, true));
@@ -255,11 +278,7 @@ impl Layers {
             inside: inside.unwrap_or_default(),
             ..Self::default()
         };
-        let own = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", file.as_raw_fd()));
-        let own = own.unwrap_or_default();
-        let mount = fdinfo_mnt_id_text(&own).unwrap_or_default().trim();
-        let mut table = rows(mounts.as_bytes());
-        if let Some(row) = table.find(|row| row.mount_id == mount.as_bytes()) {
+        if let Some(row) = mount {
             layers.known = absolute_folders(&row);
             layers.device = row.device.to_vec();
         }
@@ -370,7 +389,7 @@ impl<'a> Search<'a> {
                         is_alike,
                     });
                 } else if let Some(depth) = depth.checked_sub(1)
-                    && let Some(deeper) = Layers::of(&file, viewpoint.mounts())
+                    && let Some(deeper) = viewpoint.layers_of(&file, &layers.inside)
                 {
                     self.look_below(&deeper, Some(is_upper), depth);
                 }

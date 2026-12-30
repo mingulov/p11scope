@@ -8,7 +8,8 @@
 //! own. Then a thread makes itself a copy of the table of mounts, takes the overlay off
 //! in it, opens the layer and ends, and the copy with it. That must never reach the
 //! mounts of the system: nothing is taken off before the copy is known to be another
-//! one that passes nothing on. In doubt the layer stays out of reach.
+//! one that passes nothing on, and what the overlay lies on is seen to be private as
+//! well. In doubt the layer stays out of reach.
 //!
 //! This looks once, at the start: it takes a right that a capture gives up when its
 //! hooks are set. An overlay that is put on its own layer later is out of reach.
@@ -25,9 +26,31 @@ use std::sync::OnceLock;
 /// So many overlays on one place are looked below.
 const MOST_COVERS: usize = 4;
 
-type Layer = (PathBuf, File);
+/// A layer, opened on the mount below its overlay.
+pub(super) struct Layer {
+    /// As its overlay names it.
+    pub(super) folder: PathBuf,
+    pub(super) opened: File,
+    /// Where it is on its mount, from the root of that.
+    pub(super) place: PathBuf,
+    /// The table of mounts with that one alone, at `/`. No other table has it as it is
+    /// here, and it can be an overlay with layers of its own.
+    pub(super) mount: String,
+}
 
-/// Each with the folder that its overlay names.
+impl Layer {
+    /// `table` has the mount `on` that the folder was `opened` on, `path` is where.
+    fn new(table: &[u8], on: &[u8], folder: &Path, path: &Path, opened: File) -> Option<Self> {
+        let on = rows(table).find(|row| row.mount_id == on)?;
+        Some(Self {
+            folder: folder.to_owned(),
+            opened,
+            place: Path::new("/").join(path.strip_prefix(mount_point(&on)).ok()?),
+            mount: table_of_one(&on, "/"),
+        })
+    }
+}
+
 pub(super) fn covered_layers() -> &'static [Layer] {
     static LAYERS: OnceLock<Vec<Layer>> = OnceLock::new();
     LAYERS.get_or_init(|| open_covered_layers(|| ()))
@@ -42,7 +65,7 @@ fn open_covered_layers(in_the_copy: fn()) -> Vec<Layer> {
         for folder in absolute_folders(&row) {
             if open_folder(&folder).is_ok_and(|it| is_on_mount(&it, row.mount_id)) {
                 match open_in_a_clone(&table, &row, &folder) {
-                    Some(layer) => opened.push((folder, layer)),
+                    Some(layer) => opened.push(layer),
                     None => rest.push(folder),
                 }
             }
@@ -71,6 +94,18 @@ pub(super) fn absolute_folders(row: &MountRow<'_>) -> Vec<PathBuf> {
     folders.map(unescape_octal).collect()
 }
 
+/// A table with this mount alone, as if it was mounted `at`, which is escaped.
+pub(super) fn table_of_one(row: &MountRow<'_>, at: &str) -> String {
+    let text = String::from_utf8_lossy;
+    let (device, fstype) = (text(row.device), text(row.fstype));
+    let options = text(row.super_options.unwrap_or_default());
+    format!("1 1 {device} / {at} rw - {fstype} none {options}\n")
+}
+
+fn mount_point(row: &MountRow<'_>) -> PathBuf {
+    unescape_octal(&String::from_utf8_lossy(row.mount_point))
+}
+
 /// Only a place to begin at: nothing is read, and no device is woken up.
 fn open_folder(folder: &Path) -> io::Result<File> {
     let mut how = std::fs::OpenOptions::new();
@@ -85,15 +120,19 @@ fn is_on_mount(file: &File, mount: &[u8]) -> bool {
     own.is_ok_and(|own| fdinfo_mnt_id_text(&own).is_ok_and(|it| it.trim().as_bytes() == mount))
 }
 
-/// The mount below the overlay `cover`, without what is mounted on it. Changes nothing.
+/// The mount below the overlay `cover`, without what is mounted on it. Changes nothing
+/// anywhere: the clone lies on no mount, nothing is put on it or taken off it, and only
+/// that is what the kernel passes on to other copies.
 #[allow(
     clippy::disallowed_methods,
     reason = "open_tree has no function in libc"
 )]
-fn open_in_a_clone(table: &[u8], cover: &MountRow<'_>, folder: &Path) -> Option<File> {
+fn open_in_a_clone(table: &[u8], cover: &MountRow<'_>, folder: &Path) -> Option<Layer> {
     let below = rows(table).find(|row| row.mount_id == cover.parent_id)?;
-    let place = unescape_octal(&String::from_utf8_lossy(below.mount_point));
-    let inside = folder.strip_prefix(&place).ok()?;
+    let place = mount_point(&below);
+    // An overlay can name its layer by a link, as `/lib`.
+    let path = folder.canonicalize().ok()?;
+    let inside = path.strip_prefix(&place).ok()?;
     let root = open_folder(&place).ok()?;
     if !is_on_mount(&root, below.mount_id) {
         return None;
@@ -107,7 +146,20 @@ fn open_in_a_clone(table: &[u8], cover: &MountRow<'_>, folder: &Path) -> Option<
     }
     // SAFETY: a fresh descriptor that nobody else owns.
     let clone = unsafe { File::from_raw_fd(clone as i32) };
-    open_folder(&below_overlay::fd_path(&clone).join(inside)).ok()
+    let opened = open_folder(&below_overlay::fd_path(&clone).join(inside)).ok()?;
+    Layer::new(table, below.mount_id, folder, &path, opened)
+}
+
+/// Whether nobody else loses the mount `row` of `table` when it is taken off.
+///
+/// The kernel takes it off every copy of the mount it lies on, its parent, whatever is
+/// told about itself. A process sees no parent above its own root, for example after
+/// `chroot`. What is not seen counts as passed on, and the root itself stays.
+fn is_ours_alone(table: &[u8], row: &MountRow<'_>) -> bool {
+    let parent = rows(table).find(|other| other.mount_id == row.parent_id);
+    parent.is_some_and(|parent| !parent.is_shared)
+        && mount_point(row) != Path::new("/")
+        && !rows(table).any(|row| row.is_shared)
 }
 
 /// For a thread of its own, which has the copy until it ends.
@@ -140,11 +192,10 @@ fn open_in_a_copy(folders: &[PathBuf], in_the_copy: fn()) -> io::Result<Vec<Laye
             let Some(row) = overlays.find(|row| is_on_mount(&cover, row.mount_id)) else {
                 break;
             };
-            if row.is_shared || !absolute_folders(&row).contains(folder) {
+            if !is_ours_alone(&table, &row) || !absolute_folders(&row).contains(folder) {
                 break;
             }
-            let place = unescape_octal(&String::from_utf8_lossy(row.mount_point));
-            let place = open_folder(&place)?;
+            let place = open_folder(&mount_point(&row))?;
             if !is_on_mount(&place, row.mount_id) {
                 break;
             }
@@ -156,7 +207,8 @@ fn open_in_a_copy(folders: &[PathBuf], in_the_copy: fn()) -> io::Result<Vec<Laye
             if !is_on_mount(&below, row.parent_id) {
                 break;
             }
-            opened.push((folder.clone(), below));
+            let path = folder.canonicalize()?;
+            opened.extend(Layer::new(&table, row.parent_id, folder, &path, below));
         }
     }
     in_the_copy();

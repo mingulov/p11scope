@@ -78,9 +78,10 @@ there, or when the image is on composefs. Then
   `--pid` RHEL 9 lets him set one hook for each function, and he gets the calls.
   As root, p11scope opens the layers below such overlays once, at its start: if it has
   to, in a private copy of the mounts that it makes for that moment and takes the
-  overlay off in; the mounts of the system stay as they are. An overlay that is put on
-  its own layer later is not seen through: `--system` leaves its libraries out and
-  names them.
+  overlay off in; the mounts of the system stay as they are. In a `chroot` whose
+  root is such an overlay it does not do that, and an overlay that is put on its own
+  layer later is not seen through: `--system` leaves the libraries there out and names
+  them.
 
 Other tools that use uprobe-multi on such a file can still crash these kernels.
 

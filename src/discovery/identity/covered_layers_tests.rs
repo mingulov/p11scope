@@ -37,7 +37,9 @@ impl Drop for Mounts {
 }
 
 const NAME: &str = "discovery::identity::covered_layers::tests::privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_copy";
-const DIES: &str = "P11SCOPE_TEST_DIES_IN_THE_COPY";
+/// What a process that the test starts does, and a folder for it.
+const SCENE: &str = "P11SCOPE_TEST_COVERED_LAYERS";
+const PLACE: &str = "P11SCOPE_TEST_COVERED_LAYERS_PLACE";
 /// The mounts of the system and those of the copy, while there is one.
 static DURING: Mutex<Vec<[Vec<u8>; 2]>> = Mutex::new(Vec::new());
 
@@ -95,9 +97,8 @@ fn refuse_unshare() {
 #[test]
 #[ignore = "privileged: a tmpfs and overlay mounts, a private copy of the mounts, needs / shared"]
 fn privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_copy() {
-    if std::env::var_os(DIES).is_some() {
-        open_covered_layers(die);
-        unreachable!("the copy was not made");
+    if let Some(scene) = std::env::var_os(SCENE) {
+        return in_a_process_of_its_own(scene.to_str().unwrap());
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -126,10 +127,10 @@ fn privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_cop
     assert_eq!(ours.len(), 5);
     assert!(ours.iter().all(|row| row.is_shared), "needs / shared");
     let is_found = |opened: &[Layer], (place, id): &(PathBuf, (u64, u64))| {
-        opened.iter().any(|(folder, layer)| {
-            let file = below_overlay::fd_path(layer).join("lib.so");
+        opened.iter().any(|layer| {
+            let file = below_overlay::fd_path(&layer.opened).join("lib.so");
             let is = std::fs::metadata(file).map(|it| (it.dev(), it.ino()));
-            folder == place && is.is_ok_and(|is| is == *id)
+            layer.folder == *place && is.is_ok_and(|is| is == *id)
         })
     };
 
@@ -162,11 +163,94 @@ fn privileged_the_mounts_of_the_system_stay_when_overlays_are_taken_off_in_a_cop
     without_a_copy(refuse_unshare);
     without_a_copy(|| scopekit_hostenv::caps::drop_to_keep(!(1 << 21)).unwrap());
 
-    let mut dying = Command::new(std::env::current_exe().unwrap());
-    let dying = dying
-        .args(["--exact", NAME, "--ignored"])
-        .env(DIES, "1")
-        .status();
+    let run = |scene: &str, place: &Path, through: &[&str]| {
+        let this = std::env::current_exe().unwrap();
+        let mut command = Command::new(through.first().map_or(this.as_path(), Path::new));
+        if !through.is_empty() {
+            command.args(&through[1..]).arg(&this);
+        }
+        let command = command.args(["--exact", NAME, "--ignored", "--nocapture"]);
+        command.env(SCENE, scene).env(PLACE, place).status()
+    };
+    let dying = run("dies", &root, &[]);
     assert_eq!(dying.unwrap().signal(), Some(libc::SIGKILL));
     assert!(table("1") == before);
+
+    let own_table = ["unshare", "--mount", "--propagation", "unchanged"];
+    assert!(run("sees the layers", &root, &own_table).unwrap().success());
+    assert!(table("1") == before);
+
+    // A root that is an overlay on its own layer. In it the name of the layer leads to
+    // the overlay, and what the overlay lies on, which is shared, cannot be seen. Only
+    // the process has `/proc` there: the system would keep a mount with one more on it.
+    let jail = root.join("jail");
+    std::fs::create_dir(&jail).unwrap();
+    mounts.add("tmpfs", "mode=755", &jail);
+    std::fs::create_dir(jail.join("proc")).unwrap();
+    std::fs::create_dir_all(jail.join(jail.strip_prefix("/").unwrap())).unwrap();
+    let options = format!("ro,lowerdir={}:{}", more.display(), jail.display());
+    mounts.add("overlay", &options, &jail);
+    let before = table("1");
+    let jailed = run("its root is the overlay", &jail, &own_table);
+    assert!(table("1") == before, "the system lost its mount");
+    assert!(jailed.unwrap().success());
+}
+
+fn in_a_process_of_its_own(scene: &str) {
+    let place = PathBuf::from(std::env::var_os(PLACE).unwrap());
+    if scene == "dies" {
+        open_covered_layers(die);
+        unreachable!("the copy was not made");
+    }
+    let has_other_root = scene == "its root is the overlay";
+    let before = table("1");
+    if has_other_root {
+        let mut command = Command::new("mount");
+        let private = command.arg("--make-private").arg(&place).status();
+        assert!(private.unwrap().success());
+        // It goes away with the mounts of this process.
+        let mut mounts = Mounts::new();
+        mounts.add("proc", "ro", &place.join("proc"));
+        std::mem::forget(mounts);
+        std::os::unix::fs::chroot(&place).unwrap();
+        std::env::set_current_dir("/").unwrap();
+        let own = table("self");
+        let cover = rows(&own).find(|row| mount_point(row) == Path::new("/"));
+        let cover = cover.expect("the root is a mount");
+        assert!(absolute_folders(&cover).contains(&place));
+        assert!(is_on_mount(&open_folder(&place).unwrap(), cover.mount_id));
+        assert!(!rows(&own).any(|row| row.mount_id == cover.parent_id));
+    }
+    let opened = open_covered_layers(note_the_mounts);
+    let during = std::mem::take(&mut *DURING.lock().unwrap());
+    assert_eq!(during.len(), 1, "a copy was made");
+    assert!(during[0][0] == before, "the system lost mounts to the copy");
+    let ours = opened.iter().filter(|it| it.folder.starts_with(&place));
+    assert_eq!(ours.count() > 1, !has_other_root);
+}
+
+/// The kernel shows these only together, so each one is told here.
+#[test]
+fn an_overlay_is_taken_off_only_where_all_that_it_lies_on_is_seen_to_be_private() {
+    let root = "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n";
+    let shared_root = "20 1 8:1 / / rw shared:1 - ext4 /dev/sda1 rw\n";
+    let other = "22 20 0:9 / /run rw shared:3 - tmpfs none rw\n";
+    let overlay = |more: &str| format!("21 20 0:70 / /usr rw {more}- overlay none ro\n");
+    let as_root = "21 20 0:70 / / rw - overlay none ro\n".to_owned();
+    for (table, may) in [
+        (format!("{root}{}", overlay("")), true),
+        (format!("{shared_root}{}", overlay("")), false),
+        (overlay(""), false),
+        (as_root.clone(), false),
+        (format!("{root}{as_root}"), false),
+        (format!("{root}{}", overlay("shared:2 ")), false),
+        (format!("{root}{}{other}", overlay("")), false),
+    ] {
+        let row = rows(table.as_bytes()).find(|row| row.mount_id == b"21");
+        assert_eq!(
+            is_ours_alone(table.as_bytes(), &row.unwrap()),
+            may,
+            "{table}"
+        );
+    }
 }

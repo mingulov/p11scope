@@ -261,6 +261,23 @@ fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
         let on_itself = format!("ro,lowerdir={place}/more:{}", covered.display());
         mounts.add("overlay", &on_itself, &covered);
     }
+    // One more on a folder of such an overlay, with a link to that folder as its layer.
+    let system = disk.join("system");
+    std::fs::create_dir_all(system.join("lib")).unwrap();
+    std::fs::write(system.join("lib/lib.so"), [0x92; 8192]).unwrap();
+    std::os::unix::fs::symlink("system/lib", disk.join("lib")).unwrap();
+    for (layer, at) in [("system", system.clone()), ("lib", system.join("lib"))] {
+        let options = format!("ro,lowerdir={place}/more:{place}/{layer}");
+        mounts.add("overlay", &options, &at);
+    }
+    // The same two the other way round: the one on the folder is hidden below the other.
+    let hides = disk.join("hides");
+    std::fs::create_dir_all(hides.join("lib")).unwrap();
+    std::fs::write(hides.join("lib/lib.so"), [0x93; 8192]).unwrap();
+    for (layer, at) in [("hides/lib", hides.join("lib")), ("hides", hides.clone())] {
+        let options = format!("ro,lowerdir={place}/more:{place}/{layer}");
+        mounts.add("overlay", &options, &at);
+    }
     let search = |name: &str| {
         let library = File::open(root.join(name).join("lib.so")).unwrap();
         BelowOverlay::default().search(&library, &mut BTreeSet::new())
@@ -273,7 +290,7 @@ fn privileged_the_file_of_a_real_overlay_is_found_in_its_layer_or_not_at_all() {
     assert!(!found.is_upper);
 
     drop(found);
-    for covered in ["disk/covered", "whole"] {
+    for covered in ["disk/covered", "whole", "disk/system/lib", "disk/hides/lib"] {
         let found = search(covered).unwrap_or_else(|| panic!("{covered}: not found"));
         assert!(!is_on(&found.file, OVERLAYFS_SUPER_MAGIC).unwrap());
     }

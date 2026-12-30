@@ -19,6 +19,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 # The scripts directory can be an integrity-checked stage: no __pycache__.
 sys.dont_write_bytecode = True
 from oracle_common import (  # noqa: E402
@@ -31,6 +32,7 @@ from oracle_common import (  # noqa: E402
     provider_pin,
     ownership,
 )
+import report_reasons  # noqa: E402
 
 NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
          "C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal")
@@ -130,13 +132,18 @@ LOSS_COUNTERS = ("event_loss", "in_flight_at_end", "start_insert_failures", "unm
 # projects every internal discovery partial that is not a named limit to
 # this generic redacted pair; any other skip (entry loss, another
 # discovery reason) is a different family and still fails.
-DISCLOSABLE_DISCOVERY_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+# Report sentences come from the generated file by canonical name.
+NULL_POINTER_REASON = report_reasons.text("NULL_POINTER_REASON")
+DISCLOSABLE_DISCOVERY_SKIP = {
+    "name": "discovery subject",
+    "reason": report_reasons.text("DISCOVERY_UNAVAILABLE"),
+}
 # Metrics name one of those partials: another program of the machine got a
 # function list whose getter hook did not see it.
 LIST_NOT_SEEN_SKIP = {
     "name": "discovery subject",
-    "reason": "a program got a function list that p11scope did not see; calls of "
-              "functions that only this list has may be missing"}
+    "reason": report_reasons.text("LIST_NOT_SEEN_REASON"),
+}
 
 
 def is_disclosable(skip, mode):
@@ -157,36 +164,42 @@ def is_one_disclosable(skips, mode):
 # report containing it fails closed at the gap gate, in every mode.
 # Kept as a named constant so the vocabulary pin
 # (test_skip_reason_vocabulary.py) keeps it tied to the producer.
-EXIT_MID_FLIGHT_SKIP = {"name": "discovery subject", "reason": "process exited mid-flight"}
+EXIT_MID_FLIGHT_SKIP = {
+    "name": "discovery subject",
+    "reason": report_reasons.text("MID_FLIGHT_REASON"),
+}
 # Learned first-use fixed row (v0.8.0): a provider file the fanotify
 # drain staged after its first use. The staged-file count rides in
 # evidence.learned_staged_files, the loss in
 # evidence.learned_event_loss, the cap excess in
 # evidence.learned_cap_skipped, never in the reason.
-LEARNED_FIRST_USE_SKIP = {"name": "learned provider file",
-                          "reason": "a provider file was learned after its first use; "
-                                    "its earlier calls were not observed"}
+LEARNED_FIRST_USE_SKIP = {
+    "name": "learned provider file",
+    "reason": report_reasons.text("LEARNED_FIRST_RUN_REASON"),
+}
 # The second row of a file learned late: its function table was read late
 # or not at all. A program of the machine that is gone before the table is
 # read files it beside the first-use row (hosted runner, 2026-12-24).
-LEARNED_TABLE_LATE_SKIP = {"name": "learned provider file",
-                           "reason": "the function table of a learned provider file was read "
-                                     "late or not at all; calls through it to functions that "
-                                     "are not exported may be missing before that"}
+LEARNED_TABLE_LATE_SKIP = {
+    "name": "learned provider file",
+    "reason": report_reasons.text("LEARNED_TABLE_LATE_REASON"),
+}
 # A provider file of the machine that p11scope could not examine, as one that
 # is written or removed at that moment (hosted runner, 2026-12-28).
-LEARNED_REFUSED_SKIP = {"name": "learned provider file",
-                        "reason": "a provider file refused examination, so its exports could "
-                                  "not be established; it was not learned"}
+LEARNED_REFUSED_SKIP = {
+    "name": "learned provider file",
+    "reason": report_reasons.text("LEARNED_PROOF_REFUSED_REASON"),
+}
 # Learned unavailable fixed row (F1): file learning was unavailable
 # for the capture (the Rocky 5.14 vendor kernel lacks
 # FAN_REPORT_PIDFD), so short-lived first loads of new provider
 # files were not learned. Pinned to render::LEARNED_SKIP_SUBJECT and
 # render::LEARNED_UNAVAILABLE_REASON by test_public_cli_oracle.py; the rocky-f1 shape accepts exactly
 # this row, never another learned reason.
-LEARNED_UNAVAILABLE_SKIP = {"name": "learned provider file",
-                            "reason": "file learning was unavailable; short-lived first "
-                                      "loads of new provider files were not learned"}
+LEARNED_UNAVAILABLE_SKIP = {
+    "name": "learned provider file",
+    "reason": report_reasons.text("LEARNED_UNAVAILABLE_REASON"),
+}
 # Metrics short-lived scope row (v0.7.2 disclosure): a metrics-lane
 # capture that lost short-lived processes files this one fixed row.
 # The gap count rides in evidence.pid_descendant_gaps, never in the
@@ -194,8 +207,7 @@ LEARNED_UNAVAILABLE_SKIP = {"name": "learned provider file",
 # the pair tied to the producer constants.
 METRICS_SHORT_LIVED_SKIP = {
     "name": "metrics short-lived scope",
-    "reason": "providers loaded only by short-lived processes are not attached "
-              "in metrics mode (no file learning)",
+    "reason": report_reasons.text("METRICS_SHORT_LIVED_REASON"),
 }
 # Ambient-burst lane: the harness census schema consumed by the burst arm.
 CENSUS_SCHEMA = "p11scope/system-cell-census/v1"
@@ -1679,7 +1691,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
                 and ok_metrics_row
                 and all(is_disclosable(skip, mode) or
-                        (isinstance(skip, dict) and skip.get("reason") == "null pointer")
+                        (isinstance(skip, dict) and skip.get("reason") == NULL_POINTER_REASON)
                         for skip in stripped))
             # No ok_multi_skip here: the multi-skip verdict is strict-only
             # (relaxed mode never parses the census), and ok_skip_family
@@ -1874,7 +1886,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and is_one_disclosable(skip_entries, mode)):
         return "owned-provider-counts-with-66-discovery-gap", (
             "owned physical-provider counts match independent successful ledger; "
-            "disclosed 6.6 discovery gap: discovery subject/discovery unavailable; "
+            f"disclosed 6.6 discovery gap: {DISCLOSABLE_DISCOVERY_SKIP['name']}/"
+            f"{DISCLOSABLE_DISCOVERY_SKIP['reason']}; "
             "per-caller attribution is not established")
     if partial_exact:
         gaps = evidence.get("pid_descendant_gaps", 0)
@@ -2011,7 +2024,8 @@ def main(argv=None):
                         help="CI-GAP-1: on the system cells (`system`, `mt-system`) only, disclose nonzero "
                              "pid_descendant_gaps as runner noise instead of failing; "
                              "ruling U1: on `mt-system` only, also disclose the named "
-                             "{discovery subject, discovery unavailable} skips; "
+                             f"{{{DISCLOSABLE_DISCOVERY_SKIP['name']}, "
+                             f"{DISCLOSABLE_DISCOVERY_SKIP['reason']}}} skips; "
                              "the 2026-11-09 ambient-gap ruling qualifies exactly that "
                              "skip family on every system-scope cell with or without this flag; "
                              "the quiet lone-skip half qualifies strict on system and cgroup scopes")

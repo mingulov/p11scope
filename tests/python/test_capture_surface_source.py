@@ -15,6 +15,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 from _loader import load_path
 
 SCRIPT = ROOT / "scripts/check-capture-evidence.py"
@@ -172,7 +174,7 @@ class SurfaceSourceTests(unittest.TestCase):
             vendor_interfaces=1, interface_list="ok",
             aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
             skipped=[{"name": "C_GetFunctionStatus",
-                      "reason": "null pointer"}] * 2)
+                      "reason": report_reasons.text("NULL_POINTER_REASON")}] * 2)
         self.oracle.validate_induced("G1", oracle.document_fixture(evidence))
 
     def test_g1_forged_source_refused(self):
@@ -191,7 +193,7 @@ class SurfaceSourceTests(unittest.TestCase):
             vendor_interfaces=1, interface_list="ok",
             aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
             skipped=[{"name": "C_GetFunctionStatus",
-                      "reason": "null pointer"}] * 2)
+                      "reason": report_reasons.text("NULL_POINTER_REASON")}] * 2)
         with self.assertRaises(AssertionError):
             self.oracle.validate_induced(
                 "G1", oracle.document_fixture(evidence))

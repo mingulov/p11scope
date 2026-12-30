@@ -61,6 +61,7 @@ class FinalizerFixture:
             "scripts/lib.sh", "scripts/prepared-dependency-evidence.py",
             "scripts/prepared-dependency-snapshot.sh", "scripts/merge-checksum-ledgers.py",
             "scripts/check-capture-evidence.py", "scripts/lib/splitsources.py",
+            "scripts/lib/report_reasons.py", "docs/schema/reasons-v3.json",
             "scripts/receipt-lib.sh",
             relative_caller.as_posix(),
         ]
@@ -337,7 +338,8 @@ class PreparedFourCallersTests(unittest.TestCase):
                     "scripts/prepared-dependency-snapshot.sh",
                     "scripts/merge-checksum-ledgers.py",
                     "scripts/check-capture-evidence.py", "scripts/receipt-lib.sh",
-                    "scripts/lib/splitsources.py",
+                    "scripts/lib/splitsources.py", "scripts/lib/report_reasons.py",
+                    "docs/schema/reasons-v3.json",
                 )
                 relative_caller = caller.relative_to(REPOSITORY).as_posix()
                 extra = ()
@@ -474,6 +476,7 @@ class PreparedFourCallersTests(unittest.TestCase):
                 "scripts/matrix/matrix-lib.sh",
                 "scripts/matrix/verify-shared-layer.sh", "scripts/receipt-lib.sh",
                 "scripts/check-capture-evidence.py", "scripts/lib/splitsources.py",
+                "scripts/lib/report_reasons.py", "docs/schema/reasons-v3.json",
             ):
                 destination = root / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)

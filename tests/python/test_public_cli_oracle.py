@@ -26,12 +26,13 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import report_reasons  # noqa: E402
 from public_cli_fixtures import (  # noqa: E402
     NO_UNSEEN_PROGRAMS,
     FOREIGN, LEARNED_ROW, LOSS_COUNTERS, MIDFLIGHT_ROW, NAMES, OWNED,
     PROFILE_FIELDS, PROFILE_ONLY_FIELDS, RETIRED_ROW, UNAVAILABLE_ROW,
     VERDICT_COUNTERS, assert_live_deferral_still_folds, disclose, mt_rv_key,
-    producer_const, producer_exit_row, provider_pin,)
+    producer_exit_row, producer_learned_row, provider_pin,)
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
 _ORACLE_MOD = runpy.run_path(str(ORACLE))
 SHELL = ROOT / "scripts/qualify-public-cli.sh"
@@ -1430,7 +1431,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 1
             d["evidence"]["modules_skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"}]
+                {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
@@ -1520,7 +1521,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 1
             d["evidence"]["modules_skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"}]
+                {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["pid_descendant_gaps"]}
             d["evidence"].update(completeness="PARTIAL", verdict_detail="concrete_gap")
@@ -2471,7 +2472,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # and still fails, strict and relaxed alike.
         def mutate(d, l, r):
             disclose(d, RETIRED_ROW,
-                     {"name": "discovery subject", "reason": "scan budget exhausted"},
+                     {"name": "discovery subject", "reason": report_reasons.text("SCAN_BUDGET_REASON")},
                      causes=("skipped", "coverage_retired_slots"),
                      coverage_retired_slots=68)
         result = self.run_case_mt_system(mutate, want=1)
@@ -2618,8 +2619,7 @@ class RunnerNoiseTests(unittest.TestCase):
     def learned_rows(names, staged=1):
         def mutate(d, l, r):
             d["evidence"]["skipped"] = [
-                {"name": producer_const("LEARNED_SKIP_SUBJECT"),
-                 "reason": producer_const(name)} for name in names]
+                producer_learned_row(name) for name in names]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"]["pid_descendant_gaps"] = 62
@@ -2682,7 +2682,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # counted first-use disclosure, and still fails strict.
         def mutate(d, l, r):
             disclose(d,
-                     {"name": "discovery subject", "reason": "prearm object unavailable"},
+                     {"name": "discovery subject", "reason": report_reasons.text("PREARM_OBJECT_UNAVAILABLE")},
                      causes=("skipped", "pid_descendant_gaps"),
                      pid_descendant_gaps=60)
         result = self.run_case(mutate, cell="system", want=1)
@@ -2693,7 +2693,7 @@ class RunnerNoiseTests(unittest.TestCase):
         # The original refusal stays loud relaxed too.
         def mutate(d, l, r):
             disclose(d,
-                     {"name": "discovery subject", "reason": "prearm object unavailable"},
+                     {"name": "discovery subject", "reason": report_reasons.text("PREARM_OBJECT_UNAVAILABLE")},
                      causes=("skipped", "pid_descendant_gaps"),
                      pid_descendant_gaps=60)
         result = self.run_case(mutate, cell="system", want=1,
@@ -2727,8 +2727,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             row = {
                 "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}
+                "reason": report_reasons.text("LEARNED_FIRST_RUN_REASON")}
             disclose(d, row, row, causes=("skipped", "pid_descendant_gaps"),
                      pid_descendant_gaps=60, learned_staged_files=1)
         result = self.run_case(mutate, cell="system", want=1)
@@ -2833,7 +2832,7 @@ class RunnerNoiseTests(unittest.TestCase):
             disclose(d, LEARNED_ROW, causes=("skipped", "pid_descendant_gaps"),
                      pid_descendant_gaps=60, learned_staged_files=1)
             d["evidence"]["modules_skipped"] = [
-                {"name": "discovery subject", "reason": "discovery unavailable"}]
+                {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}]
         result = self.run_case(mutate, cell="system", want=1)
         self.assertIn("lossy or unknown observation gap class",
                       result["detail"])
@@ -2844,8 +2843,7 @@ class RunnerNoiseTests(unittest.TestCase):
         def mutate(d, l, r):
             d["evidence"]["skipped"] = [{
                 "name": "learned provider file",
-                "reason": "a provider file was learned after its first use; "
-                          "its earlier calls were not observed"}]
+                "reason": report_reasons.text("LEARNED_FIRST_RUN_REASON")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "unknown", "causes": ["skipped", "pid_descendant_gaps"]}
             d["evidence"]["pid_descendant_gaps"] = 60
@@ -4310,8 +4308,7 @@ class RockyF1Tests(unittest.TestCase):
         oracle = self.oracle()
         skip = oracle["LEARNED_UNAVAILABLE_SKIP"]
         self.assertEqual(set(skip), {"name", "reason"})
-        self.assertEqual(skip["name"], producer_const("LEARNED_SKIP_SUBJECT"))
-        self.assertEqual(skip["reason"], producer_const("LEARNED_UNAVAILABLE_REASON"))
+        self.assertEqual(skip, producer_learned_row("LEARNED_UNAVAILABLE_REASON"))
 
     def test_real_f1_evidence_reports_the_record(self):
         oracle = self.oracle()
@@ -4485,8 +4482,7 @@ class RockyF1Tests(unittest.TestCase):
         # at their own pre-gate pin), never a record.
         oracle = self.oracle()
         first_use = dict(oracle["LEARNED_FIRST_USE_SKIP"])
-        disabled = {"name": producer_const("LEARNED_SKIP_SUBJECT"),
-                    "reason": producer_const("LEARNED_DISABLED_REASON")}
+        disabled = producer_learned_row("LEARNED_DISABLED_REASON")
         cases = [
             ("exact-status",
              lambda d, l, r: d["evidence"]["gap_classes"]["observation"].update(

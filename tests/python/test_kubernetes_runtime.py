@@ -175,15 +175,20 @@ class CoordinatorTests(unittest.TestCase):
                      "_canary_emit.py", "json_schema.py"):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
         # The evidence checker's import closure: it reads split
-        # sources through scripts/lib/splitsources.py.
+        # sources through scripts/lib/splitsources.py and the shared
+        # skip-reason sentences through scripts/lib/report_reasons.py.
         shutil.copy2(ROOT / "scripts/lib/splitsources.py",
                      self.root / "scripts/lib/splitsources.py")
+        shutil.copy2(ROOT / "scripts/lib/report_reasons.py",
+                     self.root / "scripts/lib/report_reasons.py")
         # The staged checker enforces the product schema above its
         # own directory; stage it like the guard corpus gate does.
         schemadir = self.root / "docs" / "schema"
         schemadir.mkdir(parents=True)
         shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
                      schemadir / "observed-profile-v3.schema.json")
+        shutil.copy2(ROOT / "docs" / "schema" / "reasons-v3.json",
+                     schemadir / "reasons-v3.json")
         (self.root / "mise.toml").write_text('[tools]\nkind = "0.33.0"\n')
         self.binary = self.root / "p11scope"
         self.binary.write_text("#!/bin/sh\nexit 0\n")

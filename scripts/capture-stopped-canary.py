@@ -28,8 +28,10 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 sys.dont_write_bytecode = True
 from _loader import load_sibling
+import report_reasons
 
 
 custody = load_sibling('canary_process_custody.py')
@@ -1107,15 +1109,11 @@ class CoordinatorSignals:
             issues.extend(files.remove())
 
 
-# The product's row for child stop hooks that could not start (src/render.rs).
-# The owned lanes run with `--pause never`, which asks for none, so the row must
-# not be there. Literals are pinned against the Rust source by
-# test_member_stop_gap_row_tracks_rust_render.
+# The product's row for child stop hooks that could not start. The owned
+# lanes run with `--pause never`, which asks for none, so the row must not
+# be there. The sentence comes from the generated file by canonical name.
 MEMBER_STOP_SKIP_SUBJECT = "run first-map stop"
-MEMBER_STOP_UNAVAILABLE_REASON = (
-    "the run first-map stop was unavailable; "
-    "descendants ran without first-map protection"
-)
+MEMBER_STOP_UNAVAILABLE_REASON = report_reasons.text("MEMBER_STOP_UNAVAILABLE_REASON")
 
 
 class Coordinator:

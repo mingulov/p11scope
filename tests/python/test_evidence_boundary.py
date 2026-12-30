@@ -53,8 +53,10 @@ FIPS_INTERNAL_CHECKS_PATH = (
 SCHEMA_PATH = ROOT / "docs" / "schema" / "observed-profile-v3.schema.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 sys.path.insert(0, str(ROOT / "tests" / "python"))
 import json_schema  # noqa: E402
+import report_reasons  # noqa: E402
 
 
 def load_checker(name="check_capture_evidence_boundary"):
@@ -1522,7 +1524,7 @@ class FipsInternalProducerTests(unittest.TestCase):
         doc = self._nss_partial_document()
         evidence = doc["evidence"]
         evidence["gap_classes"]["observation"]["causes"] += ["skipped", "loader_discovery"]
-        evidence["skipped"] = [{"name": "unknown", "reason": "null pointer"},
+        evidence["skipped"] = [{"name": "unknown", "reason": report_reasons.text("NULL_POINTER_REASON")},
                                {"name": "/private/path", "reason": "UNEXPECTED_PRIVATE_TEXT"}]
         evidence["loader_discovery"] = {"hits": 5, "benign_hits": 4,
                                         "state_read_failures": 0,

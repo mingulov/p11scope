@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons  # noqa: E402
 from public_cli_fixtures import (  # noqa: E402
     NO_UNSEEN_PROGRAMS,
     LOSS_COUNTERS, MIDFLIGHT_ROW, NAMES, OWNED, PROFILE_ONLY_FIELDS,
@@ -590,7 +591,7 @@ class BreadthTests(unittest.TestCase):
         self.run_case(cell="trace-cgroup", want=1, report_text=text)
 
 
-GAP_66_RECORD = {"name": "discovery subject", "reason": "discovery unavailable"}
+GAP_66_RECORD = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
 
 
 def gap_66(report, ledger, receipt):
@@ -614,7 +615,7 @@ class SelectEndpoint66GapTests(unittest.TestCase):
         self.assertEqual(result["qualification"],
                          "owned-provider-counts-with-66-discovery-gap")
         self.assertIn("disclosed 6.6 discovery gap", result["detail"])
-        self.assertIn("discovery subject/discovery unavailable", result["detail"])
+        self.assertIn(f"{GAP_66_RECORD['name']}/{GAP_66_RECORD['reason']}", result["detail"])
 
     def test_exact_gap_passes_strict_as_ambient_gap(self):
         # Ambient-skip lane 2026-11-10 (supersedes the strict-failure
@@ -638,7 +639,7 @@ class SelectEndpoint66GapTests(unittest.TestCase):
         def mutate(d, l, r):
             gap_66(d, l, r)
             d["evidence"]["skipped"] = [
-                {"name": "discovery subject", "reason": "manifest object unavailable"}]
+                {"name": "discovery subject", "reason": report_reasons.text("MANIFEST_OBJECT_UNAVAILABLE")}]
         result = self.run_case(mutate, cell="select-endpoint-system",
                                allow_66_discovery_gap=True, want=1)
         self.assertEqual(result["detail"], "lossy or unknown observation gap class")
@@ -647,7 +648,7 @@ class SelectEndpoint66GapTests(unittest.TestCase):
         def mutate(d, l, r):
             gap_66(d, l, r)
             d["evidence"]["skipped"] = [
-                {"name": "WRONG subject", "reason": "discovery unavailable"}]
+                {"name": "WRONG subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}]
         result = self.run_case(mutate, cell="select-endpoint-system",
                                allow_66_discovery_gap=True, want=1)
         self.assertEqual(result["detail"], "lossy or unknown observation gap class")
@@ -1610,8 +1611,7 @@ class ListNotSeenTests(unittest.TestCase):
 
     NAMED_SKIP = {
         "name": "discovery subject",
-        "reason": "a program got a function list that p11scope did not see; calls of "
-                  "functions that only this list has may be missing"}
+        "reason": report_reasons.text("LIST_NOT_SEEN_REASON")}
 
     def disclose(self, gaps, skips=1):
         return lambda d, l, r: disclose_named_skips(self, d, gaps=gaps, skips=skips)
@@ -1645,7 +1645,7 @@ class MtSystemSkipFamilyTests(unittest.TestCase):
     pair strict on every system-scope cell (see SystemAmbientGapTests)."""
     run_case_mt = MtOracleTests.run_case_mt
 
-    NAMED_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+    NAMED_SKIP = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
 
     disclose = disclose_named_skips
 
@@ -1693,7 +1693,7 @@ class MtSystemSkipFamilyTests(unittest.TestCase):
             self.disclose(d, gaps=2, skips=0)
             d["evidence"]["skipped"] = [{
                 "name": "discovery subject",
-                "reason": "function table unavailable in file-backed data"}]
+                "reason": report_reasons.text("TABLE_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
         result = self.run_case_mt(mutate, cell="mt-system", calls=40, want=1,
@@ -1704,7 +1704,7 @@ class MtSystemSkipFamilyTests(unittest.TestCase):
         def mutate(d, l, r):
             self.disclose(d, gaps=2, skips=0)
             d["evidence"]["skipped"] = [{
-                "name": "C_Digest", "reason": "function entry unavailable"}]
+                "name": "C_Digest", "reason": report_reasons.text("ENTRY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
         result = self.run_case_mt(mutate, cell="mt-system", calls=40, want=1,
@@ -1754,7 +1754,7 @@ class SystemAmbientGapTests(unittest.TestCase):
     run_case_mt = MtOracleTests.run_case_mt
     run_case = BreadthTests.run_case
 
-    NAMED_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+    NAMED_SKIP = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
 
     disclose = disclose_named_skips
 
@@ -1805,7 +1805,7 @@ class SystemAmbientGapTests(unittest.TestCase):
         def mutate(d, l, r):
             self.disclose(d, gaps=2, skips=0)
             d["evidence"]["skipped"] = [{
-                "name": "C_Digest", "reason": "function entry unavailable"}]
+                "name": "C_Digest", "reason": report_reasons.text("ENTRY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped", "pid_descendant_gaps"]}
         result = self.run_case_mt(mutate, cell="mt-system", calls=40, want=1)
@@ -1855,7 +1855,7 @@ class SystemAmbientGapTests(unittest.TestCase):
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=0)
             d["evidence"]["skipped"] = [{
-                "name": "C_Digest", "reason": "function entry unavailable"}]
+                "name": "C_Digest", "reason": report_reasons.text("ENTRY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
         result = self.run_case_mt(mutate, cell="mt-system", calls=40, want=1)
@@ -1980,7 +1980,7 @@ class SystemAmbientGapTests(unittest.TestCase):
         def mutate(d, l, r):
             self.disclose(d, gaps=0, skips=0)
             d["evidence"]["skipped"] = [{
-                "name": "C_Digest", "reason": "function entry unavailable"}]
+                "name": "C_Digest", "reason": report_reasons.text("ENTRY_UNAVAILABLE")}]
             d["evidence"]["gap_classes"]["observation"] = {
                 "status": "lossy", "causes": ["skipped"]}
         result = self.run_case(mutate, cell="metrics-cgroup", want=1)
@@ -2199,7 +2199,7 @@ class MetricsCgroupForkPinTests(unittest.TestCase):
 
     QUAL = "owned-provider-counts-with-partial-verdict"
     GAP = "lossy or unknown observation gap class"
-    NAMED_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+    NAMED_SKIP = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
     SHORT_LIVED_ROW = dict(_ORACLE_MOD["METRICS_SHORT_LIVED_SKIP"])
 
     def disclose_fork(self, report, ledger, *, report_calls=500,

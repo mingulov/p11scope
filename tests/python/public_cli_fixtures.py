@@ -6,11 +6,11 @@ counters, the producer's own words read from its source, and the shape of a
 report that discloses lost observation."""
 
 from pathlib import Path
-import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons  # noqa: E402
 import splitsources  # noqa: E402
 
 NAMES = ("C_GenerateRandom", "C_DigestInit", "C_Digest",
@@ -65,16 +65,23 @@ LIVE_DEFERRAL_INTERNAL_REASON = (
     "recheck; retirement deferred")
 
 # Skipped rows the producer files, as the tests feed them to the oracle.
-UNAVAILABLE_ROW = {"name": "discovery subject", "reason": "discovery unavailable"}
-MIDFLIGHT_ROW = {"name": "discovery subject", "reason": "process exited mid-flight"}
+# Sentences come from the generated file by canonical name.
+UNAVAILABLE_ROW = {
+    "name": "discovery subject",
+    "reason": report_reasons.text("DISCOVERY_UNAVAILABLE"),
+}
+MIDFLIGHT_ROW = {
+    "name": "discovery subject",
+    "reason": report_reasons.text("MID_FLIGHT_REASON"),
+}
 RETIRED_ROW = {
     "name": "counting coverage",
-    "reason": "counting probes were retired mid-capture; "
-              "calls in the retire window were not observed"}
+    "reason": report_reasons.text("COVERAGE_RETIRED_REASON"),
+}
 LEARNED_ROW = {
     "name": "learned provider file",
-    "reason": "a provider file was learned after its first use; "
-              "its earlier calls were not observed"}
+    "reason": report_reasons.text("LEARNED_FIRST_RUN_REASON"),
+}
 
 
 def provider_pin():
@@ -89,28 +96,20 @@ def mt_rv_key(rv):
     return "0x%016x" % rv
 
 
-def producer_render_source():
-    return splitsources.read("src/render.rs") + splitsources.read("src/report_reasons.rs")
-
-
-def producer_const(name):
-    """The exact string value of a `const NAME: &str = "..."` in render.rs."""
-    match = re.search(
-        r'const %s: &str =\s*\n?\s*"((?:[^"\\]|\\.)*)"' % re.escape(name),
-        producer_render_source(),
-    )
-    assert match is not None, f"producer constant {name} missing from render.rs"
-    return match.group(1).replace('\\"', '"').replace("\\\\", "\\")
-
-
 def producer_exit_row():
     """The public exit row as the producer defines it today.
 
-    Built from the render.rs constants, never a pasted copy, so the
+    Built from the generated reasons file, never a pasted copy, so the
     rejection twins below always judge the row the producer emits.
     """
-    return {"name": producer_const("DISCOVERY_SUBJECT"),
-            "reason": producer_const("MID_FLIGHT_REASON")}
+    return {"name": report_reasons.subjects("MID_FLIGHT_REASON")[0],
+            "reason": report_reasons.text("MID_FLIGHT_REASON")}
+
+
+def producer_learned_row(name):
+    """A learned-file row for the canonical reason `name`."""
+    return {"name": report_reasons.subjects(name)[0],
+            "reason": report_reasons.text(name)}
 
 
 def assert_live_deferral_still_folds():
@@ -125,7 +124,8 @@ def assert_live_deferral_still_folds():
     engine = splitsources.read("src/discovery/engine.rs")
     assert LIVE_DEFERRAL_INTERNAL_REASON in engine, \
         "producer stopped filing the live stale-deferral mark"
-    fold = producer_render_source().split("fn is_mid_flight_pair", 1)[1].split("\n}", 1)[0]
+    fold = splitsources.read("src/report_reasons/parse.rs").split(
+        "fn is_mid_flight_pair", 1)[1].split("\n}", 1)[0]
     assert LIVE_DEFERRAL_INTERNAL_REASON in fold, \
         "producer stopped folding the live deferral to the exit row"
 

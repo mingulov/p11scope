@@ -924,12 +924,18 @@ if "--object-pilot" in args:
         for name in ("check-capture-evidence.py", "_canary_emit.py",
                      "json_schema.py", "lane-attach-e2e-oracle.py"):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
+        # The staged checker's sentence loader beside it.
+        (self.repo / "scripts" / "lib").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "scripts/lib/report_reasons.py",
+                     self.repo / "scripts/lib/report_reasons.py")
         # The staged checker enforces the product schema above its
         # own directory; stage it like the guard corpus gate does.
         schemadir = self.repo / "docs" / "schema"
         schemadir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
                      schemadir / "observed-profile-v3.schema.json")
+        shutil.copy2(ROOT / "docs" / "schema" / "reasons-v3.json",
+                     schemadir / "reasons-v3.json")
         (self.repo / "spike").mkdir()
         shutil.copy2(ROOT / "spike/expected.txt", self.repo / "spike/expected.txt")
         checker = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))

@@ -89,8 +89,10 @@ class WorkflowTests(unittest.TestCase):
                            "_canary_emit.py", "json_schema.py"):
                 shutil.copy(ROOT / "scripts" / script, scripts / script)
             # The evidence checker's import closure: it reads split
-            # sources through scripts/lib/splitsources.py.
+            # sources through scripts/lib/splitsources.py and the shared
+            # skip-reason sentences through scripts/lib/report_reasons.py.
             shutil.copy(ROOT / "scripts/lib/splitsources.py", scripts / "lib/splitsources.py")
+            shutil.copy(ROOT / "scripts/lib/report_reasons.py", scripts / "lib/report_reasons.py")
             # The staged checker enforces the product schema above its
             # own directory, mirroring the tree layout (same staging
             # the guard corpus gate uses); without it the first entry fails
@@ -99,6 +101,8 @@ class WorkflowTests(unittest.TestCase):
             schemadir.mkdir(parents=True)
             shutil.copy(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",
                         schemadir / "observed-profile-v3.schema.json")
+            shutil.copy(ROOT / "docs" / "schema" / "reasons-v3.json",
+                        schemadir / "reasons-v3.json")
             shutil.copy(ROOT / "scripts/matrix/check-count-multiset.py", scripts / "matrix")
             fixture = runpy.run_path(str(ROOT / "scripts/check-capture-evidence.py"))
             evidence = fixture["evidence_fixture"](fixture["LEGACY_SURFACES"])

@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 # Needle reads only: answer splitsources.read() from the header chain
 # (the timed suite must not pay cargo costs; graphs are intact here).
 os.environ["P11SCOPE_SPLIT_TOOL"] = "off"
+import report_reasons
 import splitsources
 sys.dont_write_bytecode = True
 from _loader import load_path
@@ -1121,8 +1122,7 @@ assert not finish.exists(), 'FINISH preceded observer finalization'
 facts = {'child_still_running': True, 'handoff_child_pid': child.pid,
          'scheduling': {'phase_mono_ns': {'loop_end_reason': 'expiry'}}}
 member_stop_gap = {'name': 'run first-map stop',
-                   'reason': 'the run first-map stop was unavailable; '
-                             'descendants ran without first-map protection'}
+                   'reason': __OWNED_MEMBER_STOP_REASON__}
 if case in ('false_skip', 'zero_skip'):
     facts['skipped'] = [dict(member_stop_gap)]
 if case == 'handoff_foreign':
@@ -1148,7 +1148,11 @@ def owned_config(pid, directory, case, program, provider):
     lane = 'owned-feature-metrics' if case.endswith('_feature') else 'owned-default-metrics'
     prefix = directory / lane
     executable = directory / 'owned-observer'
-    executable.write_text('#!' + sys.executable + '\n' + OWNED_OBSERVER)
+    # The observer runs standalone: bake the filed sentence in at
+    # write time, never a pasted copy.
+    executable.write_text('#!' + sys.executable + '\n' + OWNED_OBSERVER.replace(
+        "__OWNED_MEMBER_STOP_REASON__",
+        json.dumps(report_reasons.text("MEMBER_STOP_UNAVAILABLE_REASON"))))
     executable.chmod(0o700)
     (directory / 'owned-control.json').write_text(json.dumps({'case': case,
         'outside_pid': pid, 'outside_generation': generation(pid),
@@ -3241,20 +3245,16 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         self.assertEqual(c.MEMBER_STOP_WATCHDOG_ARGV_MARKER, _rust_watchdog_marker())
 
     def test_member_stop_gap_row_tracks_rust_render(self):
-        """The disclosure correlation matches the product's exact gap literals.
+        """The disclosure correlation matches the product's exact gap row.
 
-        finish_owned_observer refuses a report with this row. The literals
-        are parsed from src/render.rs so a one-sided rename fails here
-        instead of silently admitting such a report.
+        finish_owned_observer refuses a report with this row. The
+        subject and sentence are pinned to the generated reasons file
+        (which the Rust test pins to the type), so a one-sided rename
+        fails here instead of silently admitting such a report.
         """
-        render = splitsources.read("src/render.rs")
-        subject = re.findall(
-            r'pub\(crate\) const MEMBER_STOP_SKIP_SUBJECT: &str = "([^"]+)";', render)
-        reason = re.findall(
-            r'pub\(crate\) const MEMBER_STOP_UNAVAILABLE_REASON: &str =\s+"([^"]+)"', render)
-        assert len(subject) == 1 and len(reason) == 1, (subject, reason)
-        self.assertEqual(capture.MEMBER_STOP_SKIP_SUBJECT, subject[0])
-        self.assertEqual(capture.MEMBER_STOP_UNAVAILABLE_REASON, reason[0])
+        entry = report_reasons.load()["MEMBER_STOP_UNAVAILABLE_REASON"]
+        self.assertIn(capture.MEMBER_STOP_SKIP_SUBJECT, entry["subjects"])
+        self.assertEqual(capture.MEMBER_STOP_UNAVAILABLE_REASON, entry["text"])
 
     def test_inventory_requires_the_exact_cgroup_filter_definition(self):
         """The checked-in ELF map list is the authority for CGROUP_FILTER too.

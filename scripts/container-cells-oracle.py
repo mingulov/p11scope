@@ -47,6 +47,10 @@ import argparse
 import json
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import report_reasons
 
 # The ledgered loop of tests/fixtures/public-cli/gated.c, one call each per iteration.
 LEDGER_FUNCTIONS = {
@@ -1016,8 +1020,7 @@ def good_span_profile(b3_iters=250):
             "in_flight_at_end": 0,
             "verdict_detail": "concrete_gap",
             "skipped": [{"name": "discovery subject",
-                         "reason": ("physical identity is ambiguous; "
-                                    "the collision group was not attached")}],
+                         "reason": report_reasons.text("PHYSICAL_IDENTITY_AMBIGUITY")}],
             "pid_namespace": {"observer": "initial", "kernel_pids": "initial",
                               "proc_pids": "observer"},
             "gap_classes": {"observation": {"causes": ["skipped",

@@ -39,11 +39,13 @@ from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "fixtures" / "browser"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 
 import cells
 import flows
 import oracle
 import reap_tree
+import report_reasons
 import softhsm
 import tls_server
 
@@ -2662,7 +2664,7 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         result = self._twin_nomod_known_result("FF-NOMOD", [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
             {"name": "learned provider file",
              "reason": oracle.LEARNED_FIRST_USE_REASON},
         ])
@@ -2679,7 +2681,7 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         result = self._twin_nomod_known_result("FF-NOMOD", [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
             {"name": "discovery subject", "reason": oracle.MID_FLIGHT_REASON},
         ])
         with self.assertRaises(KnownFailure) as raised:
@@ -2695,7 +2697,7 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         result = self._twin_nomod_known_result("FF-NOMOD", [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
             {"name": "discovery subject", "reason": oracle.MID_FLIGHT_REASON},
             {"name": "learned provider file",
              "reason": oracle.LEARNED_FIRST_USE_REASON},
@@ -2711,7 +2713,7 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         result = self._twin_nomod_known_result("FF-NOMOD", [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
             {"name": "provider file", "reason": "a detach window hid calls"},
         ])
         with self.assertRaises(AssertionError) as raised:
@@ -2731,7 +2733,7 @@ class BrowserCells(unittest.TestCase):
                 "causes": sorted(_GAPS_NEVER_MAPPED_RUN),
             }},
             skipped=[
-                {"name": "discovery subject", "reason": "discovery unavailable"},
+                {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
                 {"name": "learned provider file",
                  "reason": oracle.LEARNED_FIRST_USE_REASON},
             ],
@@ -5778,9 +5780,9 @@ class BrowserS1Oracle(unittest.TestCase):
     def test_skipped_run_floor_exact(self):
         """Twin: the run-floor qualification judges records one by one."""
         healthy = {"evidence": {"skipped": [
-            {"name": "discovery subject", "reason": "discovery unavailable"},
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
             {"name": "discovery subject",
-             "reason": "process exited mid-flight"},
+             "reason": report_reasons.text("MID_FLIGHT_REASON")},
             {"name": "learned provider file",
              "reason": oracle.LEARNED_FIRST_USE_REASON},
             {"name": "learned provider file",
@@ -5790,45 +5792,30 @@ class BrowserS1Oracle(unittest.TestCase):
         self.assertEqual(
             oracle.check_skipped_run_floor({"evidence": {}}), [])
         # Every other learned-file reason stays refused (unbounded loss):
-        # all nine non-first-use LEARNED_*_REASON literals from
-        # src/render.rs, verbatim.
+        # all nine non-first-use LEARNED_* reasons by canonical name.
         refused = [
             ("learned provider file",
-             "file learning reached its 32-file per-capture cap; "
-             "further provider files were not learned"),
+             report_reasons.text("LEARNED_CAP_REASON")),
             ("learned provider file",
-             "file-learning events were lost; "
-             "some provider files may not have been learned"),
+             report_reasons.text("LEARNED_OVERFLOW_REASON")),
             ("learned provider file",
-             "a learned provider's tables lost their pinned identity; "
-             "its calls were not observed"),
+             report_reasons.text("LEARNED_TABLE_UNBOUND_REASON")),
             ("learned provider file",
-             "table learning reached its 32-module per-capture cap; "
-             "further provider tables were not learned"),
+             report_reasons.text("LEARNED_TABLE_CAP_REASON")),
             ("learned provider file",
-             "file learning was unavailable; short-lived first loads "
-             "of new provider files were not learned"),
+             report_reasons.text("LEARNED_UNAVAILABLE_REASON")),
             ("learned provider file",
-             "a provider file was replaced or deleted before staging; "
-             "it was not learned"),
+             report_reasons.text("LEARNED_REPLACED_DELETED_REASON")),
             ("learned provider file",
-             "file learning was disabled by the operator; "
-             "short-lived first loads of new provider files were not "
-             "learned"),
+             report_reasons.text("LEARNED_DISABLED_REASON")),
             ("learned provider file",
-             "file learning cannot see filesystems outside the "
-             "observer's mount namespace; provider files opened only "
-             "there were not learned"),
+             report_reasons.text("LEARNED_MOUNT_NAMESPACE_REASON")),
             ("learned provider file",
-             "some filesystems were not marked for file learning, or "
-             "a re-mark pass was still pending or could not start; "
-             "short-lived first loads of new provider files opened "
-             "only there were not learned"),
+             report_reasons.text("LEARNED_UNMARKED_REASON")),
             ("C_Sign", oracle.LEARNED_TABLE_FILE_ONLY_REASON),
             # Retire/detach windows could hide the asserted signs.
             ("C_Sign",
-             "counting probes were retired mid-capture; calls in the "
-             "retire window were not observed"),
+             report_reasons.text("COVERAGE_RETIRED_REASON")),
             # Near-miss records never qualify (exact pairs only).
             # (Structural reasons stay reason-only like the base check,
             # so a structural reason under any name still passes.)
@@ -5882,20 +5869,20 @@ class BrowserS1Oracle(unittest.TestCase):
         missing, so the cell stays red under that name."""
         doc = {"evidence": {"skipped": [
             {"name": "discovery subject",
-             "reason": "exit not proven at capture end"}]}}
+             "reason": report_reasons.text("EXIT_RESCAN_UNPROVEN_PUBLIC_REASON")}]}}
         for check in (oracle.check_skipped_structural,
                       oracle.check_skipped_run_floor):
             with self.subTest(check=check.__name__):
                 failures = check(doc)
                 self.assertNotEqual(failures, [])
-                self.assertIn("exit not proven at capture end", failures[0])
+                self.assertIn(report_reasons.text("EXIT_RESCAN_UNPROVEN_PUBLIC_REASON"), failures[0])
 
     def test_skipped_run_floor_check_report_wiring(self):
         """Twin: the qualification routes through check_report, exclusively."""
         sha = "ab" * 32
         rows = [BrowserCells._twin_row(["C_Sign"], 1, sha)]
         window = [{"name": "discovery subject",
-                   "reason": "process exited mid-flight"}]
+                   "reason": report_reasons.text("MID_FLIGHT_REASON")}]
         _, result = self.s1_result(
             "S1-RUNFLOOR", rows,
             BrowserCells._twin_evidence(skipped=window),
@@ -6538,7 +6525,7 @@ class ClassifierMutationTests(unittest.TestCase):
         mutant = self.mutate("if not known or len(known) + len(structural) != len(skipped):",
                              "if False:")
         report = self.ff_report(skipped=[
-            {"name": "discovery subject", "reason": "discovery unavailable"}])
+            {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}])
         self.assertIsNone(known_failure_signature("FF-NOMOD", report, [], ()))
         self.assertEqual(mutant("FF-NOMOD", report, [], ()),
                          FF_NOMOD_KNOWN_SIGNATURE)

@@ -631,6 +631,11 @@ class MatrixContract(unittest.TestCase):
         # The e16 fixtures include their shared protocol header, which
         # the suffix-limited scan cannot see (LITERAL stops at .c).
         "scripts/qualify-e16-surfaces.py": {"tests/fixtures/e16/e16_protocol.h"},
+        # The staged checkers load the shared skip-reason sentences by
+        # name through scripts/lib/report_reasons.py; the suffix-limited
+        # scan cannot see the JSON the loader resolves from its own path.
+        "scripts/check-capture-evidence.py": {"docs/schema/reasons-v3.json"},
+        "scripts/public-cli-oracle.py": {"docs/schema/reasons-v3.json"},
     }
 
     @classmethod
@@ -716,6 +721,11 @@ class MatrixContract(unittest.TestCase):
                 # emit helper varies between them.
                 (stage / "lib").mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / "scripts/lib/splitsources.py", stage / "lib/splitsources.py")
+                shutil.copy2(ROOT / "scripts/lib/report_reasons.py", stage / "lib/report_reasons.py")
+                schemadir = Path(tmp) / "docs" / "schema"
+                schemadir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / "docs/schema/reasons-v3.json",
+                             schemadir / "reasons-v3.json")
                 missing = subprocess.run(
                     [sys.executable, "-I", str(stage / Path(checker).name), "--self-test"],
                     capture_output=True, text=True, check=False)

@@ -17,6 +17,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 ORACLE_PATH = ROOT / "scripts/container-cells-oracle.py"
 ORACLE = runpy.run_path(str(ORACLE_PATH))
 FIXTURES = ROOT / "tests/python/fixtures/container-cells"
@@ -149,8 +151,7 @@ def span_profile(b3_iters=ITERS_B):
             "in_flight_at_end": 0,
             "verdict_detail": "concrete_gap",
             "skipped": [{"name": "discovery subject",
-                         "reason": ("physical identity is ambiguous; "
-                                    "the collision group was not attached")}],
+                         "reason": report_reasons.text("PHYSICAL_IDENTITY_AMBIGUITY")}],
             "pid_namespace": {"observer": "initial", "kernel_pids": "initial",
                               "proc_pids": "observer"},
             "gap_classes": {"observation": {"causes": ["skipped",

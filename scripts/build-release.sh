@@ -584,6 +584,8 @@ receipt_finalize() {
         [ "$(receipt_digest scripts/build-release.sh 2>/dev/null)" = "$RECEIPT_DRIVER_HASH" ] || t4_result=1
         [ "$(receipt_digest scripts/check-capture-evidence.py 2>/dev/null)" = "$RECEIPT_CHECKER_HASH" ] || t4_result=1
         [ "$(receipt_digest scripts/lib/splitsources.py 2>/dev/null)" = "$RECEIPT_SPLITSOURCES_HASH" ] || t4_result=1
+        [ "$(receipt_digest scripts/lib/report_reasons.py 2>/dev/null)" = "$RECEIPT_REPORT_REASONS_HASH" ] || t4_result=1
+        [ "$(receipt_digest docs/schema/reasons-v3.json 2>/dev/null)" = "$RECEIPT_REASONS_JSON_HASH" ] || t4_result=1
         if [ "$RECEIPT_PREPARED_ADMITTED" -eq 1 ] && [ "$t4_recheck_allowed" -eq 1 ]; then
             if "$T4_TOOL_python3" -I scripts/prepared-dependency-evidence.py recheck \
                 --prefix "$RECEIPT_PREPARED_PREFIX"; then
@@ -718,7 +720,7 @@ receipt_receipt_run() {
         t4_found=$(command -v "$t4_tool") || exit 77
         receipt_pin_tool "$t4_found" "T4_TOOL_$t4_tool" || exit 77
     done
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
+    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py); RECEIPT_REPORT_REASONS_HASH=$(receipt_digest scripts/lib/report_reasons.py); RECEIPT_REASONS_JSON_HASH=$(receipt_digest docs/schema/reasons-v3.json)
     receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     receipt_fact argv "$P11SCOPE_RECEIPT_CALLER_ARGV0 $1"; receipt_fact cwd "$(pwd -P)"
     receipt_fact capture_mode "$RELEASE_CAPTURE_MODE"

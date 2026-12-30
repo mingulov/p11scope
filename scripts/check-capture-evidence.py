@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 sys.dont_write_bytecode = True
 from _canary_emit import guarded_main
+import report_reasons
 import splitsources
 
 
@@ -240,7 +241,7 @@ GAP_CLASS_KEYS = {
     "observation", "attribution", "semantics", "open_calls", "settlement",
     "stdout_data_sink",
 }
-NULL_POINTER_REASON = "null pointer"
+NULL_POINTER_REASON = report_reasons.text("NULL_POINTER_REASON")
 
 
 def table_was_read(walk):
@@ -1442,110 +1443,70 @@ VERSION_TABLES_SCANNED_IA32 = VERSION_TABLES_SCANNED + Counter(
     {("scan", (3, 1), 92): 1, ("scan", (3, 2), 104): 1, ("scan", (3, 9), 104): 1}
 )
 DISCOVERY_SUBJECT = "discovery subject"
-DISCOVERY_UNAVAILABLE = "discovery unavailable"
-ENTRY_UNAVAILABLE = "function entry unavailable"
-TABLE_UNAVAILABLE = "function table unavailable in file-backed data"
-SHARED_OVERLAY_UNCERTAINTY = (
-    "provider files with the same bytes could not be compared by the kernel; a "
-    "call may be counted at more than one of them, or be missing"
-)
+# Report sentences come from the generated file by canonical name; the
+# family NAME tuples below list the same names for the class test.
+DISCOVERY_UNAVAILABLE = report_reasons.text("DISCOVERY_UNAVAILABLE")
+ENTRY_UNAVAILABLE = report_reasons.text("ENTRY_UNAVAILABLE")
+TABLE_UNAVAILABLE = report_reasons.text("TABLE_UNAVAILABLE")
+SHARED_OVERLAY_UNCERTAINTY = report_reasons.text("SHARED_OVERLAY_UNCERTAINTY")
 # Another file under a known number got no hooks (crates/providers/src/refusal.rs).
-FILE_NOT_PROVEN = (
-    "the kernel could not say whether this is the file that is watched under "
-    "the same number already; that one stays, and if they are two, calls "
-    "through this one are missing until that is known"
-)
-FILE_OTHER_FILE = (
-    "another file is watched under the same number already; that one stays, "
-    "and calls through this one are not counted"
-)
-FILE_THIRD_FILE = (
-    "a library and its changed copy are watched under the same number "
-    "already; calls through a third file are not counted"
-)
-FILE_FORGED = (
-    "two different files with the same bytes have one number; which one a "
-    "program uses is not known"
-)
-FILE_OPEN_FOR_WRITING = (
-    "a library file is open for writing; calls into it are not counted until "
-    "it is closed"
-)
-FILE_STILL_CHANGING = (
-    "a library file is changing; it is hooked again once it is read"
-)
-# Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
+FILE_NOT_PROVEN = report_reasons.text("FILE_NOT_PROVEN")
+FILE_OTHER_FILE = report_reasons.text("FILE_OTHER_FILE")
+FILE_THIRD_FILE = report_reasons.text("FILE_THIRD_FILE")
+FILE_FORGED = report_reasons.text("FILE_FORGED")
+FILE_OPEN_FOR_WRITING = report_reasons.text("FILE_OPEN_FOR_WRITING")
+FILE_STILL_CHANGING = report_reasons.text("FILE_STILL_CHANGING")
+# Audit F-13: the fold emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file
 # identities. It is a discovery-scope loss (subject `discovery subject`),
 # not an entry loss; the validator must accept what the producer emits.
-PHYSICAL_IDENTITY_AMBIGUITY = (
-    "physical identity is ambiguous; the collision group was not attached"
-)
+PHYSICAL_IDENTITY_AMBIGUITY = report_reasons.text("PHYSICAL_IDENTITY_AMBIGUITY")
 # OD34: fixed product-limit skips name their limit instead of redacting to
-# `discovery unavailable` (render.rs `capture_skipped_out` allowlist). Each
+# `discovery unavailable` (the fold's allowlist). Each
 # is fixed product wording with no target-derived data; the view form
 # normalizes the configured limit value out so the public vocabulary stays
 # finite. The validator must accept what the producer emits.
-PROCESS_VIEW_CAPACITY_EXHAUSTED = (
-    "capture process-view capacity was exhausted; remaining generations were not scanned"
-)
-LOADER_CONTEXT_CAPACITY_EXHAUSTED = "loader context capacity 256 is exhausted"
-LOADER_CONTEXT_CHILD_RESERVE = (
-    "loader contexts 249-256 are reserved for the run's own command; "
-    "a descendant arm past 248 was refused"
-)
-LOADER_SCAN_LEDGER_EXCEEDED = (
-    "a deferred loader memory scan exceeded the bounded loader-context ledger"
-)
-LOADER_ARM_LEDGER_FULL = "the bounded loader-arm catch-up ledger was full"
+PROCESS_VIEW_CAPACITY_EXHAUSTED = report_reasons.text("PROCESS_VIEW_CAPACITY_EXHAUSTED")
+LOADER_CONTEXT_CAPACITY_EXHAUSTED = report_reasons.text("LOADER_CONTEXT_CAPACITY_EXHAUSTED")
+LOADER_CONTEXT_CHILD_RESERVE = report_reasons.text("LOADER_CONTEXT_CHILD_RESERVE")
+LOADER_SCAN_LEDGER_EXCEEDED = report_reasons.text("LOADER_SCAN_LEDGER_EXCEEDED")
+LOADER_ARM_LEDGER_FULL = report_reasons.text("LOADER_ARM_LEDGER_FULL")
 # Renewing work ceiling (ruling 11:38): an interval that exhausts the
 # discovery work budget files this one fixed row and retries next
-# interval (render.rs `capture_skipped_out` work-ceiling arm). Fixed
+# interval (the fold's work-ceiling arm). Fixed
 # product wording with no target-derived data; repeat filings dedupe
 # to the same row. The validator must accept what the producer emits.
-DISCOVERY_WORK_CEILING_DEFERRED = (
-    "capture discovery work ceiling reached; "
-    "the interval's remaining work was deferred to the next interval"
-)
+DISCOVERY_WORK_CEILING_DEFERRED = report_reasons.text("DISCOVERY_WORK_CEILING_DEFERRED")
 # Tick-quantum and admission-window deferrals: a tick that exhausted
 # its deep-scan budget, or newcomers pending beyond its admission
-# budget, defers the remainder to the next tick (render.rs
-# `capture_skipped_out` tick arms). Fixed product wording with no
-# target-derived data; the isolation shape's counts normalize out
-# here and ride in `evidence.scheduling.newcomer_queue`, never in
-# the reason. The validator must accept what the producer emits.
-TICK_QUANTUM_DEFERRED = (
-    "tick deep-scan quantum exhausted; "
-    "the tick's remaining views were deferred to the next tick"
-)
-ADMISSION_WINDOW_PENDING = (
-    "tick admission window exhausted; "
-    "pending new processes were deferred to the next tick"
-)
+# budget, defers the remainder to the next tick (the fold's tick arms).
+# Fixed product wording with no target-derived data; the isolation
+# shape's counts normalize out here and ride in
+# `evidence.scheduling.newcomer_queue`, never in the reason. The
+# validator must accept what the producer emits.
+TICK_QUANTUM_DEFERRED = report_reasons.text("TICK_QUANTUM_DEFERRED")
+ADMISSION_WINDOW_PENDING = report_reasons.text("ADMISSION_WINDOW_PENDING")
 # View-collapse fix1: the deep-scan selection cap names its limit with one
-# finite sentence (render.rs `capture_skipped_out` scan-cap arm). The three
+# finite sentence (the fold's scan-cap arm). The three
 # engine forms (initial, live, deferred) carry only digit counts plus fixed
 # wording; the counts normalize out here and ride in
 # `evidence.deep_scan_selection`, never in the reason.
-DEEP_SCAN_SELECTION_CAPPED = (
-    "discovery deep-scan selection was capped; "
-    "unselected processes may contain undiscovered providers"
-)
+DEEP_SCAN_SELECTION_CAPPED = report_reasons.text("DEEP_SCAN_SELECTION_CAPPED")
 # Never-stop (2026-11-05): per-object manifest/pre-arm skips and live
 # discovery transport failures project to these finite reasons.
-MANIFEST_OBJECT_UNAVAILABLE = "manifest object unavailable"
-PREARM_OBJECT_UNAVAILABLE = "prearm object unavailable"
-DISCOVERY_TRANSPORT_UNAVAILABLE = "discovery transport unavailable"
+MANIFEST_OBJECT_UNAVAILABLE = report_reasons.text("MANIFEST_OBJECT_UNAVAILABLE")
+PREARM_OBJECT_UNAVAILABLE = report_reasons.text("PREARM_OBJECT_UNAVAILABLE")
+DISCOVERY_TRANSPORT_UNAVAILABLE = report_reasons.text("DISCOVERY_TRANSPORT_UNAVAILABLE")
 # Gap-noise folds: mid-flight exits, scan-budget stops and
 # loader-context misses project to these finite reasons instead of
-# the generic redaction (render.rs `capture_skipped_out` fold arms).
+# the generic redaction (the fold's arms).
 # Each folds exact internal pairs only; folding renames rows, never
 # drops them. The validator must accept what the producer emits.
-MID_FLIGHT_REASON = "process exited mid-flight"
+MID_FLIGHT_REASON = report_reasons.text("MID_FLIGHT_REASON")
 # A process whose memory re-scan failed while it exited, proven exited:
-# one finite row (render.rs `EXIT_RESCAN_PUBLIC_REASON`), its counts and
+# one finite row, its counts and
 # bounded per-process list in the `exit_rescan_*` evidence keys.
-EXIT_RESCAN_REASON = "process exited during its memory re-scan"
+EXIT_RESCAN_REASON = report_reasons.text("EXIT_RESCAN_PUBLIC_REASON")
 EXIT_RESCAN_KEYS = frozenset({
     "exit_rescan_processes", "exit_rescan_calls",
     "exit_rescan_list", "exit_rescan_list_dropped",
@@ -1556,29 +1517,17 @@ EXIT_RESCAN_ENTRY_KEYS = frozenset({
 EXIT_RESCAN_LIST_LIMIT = 16
 EXIT_RESCAN_EXECUTABLE_UNKNOWN = {"not_retained", "unreadable"}
 # A held process never proven exited by capture end keeps the memory
-# latch under its own named row (render.rs
-# `EXIT_RESCAN_UNPROVEN_PUBLIC_REASON`).
-EXIT_RESCAN_UNPROVEN_REASON = "exit not proven at capture end"
-SCAN_BUDGET_REASON = "scan budget exhausted"
-LOADER_CONTEXT_REASON = "no unique attached loader context"
+# latch under its own named row.
+EXIT_RESCAN_UNPROVEN_REASON = report_reasons.text("EXIT_RESCAN_UNPROVEN_PUBLIC_REASON")
+SCAN_BUDGET_REASON = report_reasons.text("SCAN_BUDGET_REASON")
+LOADER_CONTEXT_REASON = report_reasons.text("LOADER_CONTEXT_REASON")
 # A program whose mappings changed during each of up to 30 looks at it.
-MAPPINGS_KEPT_CHANGING_REASON = (
-    "a program changed its mappings each time p11scope read it, so a library "
-    "was not looked at in that program; its calls may be missing"
-)
+MAPPINGS_KEPT_CHANGING_REASON = report_reasons.text("MAPPINGS_KEPT_CHANGING")
 # The hook in the dynamic loader of a program was not set.
-LOADER_HOOK_UNSET_REASON = (
-    "the hook that finds libraries opened later could not be set"
-)
-LOADER_ON_OVERLAY_REASON = (
-    f"{LOADER_HOOK_UNSET_REASON}: the loader is on an overlay "
-    "and its file below was not found"
-)
+LOADER_HOOK_UNSET_REASON = report_reasons.text("LOADER_HOOK_UNSET_REASON")
+LOADER_ON_OVERLAY_REASON = report_reasons.text("LOADER_ON_OVERLAY_REASON")
 # A getter handed out a list more often than its hook saw one.
-LIST_NOT_SEEN_REASON = (
-    "a program got a function list that p11scope did not see; calls of "
-    "functions that only this list has may be missing"
-)
+LIST_NOT_SEEN_REASON = report_reasons.text("LIST_NOT_SEEN_REASON")
 # Run-tree (v0.7.0): a run that follows the command's child processes
 # files its scope gaps under its own subject with finite reasons
 # (render.rs `capture_skipped_out` run-tree arm). The survivor count
@@ -1587,17 +1536,12 @@ LIST_NOT_SEEN_REASON = (
 # A stop while the programs were loaded files one fixed row under its own
 # subject (src/render/verdict/skip_rows.rs).
 CAPTURE_START_SUBJECT = "capture start"
-STOPPED_BEFORE_ATTACH_REASON = (
-    "stopped before the probes were attached; no call was counted"
-)
+STOPPED_BEFORE_ATTACH_REASON = report_reasons.text("STOPPED_BEFORE_ATTACH_REASON")
 CAPTURE_START_REASONS = {STOPPED_BEFORE_ATTACH_REASON}
 RUN_TREE_SUBJECT = "run process tree"
-RUN_TREE_SURVIVORS = (
-    "process-tree members were still present when the command exited; "
-    "their calls after the run end are out of scope"
-)
-RUN_TREE_DEGRADED = "only the started command is observed"
-RUN_TREE_MEMBERSHIP_UNKNOWN = "handed-back descendants are unknown"
+RUN_TREE_SURVIVORS = report_reasons.text("RUN_TREE_SURVIVORS")
+RUN_TREE_DEGRADED = report_reasons.text("RUN_TREE_DEGRADED")
+RUN_TREE_MEMBERSHIP_UNKNOWN = report_reasons.text("RUN_TREE_MEMBERSHIP_UNKNOWN")
 RUN_TREE_REASONS = {
     RUN_TREE_SURVIVORS,
     RUN_TREE_DEGRADED,
@@ -1609,33 +1553,12 @@ RUN_TREE_REASONS = {
 # rides in `evidence.coverage_retired_slots`, the interval in the record's
 # `coverage_retired` unobserved window, never in the reason.
 COVERAGE_RETIRED_SUBJECT = "counting coverage"
-COVERAGE_RETIRED_REASON = (
-    "counting probes were retired mid-capture; "
-    "calls in the retire window were not observed"
-)
-REWRITTEN_FILE_REASON = (
-    "a provider file was rewritten during the capture; calls just after the "
-    "change can be counted under the old file, and calls after its hooks were "
-    "taken off were not counted until its new bytes were hooked"
-)
-REWRITTEN_FILE_LEFT_REASON = (
-    "a provider file was rewritten during the capture and --module-only hooks "
-    "no file again; its calls from then on are not counted"
-)
-UNREAD_FILE_REASON = (
-    "a provider file changed during the capture and its bytes were not read "
-    "again; its hooks stayed, and calls since the change may be calls of other "
-    "bytes"
-)
-SECOND_COPY_REASON = (
-    "a program loaded a changed copy of a provider file while another program "
-    "still used the file from before; both have one number, and calls through "
-    "one of them are missing until it was hooked as well"
-)
-REWRITTEN_FILE_PAUSE_REASON = (
-    "a provider file was rewritten again and again; its new bytes were read "
-    "only after a pause of up to 60 seconds, and calls in the pause were not counted"
-)
+COVERAGE_RETIRED_REASON = report_reasons.text("COVERAGE_RETIRED_REASON")
+REWRITTEN_FILE_REASON = report_reasons.text("REWRITTEN_FILE_REASON")
+REWRITTEN_FILE_LEFT_REASON = report_reasons.text("REWRITTEN_FILE_LEFT_REASON")
+UNREAD_FILE_REASON = report_reasons.text("UNREAD_FILE_REASON")
+SECOND_COPY_REASON = report_reasons.text("SECOND_COPY_REASON")
+REWRITTEN_FILE_PAUSE_REASON = report_reasons.text("REWRITTEN_FILE_PAUSE_REASON")
 COVERAGE_RETIRED_REASONS = {
     COVERAGE_RETIRED_REASON,
     REWRITTEN_FILE_REASON,
@@ -1652,25 +1575,18 @@ COVERAGE_RETIRED_REASONS = {
 # authorization withdrawn while a hook could still win it files one that says
 # why there is no proof.
 PAUSE_SKIP_SUBJECT = "owned pause"
-PAUSE_ARM_FAILED_REASON = (
-    "the pause arm failed before the first epoch; "
-    "the owned child ran without pause protection"
-)
-PAUSE_RELEASE_UNPROVEN_REASON = (
-    "the release after a failed pause arm could not be proven; "
-    "the owned child may have waited stopped"
+PAUSE_ARM_FAILED_REASON = report_reasons.text("PAUSE_ARM_FAILED_REASON")
+PAUSE_RELEASE_UNPROVEN_REASON = report_reasons.text("PAUSE_RELEASE_UNPROVEN_REASON")
+PAUSE_STOP_DOUBT_REASON_NAMES = (
+    "PAUSE_STOP_DOUBT_SEEN_REASON",
+    "PAUSE_STOP_DOUBT_UNREAD_REASON",
+    "PAUSE_STOP_DOUBT_HOOKS_REASON",
+    "PAUSE_STOP_DOUBT_REMOVAL_REASON",
+    "PAUSE_STOP_DOUBT_KEY_REASON",
+    "PAUSE_STOP_DOUBT_ARM_REASON",
 )
 PAUSE_STOP_DOUBT_REASONS = {
-    "the owned pause was withdrawn without proof that no hook had used it "
-    f"({why}); the owned child may have been stopped and was resumed"
-    for why in (
-        "a stop was seen on the child",
-        "the state of the child could not be read",
-        "running hooks could not be waited for",
-        "the key could not be removed",
-        "the key was missing or unreadable",
-        "the result of the arm is not known",
-    )
+    report_reasons.text(name) for name in PAUSE_STOP_DOUBT_REASON_NAMES
 }
 PAUSE_ARM_FAILED_REASONS = {
     PAUSE_ARM_FAILED_REASON,
@@ -1682,10 +1598,7 @@ PAUSE_ARM_FAILED_REASONS = {
 # (render.rs `capture_skipped_out` member-stop arm). No call count is
 # claimed, never guessed.
 MEMBER_STOP_SKIP_SUBJECT = "run first-map stop"
-MEMBER_STOP_UNAVAILABLE_REASON = (
-    "the run first-map stop was unavailable; "
-    "descendants ran without first-map protection"
-)
+MEMBER_STOP_UNAVAILABLE_REASON = report_reasons.text("MEMBER_STOP_UNAVAILABLE_REASON")
 MEMBER_STOP_UNAVAILABLE_REASONS = {MEMBER_STOP_UNAVAILABLE_REASON}
 # Learned-file gaps (v0.7.0): a provider the fanotify drain staged files
 # one fixed first-run gap under its own subject; overflow, the
@@ -1695,106 +1608,30 @@ MEMBER_STOP_UNAVAILABLE_REASONS = {MEMBER_STOP_UNAVAILABLE_REASON}
 # ride in `evidence.learned_staged_files`, `evidence.learned_event_loss`
 # and `evidence.learned_cap_skipped`, never in the reason.
 LEARNED_SKIP_SUBJECT = "learned provider file"
-LEARNED_FIRST_RUN_REASON = (
-    "a provider file was learned after its first use; "
-    "its earlier calls were not observed"
-)
-LEARNED_OVERFLOW_REASON = (
-    "file-learning events were lost; "
-    "some provider files may not have been learned"
-)
-LEARNED_CAP_REASON = (
-    "file learning reached its 32-file per-capture cap; "
-    "further provider files were not learned"
-)
-LEARNED_TABLE_CAP_REASON = (
-    "table learning reached its 32-module per-capture cap; "
-    "further provider tables were not learned"
-)
-LEARNED_TABLE_UNBOUND_REASON = (
-    "a learned provider's tables lost their pinned identity; "
-    "its calls were not observed"
-)
-LEARNED_TABLE_LATE_REASON = (
-    "the function table of a learned provider file was read late or not at all; "
-    "calls through it to functions that are not exported may be missing before that"
-)
-LEARNED_TABLE_FILE_ONLY_REASON = (
-    "no program was seen receiving the function table of a learned provider file; "
-    "calls through another table than the ones in the file may be missing"
-)
-LEARNED_TABLE_SEARCH_ENDED_REASON = (
-    "the search for function tables in a learned provider file used up its "
-    "allowance before the end of the file; calls through a table it did not reach "
-    "may be missing"
-)
-LEARNED_TABLE_TOO_MANY_REASON = (
-    "a learned provider file has more relocations or function tables than p11scope "
-    "reads from a file; calls of very short tools through its tables may be missing"
-)
-LEARNED_TABLE_CUT_SHORT_REASON = (
-    "a learned provider file became shorter or unreadable while p11scope searched "
-    "it for function tables; calls through a table it did not reach may be missing"
-)
-LEARNED_UNAVAILABLE_REASON = (
-    "file learning was unavailable; short-lived first loads "
-    "of new provider files were not learned"
-)
-LEARNED_REPLACED_DELETED_REASON = (
-    "a provider file was replaced or deleted before staging; "
-    "it was not learned"
-)
-LEARNED_UNNAMED_FILE_REASON = (
-    "the kernel did not say which file a learned provider in a container is; "
-    "it got no hooks, so its calls are missing"
-)
-LEARNED_DISABLED_REASON = (
-    "file learning was disabled by the operator; short-lived first loads "
-    "of new provider files were not learned"
-)
-LEARNED_MOUNT_NAMESPACE_REASON = (
-    "file learning cannot see filesystems outside the observer's mount "
-    "namespace; provider files opened only there were not learned"
-)
-LEARNED_UNMARKED_REASON = (
-    "some filesystems were not marked for file learning, or a re-mark "
-    "pass was still pending or could not start; short-lived first loads "
-    "of new provider files opened only there were not learned"
-)
-LEARNED_UNJOINED_REASON = (
-    "a learned loader note never joined a planned row; "
-    "its file is listed unattached"
-)
-LEARNED_NOTE_AMBIGUOUS_REASON = (
-    "a learned note key names more than one live file; "
-    "the note is listed without file details"
-)
-LEARNED_NOTE_UNPINNED_REASON = (
-    "no live pin remains for a learned note key; "
-    "the note is listed without file details"
-)
-LEARNED_PROOF_PAST_RETENTION_REASON = (
-    "a provider file's tables extended past the proof's byte "
-    "retention, so its exports could not be established; "
-    "it was not learned"
-)
-LEARNED_PROOF_SCATTERED_REASON = (
-    "a provider file's section and dynamic-segment views "
-    "disagreed, so its exports could not be established; "
-    "it was not learned"
-)
-LEARNED_PROOF_WITNESS_REASON = (
-    "a provider file's exports witness faulted mid-walk, "
-    "so its exports could not be established; it was not learned"
-)
-LEARNED_PROOF_REFUSED_REASON = (
-    "a provider file refused examination, so its exports "
-    "could not be established; it was not learned"
-)
-LEARNED_PROOF_BUDGET_REASON = (
-    "a provider file exhausted the hash-work budget, "
-    "so its exports could not be established; it was not learned"
-)
+LEARNED_FIRST_RUN_REASON = report_reasons.text("LEARNED_FIRST_RUN_REASON")
+LEARNED_OVERFLOW_REASON = report_reasons.text("LEARNED_OVERFLOW_REASON")
+LEARNED_CAP_REASON = report_reasons.text("LEARNED_CAP_REASON")
+LEARNED_TABLE_CAP_REASON = report_reasons.text("LEARNED_TABLE_CAP_REASON")
+LEARNED_TABLE_UNBOUND_REASON = report_reasons.text("LEARNED_TABLE_UNBOUND_REASON")
+LEARNED_TABLE_LATE_REASON = report_reasons.text("LEARNED_TABLE_LATE_REASON")
+LEARNED_TABLE_FILE_ONLY_REASON = report_reasons.text("LEARNED_TABLE_FILE_ONLY_REASON")
+LEARNED_TABLE_SEARCH_ENDED_REASON = report_reasons.text("LEARNED_TABLE_SEARCH_ENDED_REASON")
+LEARNED_TABLE_TOO_MANY_REASON = report_reasons.text("LEARNED_TABLE_TOO_MANY_REASON")
+LEARNED_TABLE_CUT_SHORT_REASON = report_reasons.text("LEARNED_TABLE_CUT_SHORT_REASON")
+LEARNED_UNAVAILABLE_REASON = report_reasons.text("LEARNED_UNAVAILABLE_REASON")
+LEARNED_REPLACED_DELETED_REASON = report_reasons.text("LEARNED_REPLACED_DELETED_REASON")
+LEARNED_UNNAMED_FILE_REASON = report_reasons.text("LEARNED_UNNAMED_FILE_REASON")
+LEARNED_DISABLED_REASON = report_reasons.text("LEARNED_DISABLED_REASON")
+LEARNED_MOUNT_NAMESPACE_REASON = report_reasons.text("LEARNED_MOUNT_NAMESPACE_REASON")
+LEARNED_UNMARKED_REASON = report_reasons.text("LEARNED_UNMARKED_REASON")
+LEARNED_UNJOINED_REASON = report_reasons.text("LEARNED_UNJOINED_REASON")
+LEARNED_NOTE_AMBIGUOUS_REASON = report_reasons.text("LEARNED_NOTE_AMBIGUOUS_REASON")
+LEARNED_NOTE_UNPINNED_REASON = report_reasons.text("LEARNED_NOTE_UNPINNED_REASON")
+LEARNED_PROOF_PAST_RETENTION_REASON = report_reasons.text("LEARNED_PROOF_PAST_RETENTION_REASON")
+LEARNED_PROOF_SCATTERED_REASON = report_reasons.text("LEARNED_PROOF_SCATTERED_REASON")
+LEARNED_PROOF_WITNESS_REASON = report_reasons.text("LEARNED_PROOF_WITNESS_REASON")
+LEARNED_PROOF_REFUSED_REASON = report_reasons.text("LEARNED_PROOF_REFUSED_REASON")
+LEARNED_PROOF_BUDGET_REASON = report_reasons.text("LEARNED_PROOF_BUDGET_REASON")
 LEARNED_SKIP_REASONS = {
     LEARNED_FIRST_RUN_REASON,
     LEARNED_OVERFLOW_REASON,
@@ -1827,24 +1664,22 @@ LEARNED_SKIP_REASONS = {
 # The gap count rides in `evidence.pid_descendant_gaps`, never in
 # the reason.
 METRICS_SKIP_SUBJECT = "metrics short-lived scope"
-METRICS_SHORT_LIVED_REASON = (
-    "providers loaded only by short-lived processes are not attached "
-    "in metrics mode (no file learning)"
-)
+METRICS_SHORT_LIVED_REASON = report_reasons.text("METRICS_SHORT_LIVED_REASON")
 METRICS_SKIP_REASONS = {METRICS_SHORT_LIVED_REASON}
 # The programs without a hook on the loader: what each loaded after the last
 # look at it is not known (crates/unseen `last_look_rows`).
+LAST_LOOK_REASON_NAMES_BY_SUBJECT = {
+    "programs that ended, libraries loaded last may be missing": frozenset({
+        "LAST_LOOK_ENDED_REASON"
+    }),
+    "libraries loaded after the last look": frozenset({"LAST_LOOK_LOADED_REASON"}),
+    "libraries not checked after the last look": frozenset({
+        "LAST_LOOK_UNCHECKED_REASON"
+    }),
+}
 LAST_LOOK_REASONS_BY_SUBJECT = {
-    "programs that ended, libraries loaded last may be missing": {
-        "a program ended; a library that it loaded after p11scope's last look "
-        "is not listed"
-    },
-    "libraries loaded after the last look": {
-        "a program loaded a library after p11scope's last look; it is not listed"
-    },
-    "libraries not checked after the last look": {
-        "p11scope could not check what a running program loaded after its last look"
-    },
+    subject: {report_reasons.text(name) for name in names}
+    for subject, names in LAST_LOOK_REASON_NAMES_BY_SUBJECT.items()
 }
 # The two minimal-row gaps: a learned note that never joined a pin
 # publishes its row without a digest (never an invented one). The
@@ -1864,38 +1699,18 @@ HANDOFF_STEP_SUBJECTS = frozenset({
     "exec handoff",
     "post-release pause revalidation",
 })
-HANDOFF_STEP_PROFILE = (
-    "the owned startup step failed before the capture loop; "
-    "the report holds what was captured up to the failure"
-)
-HANDOFF_STEP_TRACE = (
-    "the owned startup step failed before the capture loop; "
-    "the trace holds what was captured up to the failure"
-)
-HANDOFF_IDENTITY = (
-    "the terminal identity recheck failed; provider sameness is unproven"
-)
-HANDOFF_TAIL_RETIRE = (
-    "the reaped child's tail could not be retired; "
-    "its events may be missing or double-counted"
-)
-HANDOFF_TAIL_CANCELLED = (
-    "the reaped child's tail drain was cancelled; its events are unproven"
-)
-HANDOFF_TAIL_DEADLINE = (
-    "the reaped child's tail drain reached its deadline; "
-    "its events are unproven"
-)
-HANDOFF_TAIL_DRAIN = (
-    "the reaped child's tail drain failed; its events are unproven"
-)
-HANDOFF_EVENTS_DRAIN = (
-    "the terminal event drain failed; calls past the failure are unproven"
-)
-HANDOFF_EVENTS_OPEN = "the EVENTS reader could not be opened; calls are unproven"
-HANDOFF_COUNTER = "the terminal counter read failed; counts are unproven"
-HANDOFF_RING_LOSS = "the ring-loss line could not be emitted; loss is unproven"
-HANDOFF_KERNEL = "the terminal kernel evidence read failed; loss is unproven"
+HANDOFF_STEP_PROFILE = report_reasons.text("HANDOFF_REASON_STEP_PROFILE")
+HANDOFF_STEP_TRACE = report_reasons.text("HANDOFF_REASON_STEP_TRACE")
+HANDOFF_IDENTITY = report_reasons.text("HANDOFF_REASON_IDENTITY")
+HANDOFF_TAIL_RETIRE = report_reasons.text("HANDOFF_REASON_TAIL_RETIRE")
+HANDOFF_TAIL_CANCELLED = report_reasons.text("HANDOFF_REASON_TAIL_CANCELLED")
+HANDOFF_TAIL_DEADLINE = report_reasons.text("HANDOFF_REASON_TAIL_DEADLINE")
+HANDOFF_TAIL_DRAIN = report_reasons.text("HANDOFF_REASON_TAIL_DRAIN")
+HANDOFF_EVENTS_DRAIN = report_reasons.text("HANDOFF_REASON_EVENTS_DRAIN")
+HANDOFF_EVENTS_OPEN = report_reasons.text("HANDOFF_REASON_EVENTS_OPEN")
+HANDOFF_COUNTER = report_reasons.text("HANDOFF_REASON_COUNTER")
+HANDOFF_RING_LOSS = report_reasons.text("HANDOFF_REASON_RING_LOSS")
+HANDOFF_KERNEL = report_reasons.text("HANDOFF_REASON_KERNEL")
 HANDOFF_GAP_PROVIDER_IDENTITY = "provider identity"
 HANDOFF_GAP_ORIGINAL_ROOT_TAIL = "original root tail"
 HANDOFF_GAP_EVENTS_DRAIN = "events drain"
@@ -1933,6 +1748,9 @@ HANDOFF_REASONS = frozenset(
     for reasons in HANDOFF_REASONS_BY_SUBJECT.values()
     for reason in reasons
 )
+# The two static-probe gap sentences (verdict histogram arms).
+STATIC_GAP_INCOMPLETE = report_reasons.text("STATIC_GAP_INCOMPLETE")
+STATIC_GAP_RECOVERED = report_reasons.text("STATIC_GAP_RECOVERED")
 DISCOVERY_REASONS = {
     DISCOVERY_UNAVAILABLE,
     TABLE_UNAVAILABLE,
@@ -1944,8 +1762,8 @@ DISCOVERY_REASONS = {
     FILE_OPEN_FOR_WRITING,
     FILE_STILL_CHANGING,
     PHYSICAL_IDENTITY_AMBIGUITY,
-    "static probe coverage gap incomplete",
-    "static probes detached and exact pairs reattached",
+    STATIC_GAP_INCOMPLETE,
+    STATIC_GAP_RECOVERED,
     PROCESS_VIEW_CAPACITY_EXHAUSTED,
     DEEP_SCAN_SELECTION_CAPPED,
     LOADER_CONTEXT_CAPACITY_EXHAUSTED,
@@ -1968,12 +1786,12 @@ DISCOVERY_REASONS = {
     LIST_NOT_SEEN_REASON,
     LOADER_CONTEXT_REASON,
 }
-ENTRY_REASONS = {"null pointer", ENTRY_UNAVAILABLE}
+ENTRY_REASONS = {NULL_POINTER_REASON, ENTRY_UNAVAILABLE}
 # The one gated entry-like skip whose subject is not a standard function: a
 # null slot in an unlinked table, renamed `unknown` by the mislabel guard
-# (render.rs `capture_skipped_out` gated_null branch). Entry-granularity, so
+# (the fold's gated_null branch). Entry-granularity, so
 # it joins `entry_skips` as a lane-oracle item — never `discovery_skips`.
-UNKNOWN_NULL_SKIP = {"name": "unknown", "reason": "null pointer"}
+UNKNOWN_NULL_SKIP = {"name": "unknown", "reason": NULL_POINTER_REASON}
 # Both walks publish the provider's two tables, so every walked surface is
 # doubled; the unwalked one is a single scan-side record.
 G1_SURFACES = Counter({("full", 68): 2, ("full", 92): 2, ("not_walked", 0): 1})
@@ -6950,7 +6768,7 @@ def validate_proxy_capacity_fallback(document, module_path=None):
     for skip in evidence["skipped"]:
         require(
             skip.get("name") == "discovery subject"
-            and skip.get("reason") == "discovery unavailable",
+            and skip.get("reason") == DISCOVERY_UNAVAILABLE,
             f"non-ambient skip: {skip!r}",
         )
 
@@ -7704,7 +7522,7 @@ def validate_induced(lane, document):
         aliases = [["C_CancelFunction", "C_WaitForSlotEvent"]]
         # One null-entry disclosure per walking source: the manifest walk and
         # the live scan walk each report the provider's single NULL entry.
-        skipped = [{"name": "C_GetFunctionStatus", "reason": "null pointer"}] * 2
+        skipped = [{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}] * 2
         exact_shape(evidence, 161, 93, 186, G1_SURFACES, 1, "ok")
         exact_g1_surface_sources(evidence)
         exact_common(evidence, aliases=aliases, skipped=skipped, in_flight=0)
@@ -9660,7 +9478,7 @@ def self_test():
     lossy = verdict_doc(unmatched_returns=1)
     exact_metrics_schema(lossy)
     require(lossy["evidence"]["verdict_detail"] == "concrete_gap", lossy["evidence"])
-    null_only = verdict_doc(skipped=[{"name": "C_GetFunctionStatus", "reason": "null pointer"}])
+    null_only = verdict_doc(skipped=[{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}])
     exact_metrics_schema(null_only)
     require(
         null_only["evidence"]["gap_classes"]["observation"]["causes"] == [],
@@ -9672,8 +9490,8 @@ def self_test():
         unreadable["evidence"]["gap_classes"],
     )
     for reason in (
-        "static probe coverage gap incomplete",
-        "static probes detached and exact pairs reattached",
+        STATIC_GAP_INCOMPLETE,
+        STATIC_GAP_RECOVERED,
     ):
         physical_gap = verdict_doc(skipped=[{"name": DISCOVERY_SUBJECT, "reason": reason}])
         exact_metrics_schema(physical_gap)
@@ -9876,7 +9694,7 @@ def self_test():
     validate_proxy_capacity_fallback(softfull, module_path=soft_path)
     ambient = copy.deepcopy(proxy)
     ambient["evidence"]["skipped"] = [
-        {"name": "discovery subject", "reason": "discovery unavailable"}
+        {"name": DISCOVERY_SUBJECT, "reason": DISCOVERY_UNAVAILABLE}
     ] * 2
     settle_fixture_verdict(ambient)
     validate_proxy_capacity_fallback(ambient, module_path=soft_path)
@@ -11713,7 +11531,7 @@ def self_test():
         vendor_interfaces=1,
         interface_list="ok",
         aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
-        skipped=[{"name": "C_GetFunctionStatus", "reason": "null pointer"}] * 2,
+        skipped=[{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}] * 2,
     )
     induced["G1"] = document_fixture(g1)
     g2 = evidence_fixture(LEGACY_SURFACES + LEGACY_SURFACES, sources=("scan", "manifest"))
@@ -13227,7 +13045,7 @@ def self_test():
         vendor_interfaces=1, interface_list="ok",
         aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
         skipped=[{"name": "C_GetFunctionStatus",
-                  "reason": "null pointer"}] * 2,
+                  "reason": NULL_POINTER_REASON}] * 2,
     )
     induced_doc = document_fixture(g1)
     crowded_g1 = copy.deepcopy(induced_doc)

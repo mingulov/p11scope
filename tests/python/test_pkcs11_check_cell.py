@@ -27,6 +27,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 HELPER = ROOT / "scripts" / "ci" / "pkcs11_check_cell_compare.py"
 SCRIPT = ROOT / "scripts" / "ci" / "pkcs11-check-cell.sh"
 
@@ -639,7 +641,7 @@ class TerminalVerdictTests(unittest.TestCase):
         observed = {"evidence": pinned_evidence("smoke", "c")}
         observed["evidence"]["skipped"].append(
             {"name": "discovery subject",
-             "reason": "discovery unavailable"})
+             "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")})
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "smoke", "c")
         self.assertFalse(ok, detail)
@@ -1099,9 +1101,9 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
                 "semantics": [],
             },
             "skipped": [{"name": "discovery subject",
-                         "reason": "discovery unavailable"},
+                         "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")},
                         {"name": "discovery subject",
-                         "reason": "discovery unavailable"}],
+                         "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}],
             "malformed": None,
         })
 

@@ -38,6 +38,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import report_reasons
+
 FAILURE_RECORDS_FILENAME = "failure-records.json"
 
 PINNED_VERSION = "0.3.5"
@@ -435,22 +438,25 @@ def mismatch_records(mismatches):
 # shape-checked only. The single 64658b4cc sample is recorded in
 # EXPECTED_TERMINAL_UNVERIFIED for a future calibration, never
 # consulted by the gate.
+# Report sentences come from the generated file by canonical name.
+DISCOVERY_UNAVAILABLE = report_reasons.text("DISCOVERY_UNAVAILABLE")
+PREARM_OBJECT_UNAVAILABLE = report_reasons.text("PREARM_OBJECT_UNAVAILABLE")
 EXPECTED_TERMINAL = {
     ("smoke", "b"): (
         "PARTIAL", "concrete_gap",
         {"observation": ["loader_discovery", "skipped"],
          "attribution": ["semantic_unverified_slots"],
          "semantics": []},
-        [("discovery subject", "discovery unavailable"),
-         ("discovery subject", "discovery unavailable")],
+        [("discovery subject", DISCOVERY_UNAVAILABLE),
+         ("discovery subject", DISCOVERY_UNAVAILABLE)],
     ),
     ("smoke", "c"): (
         "PARTIAL", "concrete_gap",
         {"observation": ["loader_discovery", "skipped"],
          "attribution": ["discovery_uncorroborated"],
          "semantics": []},
-        [("discovery subject", "discovery unavailable"),
-         ("discovery subject", "discovery unavailable")],
+        [("discovery subject", DISCOVERY_UNAVAILABLE),
+         ("discovery subject", DISCOVERY_UNAVAILABLE)],
     ),
 }
 # The getters of a provider count as proven when its table was read before they
@@ -469,11 +475,10 @@ EXPECTED_TERMINAL_UNVERIFIED = {
                          "unprotected_live_windows"],
          "attribution": ["semantic_unverified_slots"],
          "semantics": []},
-        [("discovery subject", "discovery unavailable"),
-         ("discovery subject", "prearm object unavailable"),
+        [("discovery subject", DISCOVERY_UNAVAILABLE),
+         ("discovery subject", PREARM_OBJECT_UNAVAILABLE),
          ("learned provider file",
-          "a provider file was learned after its first use; "
-          "its earlier calls were not observed")],
+          report_reasons.text("LEARNED_FIRST_RUN_REASON"))],
     ),
     ("full", "c"): (
         "PARTIAL", "concrete_gap",
@@ -484,11 +489,10 @@ EXPECTED_TERMINAL_UNVERIFIED = {
          "semantics": ["auth_state_ambiguities",
                        "semantic_capture_failures",
                        "state_reconciliations"]},
-        [("discovery subject", "discovery unavailable"),
-         ("discovery subject", "prearm object unavailable"),
+        [("discovery subject", DISCOVERY_UNAVAILABLE),
+         ("discovery subject", PREARM_OBJECT_UNAVAILABLE),
          ("learned provider file",
-          "a provider file was learned after its first use; "
-          "its earlier calls were not observed")],
+          report_reasons.text("LEARNED_FIRST_RUN_REASON"))],
     ),
 }
 # Exit-rescan disclosure rows (0.7.3): the fix names a helper that
@@ -496,8 +500,8 @@ EXPECTED_TERMINAL_UNVERIFIED = {
 # scan_unavailable. Exit timing varies run to run, so proven rows are
 # allowed in any count (0..N); they are a disclosure, not a loss.
 # The unproven twin stays red, consistent with the browser oracle.
-EXIT_RESCAN_REASON = "process exited during its memory re-scan"
-EXIT_RESCAN_UNPROVEN_REASON = "exit not proven at capture end"
+EXIT_RESCAN_REASON = report_reasons.text("EXIT_RESCAN_PUBLIC_REASON")
+EXIT_RESCAN_UNPROVEN_REASON = report_reasons.text("EXIT_RESCAN_UNPROVEN_PUBLIC_REASON")
 # Modes whose terminal values are UNVERIFIED (no allowed calibration
 # artifact): shape-checked only, values never compared.
 UNVERIFIED_MODES = frozenset({"full"})

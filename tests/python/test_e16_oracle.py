@@ -28,7 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import _loader  # noqa: E402
+import report_reasons  # noqa: E402
 
 E16 = _loader.load_path(ROOT / "scripts" / "qualify-e16-surfaces.py", "qualify_e16_surfaces")
 CHECKER = _loader.load_path(ROOT / "scripts" / "check-capture-evidence.py", "check_capture_evidence")
@@ -704,7 +706,7 @@ for member in spec:
         modules.append(dict(identity, path=member["hint"], build_id=None))
     elif member["expect"] == "explicit-unsupported" and member["hinted"]:
         skipped.append({"name": "discovery subject",
-                        "reason": "function table unavailable in file-backed data"})
+                        "reason": __E16_TABLE_UNAVAILABLE__})
 # Full v3 documents (fix5 ruling): the harness hands a product-schema
 # template; the fake fills only what it measures (rows, modules,
 # skips), exactly like the real observer fills its envelope.
@@ -731,7 +733,11 @@ class LifecycleBase(unittest.TestCase):
         cls.build.mkdir()
         cls.fixtures = E16.build_fixtures(cls.build)
         cls.fake = cls.base / "fake_observer.py"
-        cls.fake.write_text(FAKE_OBSERVER)
+        # The fake runs standalone in a temp dir: bake the filed
+        # sentence in at write time, never a pasted copy.
+        cls.fake.write_text(FAKE_OBSERVER.replace(
+            "__E16_TABLE_UNAVAILABLE__",
+            json.dumps(report_reasons.text("TABLE_UNAVAILABLE"))))
         binary, obj = fake_observer_binary(cls.base)
         cls.observer_bytes = binary.read_bytes()
         cls.manifest = E16.make_provenance(binary, [obj], git=clean_git)

@@ -23,8 +23,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "lib"))
+import report_reasons
 
 SCHEMA = "p11scope/observed-profile/v3"
 
@@ -374,16 +378,20 @@ def check_capture_intact(report: dict[str, Any]) -> list[str]:
 
 #: Skipped-record reasons that carry no coverage gap: NULL table entries
 #: (never callable) and discovery subjects skipped because the module was
-#: never mapped (the structural never-mapped shape).
-STRUCTURAL_SKIPPED_REASONS = frozenset({"null pointer", "discovery unavailable"})
+#: never mapped (the structural never-mapped shape). Sentences come from
+#: the generated file by canonical name.
+STRUCTURAL_SKIPPED_REASONS = frozenset({
+    report_reasons.text("NULL_POINTER_REASON"),
+    report_reasons.text("DISCOVERY_UNAVAILABLE"),
+})
 
 #: A helper process whose memory re-scan failed while it exited, proven
-#: exited (src/render.rs EXIT_RESCAN_PUBLIC_REASON, verbatim). Its calls
+#: exited. Its calls
 #: were captured by the per-file probes and are counted in
 #: ``exit_rescan_calls``; the row is structural only while no listed
 #: process held a provider mapping without an attached table and none
 #: was dropped from the list (otherwise its calls could be missing).
-EXIT_RESCAN_REASON = "process exited during its memory re-scan"
+EXIT_RESCAN_REASON = report_reasons.text("EXIT_RESCAN_PUBLIC_REASON")
 
 
 def exit_rescan_structural(report: dict[str, Any]) -> bool:
@@ -428,24 +436,19 @@ def check_skipped_structural(report: dict[str, Any]) -> list[str]:
 
 
 #: The learned-file reasons a run-floor cell tolerates: the provider was
-#: first used before the pre-attach scan learned it (LEARNED_FIRST_RUN_REASON
-#: in src/render, verbatim), or its functions are hooked by the table in its
-#: file and no program was seen receiving one (LEARNED_TABLE_FILE_ONLY_REASON).
+#: first used before the pre-attach scan learned it, or its functions are
+#: hooked by the table in its file and no program was seen receiving one.
 #: The cells count the asserted signs exactly beside it. Every other
 #: learned-file reason (overflow, caps, unbound tables, unavailable
 #: learning, replaced files) stays refused: each hides unbounded loss.
-LEARNED_FIRST_USE_REASON = (
-    "a provider file was learned after its first use; "
-    "its earlier calls were not observed")
-LEARNED_TABLE_FILE_ONLY_REASON = (
-    "no program was seen receiving the function table of a learned provider "
-    "file; calls through another table than the ones in the file may be missing")
+LEARNED_FIRST_USE_REASON = report_reasons.text("LEARNED_FIRST_RUN_REASON")
+LEARNED_TABLE_FILE_ONLY_REASON = report_reasons.text("LEARNED_TABLE_FILE_ONLY_REASON")
 RUN_FLOOR_LEARNED_REASONS = (
     LEARNED_FIRST_USE_REASON, LEARNED_TABLE_FILE_ONLY_REASON)
 
 #: Short-lived run-tree children that exited while discovery still
-#: walked them (src/render.rs MID_FLIGHT_REASON, verbatim).
-MID_FLIGHT_REASON = "process exited mid-flight"
+#: walked them.
+MID_FLIGHT_REASON = report_reasons.text("MID_FLIGHT_REASON")
 
 
 def check_skipped_run_floor(report: dict[str, Any]) -> list[str]:

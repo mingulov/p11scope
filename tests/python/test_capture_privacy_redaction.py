@@ -129,6 +129,7 @@ def run_qualify_verify_cli(artifacts, directory, tag):
 _MUTANT_CLOSURE = {
     "scripts/check-capture-evidence.py": [
         "scripts/lib/splitsources.py",
+        "scripts/lib/report_reasons.py",
     ],
     "scripts/dump-owned-bpf-maps.py": [],
     "scripts/check-canary-evidence.py": [
@@ -144,6 +145,7 @@ _MUTANT_CLOSURE = {
         "scripts/trace_tail.py",
         "scripts/check-capture-evidence.py",
         "scripts/lib/splitsources.py",
+        "scripts/lib/report_reasons.py",
     ],
 }
 _GUARD_LINE = "raise SystemExit(guarded_main(main))"
@@ -176,6 +178,8 @@ def run_mutant_cli(rel, argv, directory, tag):
     schemadir.mkdir(parents=True, exist_ok=True)
     shutil.copy(ROOT / "docs/schema/observed-profile-v3.schema.json",
                 schemadir / "observed-profile-v3.schema.json")
+    shutil.copy(ROOT / "docs/schema/reasons-v3.json",
+                schemadir / "reasons-v3.json")
     for extra in _MUTANT_CLOSURE[rel]:
         target = stage / Path(extra).name
         if extra.startswith("scripts/fixtures/"):

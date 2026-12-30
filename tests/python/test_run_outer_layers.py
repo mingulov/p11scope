@@ -58,10 +58,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 
 
 #: Installed mode: set P11SCOPE_OUTER_STRICT=1 on a qualified host to
@@ -339,7 +344,7 @@ def check_hygiene(report, unattributed, unknown, failures, notes):
     # can later separate merge loss from the other folded loss.
     folded = [row for row in (evidence.get("skipped") or [])
               if row.get("name") == "discovery subject"
-              and row.get("reason") == "discovery unavailable"]
+              and row.get("reason") == report_reasons.text("DISCOVERY_UNAVAILABLE")]
     notes.append(f"folded-gaps={len(folded)}")
 
 
@@ -1401,7 +1406,7 @@ class ProxyLiveSignalTwins(unittest.TestCase):
         self.assertIn("tables incl 1 live", verdict.detail)
 
 
-FOLDED_GAP_ROW = {"name": "discovery subject", "reason": "discovery unavailable"}
+FOLDED_GAP_ROW = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
 
 
 class FoldedGapTwins(unittest.TestCase):
@@ -1455,7 +1460,7 @@ class FoldedGapTwins(unittest.TestCase):
         # not folded discovery gaps.
         def gap(report, _ledger):
             report["evidence"]["skipped"] = [
-                {"name": "C_AsyncComplete", "reason": "null pointer"}]
+                {"name": "C_AsyncComplete", "reason": report_reasons.text("NULL_POINTER_REASON")}]
         ledger, report = proxy_fixture(gap)
         verdict = judge_proxy_outer(report, ledger, 0, 2, 2)
         self.assertTrue(verdict, verdict.detail)

@@ -69,17 +69,19 @@ sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(SCRIPTS / "lib"))
 import _loader  # noqa: E402
 from _canary_emit import guarded_main  # noqa: E402
+import report_reasons  # noqa: E402
 
 SCHEMA = "p11scope/e16-qualification/v2"
 PROVENANCE_SCHEMA = "p11scope/e16-observer-provenance/v1"
 ANONYMOUS_SCHEMA = "p11scope/e16-anonymous-mapping-receipt/v1"
 PROFILE_SCHEMA = "p11scope/observed-profile/v3"
 # Internal diagnostic vocabulary (scan.rs NO_TABLE_FOUND_MARKER) and its
-# finite public projection (render.rs TABLE_UNAVAILABLE).
+# finite public projection, from the generated file by canonical name.
 NO_TABLE_DIAGNOSTIC = "no function table was found in its file-backed data"
-TABLE_UNAVAILABLE = "function table unavailable in file-backed data"
+TABLE_UNAVAILABLE = report_reasons.text("TABLE_UNAVAILABLE")
 JIT_BOUNDARY = ("anonymous executable memory is outside the file-backed candidate "
                 "universe; calls into it are neither discovered nor attributed")
 OPERATOR_COMMAND = ("sudo", "-n", "flock", "/var/tmp/p11scope-ws-tmp/privileged.lock",

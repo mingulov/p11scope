@@ -17,12 +17,15 @@ import runpy
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 ORACLE = ROOT / "scripts/public-cli-oracle.py"
 SHELL = ROOT / "scripts/qualify-public-cli.sh"
 
@@ -687,7 +690,7 @@ class BarrierControlTests(unittest.TestCase):
         # verdict unchanged. The e2e test above pins the real order.
         mod = runpy.run_path(str(ORACLE))
         verdict = mod["mt_system_multiskip_verdict"]
-        generic = {"name": "discovery subject", "reason": "discovery unavailable"}
+        generic = {"name": "discovery subject", "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}
         skips = [dict(generic) for _ in range(4)]
 
         def census(extra):

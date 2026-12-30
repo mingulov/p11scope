@@ -28,6 +28,7 @@ import yaml
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import report_reasons
 import splitsources
 PRIV_YML = ROOT / ".github" / "workflows" / "privileged-tests.yml"
 LIB_YML = PRIV_YML.with_name("privileged-lib.yml")
@@ -3529,7 +3530,7 @@ class HostedFipsTests(unittest.TestCase):
             evidence["gap_classes"]["observation"]["causes"].extend(
                 ["loader_discovery", "skipped", self.PRIVATE])
             evidence["discovery"][0]["unobserved_windows"].append({"reason": self.PRIVATE})
-            evidence["skipped"] = [{"name": "C_GetInfo", "reason": "function entry unavailable"},
+            evidence["skipped"] = [{"name": "C_GetInfo", "reason": report_reasons.text("ENTRY_UNAVAILABLE")},
                                    {"name": "C_GetInfo", "reason": self.PRIVATE}]
             evidence["loader_discovery"].update(benign_hits=2, state_read_failures=0,
                                                dlopen_timing={"known_pre_relocation": 1,
@@ -3549,7 +3550,7 @@ class HostedFipsTests(unittest.TestCase):
         self.assertEqual(evidence["observation_causes"], ["loader_discovery", "skipped", "vendor_interfaces"])
         self.assertEqual(evidence["unrecognized_observation_causes"], 1)
         self.assertEqual(evidence["unrecognized_window_reasons"], 1)
-        self.assertEqual(evidence["skip_reasons"], {"function entry unavailable": 1})
+        self.assertEqual(evidence["skip_reasons"], {report_reasons.text("ENTRY_UNAVAILABLE"): 1})
         self.assertEqual(evidence["unrecognized_skip_rows"], 1)
         self.assertEqual(evidence["loader"]["benign_hits"], 2)
         self.assertEqual(evidence["loader"]["state_read_failures"], 0)

@@ -42,8 +42,11 @@ _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py", "scr
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
            "scripts/json_schema.py",
-           # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
+           # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`)
+           # and the shared skip-reason sentences both checkers load by name.
            "scripts/lib/splitsources.py",
+           "scripts/lib/report_reasons.py",
+           "docs/schema/reasons-v3.json",
            "scripts/system-scope-measure.py", "scripts/trace_tail.py",
            # Sourced by the qualifier: the children it started.
            "scripts/owned-children.sh",
@@ -79,8 +82,11 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
     "scripts/check-canary-evidence.py", "scripts/trace_tail.py", "scripts/check-capture-evidence.py",
     "scripts/check-bpf-map-defs.py",
-    # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`).
+    # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`)
+    # and the shared skip-reason sentences it loads by name.
     "scripts/lib/splitsources.py",
+    "scripts/lib/report_reasons.py",
+    "docs/schema/reasons-v3.json",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",
     "scripts/fixtures/canary_workload.c", "scripts/fixtures/privacy-stack-workload.c")
 CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",

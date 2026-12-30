@@ -878,3 +878,33 @@ fn live_candidate_omits_existing_growth_at_capacity_without_aborting() {
         omission.reason
     );
 }
+
+#[test]
+fn a_getter_that_the_user_named_is_counted_from_the_hook_too() {
+    let (_fixture, _view, mut module, pins) = loaded_seed_provider();
+    module.exports = vec!["seed_filler_10".into()];
+    let mut engine = Engine::empty();
+    engine
+        .inputs
+        .hooks
+        .add_spec("seed_filler_10:interface")
+        .unwrap();
+    let candidate = engine
+        .live_candidate(pins, vec![module.clone()], Vec::new())
+        .unwrap();
+    let collected = engine.collect_dynamic_export_work(
+        LoaderContextId::from_case_id(0),
+        std::slice::from_ref(&module),
+        &candidate.pinned,
+        &ScriptedSession::default(),
+        false,
+        &[],
+    );
+    let seeds: Vec<_> = collected
+        .count_only_seeds
+        .iter()
+        .map(|seed| seed.name)
+        .collect();
+    // The row is named by how the getter works, as for those of NSS.
+    assert_eq!(seeds, ["C_GetInterface"]);
+}

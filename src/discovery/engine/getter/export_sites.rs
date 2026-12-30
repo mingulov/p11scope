@@ -2,8 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/discovery/engine/getter.rs
 
-use p11scope_file_functions::getter_kind;
-
 use super::*;
 
 impl Engine {
@@ -287,8 +285,9 @@ impl Engine {
                     continue;
                 };
                 // Before its hook, so that no answer is seen of a call that was
-                // not counted. A name that the user gave has no standard one.
-                if getter_kind(name).is_some() && seed_keys.insert((object, fact.file_offset)) {
+                // not counted. Also for a name that the user gave: the row is
+                // named by how the getter works.
+                if seed_keys.insert((object, fact.file_offset)) {
                     collected.count_only_seeds.push(CountOnlySeedWork {
                         name: abi.standard_name(),
                         object,

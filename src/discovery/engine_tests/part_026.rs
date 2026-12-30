@@ -691,28 +691,9 @@ impl LoadedSeedProvider {
     fn spawn_peer(&mut self) -> u32 {
         let runner = self._dir.path().join("seed-runner");
         let library = self._dir.path().join("seed-provider.so");
-        // Unlinked first: a respawn reusing the slot must never read
-        // the dead peer's report.
-        let ready = self
-            ._dir
-            .path()
-            .join(format!("peer-{}.ready", self.peers.len()));
-        let _ = std::fs::remove_file(&ready);
-        let child = std::process::Command::new(&runner)
-            .arg(&library)
-            .arg(&ready)
-            .die_with_parent()
-            .spawn()
-            .unwrap();
+        let (child, ..) = start_seed_provider(&runner, &library);
         let pid = child.id();
         self.peers.push(child);
-        wait_loaded_seed_peer(
-            self.peers.last_mut().unwrap(),
-            &runner,
-            &library,
-            &ready,
-            |_| {},
-        );
         pid
     }
 
@@ -727,6 +708,37 @@ impl LoadedSeedProvider {
         let _ = child.wait();
         self.spawn_peer()
     }
+}
+
+/// Starts `runner` with `library` and waits until the loader has done its work: a list
+/// of mappings read before that can overlap. Also gives where the library begins.
+fn start_seed_provider(
+    runner: &Path,
+    library: &Path,
+) -> (std::process::Child, scopekit_procfs::maps::MapEntry, PathBuf) {
+    // A program started before this one left its report.
+    let ready = runner.with_extension("ready");
+    let _ = std::fs::remove_file(&ready);
+    let mut child = std::process::Command::new(runner)
+        .arg(library)
+        .arg(&ready)
+        .die_with_parent()
+        .spawn()
+        .unwrap();
+    wait_loaded_seed_peer(&mut child, runner, library, &ready, |_| {});
+    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", child.id())).unwrap()).unwrap();
+    let map_index = MapIndex::new(&maps).expect("nothing is mapped any more");
+    let begin = maps
+        .iter()
+        .find_map(|mapping| match map_index.resolve(mapping.start) {
+            Resolved::File {
+                path: MappedPath::Usable(path),
+                ..
+            } if path == library => Some((mapping.clone(), path)),
+            _ => None,
+        });
+    let (mapping, path) = begin.expect("the provider is mapped");
+    (child, mapping, path)
 }
 
 /// Wait for a seed peer's cooperative READY report: the runner writes

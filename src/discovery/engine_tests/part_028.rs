@@ -97,48 +97,13 @@ int main(int argc, char **argv) {
             .unwrap()
             .success()
     );
-    let child = std::process::Command::new(&runner)
-        .arg(&library)
-        .die_with_parent()
-        .spawn()
-        .unwrap();
+    let (child, mapping, mapped_path) = start_seed_provider(&runner, &library);
     let fixture = LoadedSeedProvider {
         child,
         peers: Vec::new(),
         _dir: dir,
     };
     let view = ProcessView::open(ProcessViewId::for_test(0), fixture.child.id()).unwrap();
-    let mut mapped = None;
-    for _ in 0..200 {
-        let maps =
-            parse_maps(&std::fs::read(format!("/proc/{}/maps", fixture.child.id())).unwrap())
-                .unwrap();
-        let map_index = MapIndex::new(&maps).expect("the loaded child maps snapshot is valid");
-        mapped = maps
-            .iter()
-            .find_map(|mapping| match map_index.resolve(mapping.start) {
-                Resolved::File {
-                    path: MappedPath::Usable(path),
-                    ..
-                } if path == library => Some((mapping.clone(), path)),
-                _ => None,
-            });
-        if mapped.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let (mapping, mapped_path) = mapped.expect("the loaded twin provider is mapped");
-    let mut exec_mapped = false;
-    for _ in 0..500 {
-        let maps = std::fs::read_to_string(format!("/proc/{}/maps", fixture.child.id())).unwrap();
-        if maps_have_executable_image(&maps, &library) {
-            exec_mapped = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(exec_mapped, "the loaded twin provider is executable-mapped");
     let module = mapped_object(&view, &mapping, &mapped_path);
     let pins = pin_test_module(&view, &module);
     (fixture, view, module, pins)

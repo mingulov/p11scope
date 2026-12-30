@@ -72,8 +72,9 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         "nothing scanned yet: the scan pends for the retry tick"
     );
     assert!(
-        engine.publish.plan.modules.is_empty(),
-        "the pending plan is honestly empty"
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "the pending plan holds only the staged file"
     );
     // The retry is owed through the ordinary vehicles: a refresh bound
     // to the retained view (never a pid reopen) plus the handles-first

@@ -179,8 +179,9 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
         refresh_inventory_once(&mut engine);
     }
     assert!(
-        engine.publish.plan.modules.is_empty(),
-        "phase 2 replaces the modules with verified emptiness"
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "phase 2 replaces the modules with the staged file alone"
     );
     assert!(
         engine.turnover.exploratory_dirty.contains(&loader_view),

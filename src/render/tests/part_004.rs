@@ -898,3 +898,19 @@ fn module_only_proved_shape_keeps_global_loss_causes() {
         assert_eq!(ev.completeness, "PARTIAL", "global loss still gates");
     }
 }
+
+/// A changing library files a row with a finite reason: the report says
+/// which library is changing instead of a generic unavailable step.
+#[test]
+fn a_changing_library_row_keeps_its_finite_reason() {
+    use crate::discovery::scan::Skipped;
+    let row = capture_skipped_out(&Skipped {
+        subject: "/private/CHANGING_SUBJECT_SENTINEL.so".into(),
+        reason: p11scope_providers::FileRefusal::StillChanging.text().into(),
+    });
+    assert_eq!(row.name, "discovery subject");
+    assert_eq!(
+        row.reason,
+        p11scope_providers::FileRefusal::StillChanging.text()
+    );
+}

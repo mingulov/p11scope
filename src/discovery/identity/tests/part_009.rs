@@ -180,6 +180,54 @@
         assert_eq!(held.pinned().count(), 0);
     }
 
+    /// The file is being written: the row that is filed names it, so the
+    /// report can say which library is changing, as it does for inventory.
+    #[test]
+    fn a_file_that_is_being_written_files_one_row_naming_it() {
+        use crate::discovery::identity::test_fixture::real_scan_pin;
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lib.so");
+        std::fs::write(&path, "library").unwrap();
+        let mut held = real_scan_pin(&path, None, 1, "half");
+        let seen = real_scan_pin(&path, None, 1, "whole");
+        let skipped = held.absorb(seen);
+        let named: Vec<_> = skipped
+            .iter()
+            .filter(|row| row.subject == path.to_str().unwrap())
+            .collect();
+        assert_eq!(named.len(), 1, "one row names the library: {skipped:?}");
+        assert_eq!(
+            named[0].reason,
+            p11scope_providers::LookFor::Bytes.meanwhile().text(),
+            "the same text inventory files",
+        );
+        assert_eq!(
+            named[0].reason,
+            p11scope_providers::FileRefusal::StillChanging.text(),
+        );
+        assert_eq!(
+            skipped.len(),
+            2,
+            "the generic rewritten row stays: {skipped:?}",
+        );
+    }
+
+    /// A file that rests between passes files no row: only a changing one
+    /// is named.
+    #[test]
+    fn a_file_that_rests_between_passes_files_no_row() {
+        use crate::discovery::identity::test_fixture::real_scan_pin;
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lib.so");
+        std::fs::write(&path, "library").unwrap();
+        let mut held = real_scan_pin(&path, None, 1, "whole");
+        let seen = real_scan_pin(&path, None, 1, "whole");
+        let skipped = held.absorb(seen);
+        assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
     #[test]
     fn contradiction_flags_a_disproved_dependency() {
         // The owning module still agrees; only the entry target's file

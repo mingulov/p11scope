@@ -318,6 +318,10 @@ impl PinnedObjects {
                 self.refuse_collision(key);
                 let files = held.iter().filter(|it| it.relation.is_one_file());
                 self.rewritten.insert(key, files.map(|it| it.id).collect());
+                skipped.push(Skipped {
+                    subject: entry.path.clone(),
+                    reason: LookFor::Bytes.meanwhile().text().into(),
+                });
             }
             FileChoice::Refused(FileRefusal::Forged) if forged => {
                 self.ambiguous_keys.insert(key);

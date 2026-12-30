@@ -1471,6 +1471,9 @@ FILE_OPEN_FOR_WRITING = (
     "a library file is open for writing; calls into it are not counted until "
     "it is closed"
 )
+FILE_STILL_CHANGING = (
+    "a library file is changing; it is hooked again once it is read"
+)
 # Audit F-13: render.rs `capture_skipped_out` emits this sixth reason when
 # equal mapping keys carry unequal or unavailable full opened-file
 # identities. It is a discovery-scope loss (subject `discovery subject`),
@@ -1920,6 +1923,7 @@ DISCOVERY_REASONS = {
     FILE_THIRD_FILE,
     FILE_FORGED,
     FILE_OPEN_FOR_WRITING,
+    FILE_STILL_CHANGING,
     PHYSICAL_IDENTITY_AMBIGUITY,
     "static probe coverage gap incomplete",
     "static probes detached and exact pairs reattached",

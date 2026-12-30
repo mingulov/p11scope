@@ -152,6 +152,7 @@ fn file_refusal(reason: &str) -> Option<&'static str> {
         FileRefusal::ThirdFile,
         FileRefusal::Forged,
         FileRefusal::OpenForWriting,
+        FileRefusal::StillChanging,
     ]
     .map(FileRefusal::text)
     .into_iter()

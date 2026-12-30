@@ -142,6 +142,40 @@ fn tick_once(engine: &mut Engine) {
         .expect("a tick over listed files");
 }
 
+/// The live loop reaches the retry through the discovery batch, which
+/// module-only otherwise leaves before any refresh: a file that appears
+/// is hooked by the batch itself.
+#[test]
+fn a_listed_file_that_appears_later_is_hooked_by_the_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let late = dir.path().join("late.so");
+    let mut engine = module_only_capture(std::slice::from_ref(&late));
+    assert_eq!(engine.publish.plan().slots.len(), 0);
+    std::fs::copy(tabled_library(dir.path()), &late).expect("the provider appears");
+    let mut session = ScriptedSession::with_records([], 0);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let outcome = engine
+        .apply_discovery_batch_with(
+            &mut session,
+            Vec::new(),
+            0,
+            true,
+            false,
+            &mut *collect,
+            None,
+        )
+        .expect("a batch over listed files");
+    assert!(outcome.changed, "the batch hooks the file");
+    let hooked: BTreeSet<u64> = engine
+        .publish
+        .plan()
+        .slots
+        .iter()
+        .map(|slot| slot.file_offset)
+        .collect();
+    assert!(!hooked.is_empty(), "the table hooks");
+}
+
 /// A listed file that is not there at startup is asked again every pass
 /// (R19): when it appears, its table is hooked and its gap is gone.
 #[test]
@@ -265,7 +299,13 @@ fn forward_library(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     let fixture = std::path::Path::new("tests/fixtures/module-only/provider.c");
     let second = dir.join("libsecond.so");
     let built = Command::new("cc")
-        .args(["-shared", "-fPIC", "-DBACKEND", "-Wl,-soname,libsecond.so", "-o"])
+        .args([
+            "-shared",
+            "-fPIC",
+            "-DBACKEND",
+            "-Wl,-soname,libsecond.so",
+            "-o",
+        ])
         .arg(&second)
         .arg(fixture)
         .status()

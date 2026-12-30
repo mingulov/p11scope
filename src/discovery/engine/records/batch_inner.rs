@@ -109,7 +109,30 @@ impl Engine {
         // no hook is changed any more.
         let may_unhook = !session.mutation_stopped() && !self.graph.finishing();
         if self.module_only_active() {
-            let changed = may_unhook && self.leave_rewritten_files(session);
+            let mut changed = may_unhook && self.leave_rewritten_files(session);
+            // Listed files without hooks are asked again every batch
+            // (R19): this branch leaves before any refresh, so the retry
+            // runs here, through the same candidate apply as elsewhere.
+            // The batch owns no discovery work for any record, so the
+            // apply's retirements settle locally, like the main path's.
+            let mut additions_allowed = additions_allowed;
+            let mut pending_views = PendingViewRetirements::new();
+            changed |= self.retry_unhooked_staged_files(
+                session,
+                &mut additions_allowed,
+                &mut pending_views,
+            )?;
+            if !pending_views.is_empty() {
+                let mut closure = PauseClosure::new(additions_allowed && malformed == 0);
+                changed |= self.process_discovery_records(
+                    session,
+                    &mut Vec::new(),
+                    &mut pending_views,
+                    &mut additions_allowed,
+                    collect,
+                    &mut closure,
+                )?;
+            }
             // Module-only: discovery records are drained (above) and
             // dropped. No record processing, loader scan, scope walk or
             // newcomer admission runs; file uprobes on the listed inodes

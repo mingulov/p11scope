@@ -29,8 +29,7 @@ impl Engine {
         {
             return Ok(false);
         }
-        let requested: Vec<PathBuf> = self.inputs.staged_requested().to_vec();
-        if requested.is_empty() {
+        if self.inputs.staged_requested().is_empty() {
             return Ok(false);
         }
         let pinned: BTreeSet<&Path> = self
@@ -39,9 +38,12 @@ impl Engine {
             .iter()
             .map(|input| Path::new(&input.path))
             .collect();
-        let missing: Vec<PathBuf> = requested
-            .into_iter()
+        let missing: Vec<PathBuf> = self
+            .inputs
+            .staged_requested()
+            .iter()
             .filter(|path| !pinned.contains(path.as_path()))
+            .cloned()
             .collect();
         if missing.is_empty() {
             return Ok(false);

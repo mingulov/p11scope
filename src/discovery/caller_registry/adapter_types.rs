@@ -40,9 +40,8 @@ pub(super) struct TrackedCaller<Pin> {
     /// The hook time of a leader exit that is not settled yet.
     pub(super) leader_exit_pending: Option<std::num::NonZeroU64>,
     /// Set when the leader thread provably lived at `record.admitted_ns` (see
-    /// [`CallerAdapter::leader_alive_ns`]): how long after that instant the
-    /// program file was read for the last time, `u32::MAX` when not known.
-    pub(super) named_after_ns: Option<u32>,
+    /// [`CallerAdapter::leader_alive_ns`]).
+    pub(super) leader_alive: bool,
     /// The start of the first later pass that found the pin and the image
     /// unchanged: every read of the admission ended before it.
     pub(super) rechecked_ns: Option<std::num::NonZeroU64>,

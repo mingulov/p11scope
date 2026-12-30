@@ -277,7 +277,7 @@ pub(super) fn decide(
     // Rule 3: never a row recorded before the admission, unless its
     // pre-admission window is provably clean (late binding).
     if row.recorded_at_ns < sighting.first_seen_ns
-        && !state.late_window_clean(row, sighting.named_ns)
+        && !state.late_window_clean(row, sighting.unchanged_ns)
     {
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::BeforeAdmission));
     }
@@ -293,7 +293,7 @@ pub(super) fn decide(
         return DecideOutcome::Decided(Binding::Unbound(UnboundReason::ExecCoverageGap));
     }
     // Rule 4: no exec of the tgid between the admission and the first call, or
-    // before the program of the incarnation was read, and no lost lifecycle
+    // before a later look found the program unchanged, and no lost lifecycle
     // evidence at or after the admission (both horizons cover the row's
     // insertion).
     if state.exec_after_admission(row, sighting) {

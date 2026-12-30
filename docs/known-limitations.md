@@ -356,7 +356,9 @@ What is left: when many programs start at once on a busy machine, some of them
 have no row for the provider, although they still run. All their calls are then
 in a gap that says "no mapping ties the caller to this module", with their
 number, or at the library as those of an unidentified program. No call is given
-to a wrong program, and none is counted twice.
+to a wrong program, and none is counted twice; one exception is known: a start of
+another program (`exec`) that hangs for longer than p11scope waits between two
+looks (about a second) can leave the calls before it at the new program.
 
 In a small virtual machine with kernel 7.4 and all processors busy, each of
 three new programs had 3 of its 13 calls in its row before the fix and all 13
@@ -365,8 +367,9 @@ of 6 runs. When the machine under it had much other work too, 1 to 40 of the 40
 had no row in each of 16 runs; the rows, the gaps and the calls of unidentified
 programs together had all 525 calls every time.
 
-A program that starts other programs in its place (`exec`) twice within a moment
-after a call can also have that call at the library, with its number.
+A program that starts another program in its place (`exec`) within about a
+second after a call, before p11scope has looked at it again, can also have that
+call at the library, with its number.
 
 What to do: look at the gaps for the calls that are not in a row, or start fewer
 programs at once. `profile` did not have the fault that is fixed here; it was not

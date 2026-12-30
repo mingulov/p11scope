@@ -29,21 +29,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
     /// admission proves nothing.
     pub(crate) fn leader_alive_ns(&self, id: CallerId) -> Option<u64> {
         let tracked = self.callers.get(&id)?;
-        tracked.named_after_ns.map(|_| tracked.record.admitted_ns)
-    }
-
-    /// By when the program file of this incarnation was read, `u64::MAX` when
-    /// not known. A program that the process starts later is another one.
-    pub(crate) fn named_ns(&self, id: CallerId) -> u64 {
-        match self.callers.get(&id) {
-            Some(tracked) if tracked.record.admitted_ns != 0 => {
-                match tracked.named_after_ns.unwrap_or(0) {
-                    u32::MAX => u64::MAX,
-                    after => tracked.record.admitted_ns.saturating_add(after.into()),
-                }
-            }
-            _ => u64::MAX,
-        }
+        tracked.leader_alive.then_some(tracked.record.admitted_ns)
     }
 
     /// An instant after every read of the admission of `id`; `None` until a
@@ -297,7 +283,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                named_after_ns: None,
+                leader_alive: false,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {

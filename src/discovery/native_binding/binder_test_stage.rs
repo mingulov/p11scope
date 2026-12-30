@@ -74,7 +74,7 @@ impl NativeBinder {
             sighting: Some(Sighting {
                 caller,
                 first_seen_ns: 0,
-                named_ns: 0,
+                unchanged_ns: Some(0),
                 query: CookieQuery::NoCookie,
                 late: false,
                 sighted_ns: None,

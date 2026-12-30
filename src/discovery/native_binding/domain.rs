@@ -12,7 +12,8 @@ use super::*;
 pub(super) struct Sighting {
     pub(super) caller: CallerId,
     pub(super) first_seen_ns: u64,
-    pub(super) named_ns: u64,
+    /// When a later look found the program of the incarnation unchanged.
+    pub(super) unchanged_ns: Option<u64>,
     pub(super) query: CookieQuery,
     /// Whether a re-sight pass installed this sighting after the row's
     /// read (`false`: taken at read time, decided against the read). A
@@ -111,6 +112,15 @@ pub(super) fn retained_candidate(
 /// unstamped batch never proves an ordering.
 pub(super) fn stamp(ns: u64) -> Option<u64> {
     (ns != u64::MAX).then_some(ns)
+}
+
+/// Until when no start of another program may be recorded, for a call at
+/// `at_ns` to be of the program of an incarnation that a later look found
+/// unchanged at `unchanged_ns`. A start after the call is harmless only after
+/// such a look: the name of the next program is seen before its start is
+/// recorded, so what was read last may be the next one already.
+pub(crate) fn no_start_until(at_ns: u64, unchanged_ns: Option<u64>) -> u64 {
+    unchanged_ns.map_or(u64::MAX, |looked_ns| looked_ns.max(at_ns))
 }
 
 /// One native domain's binding state.
@@ -256,17 +266,16 @@ impl DomainState {
     }
 
     /// Whether the process may have started another program between its first
-    /// sight and the first call, or before its program was read. A start after
-    /// both changes nothing about whose the call is.
+    /// sight and the call, or before a later look found its program unchanged.
     pub(super) fn exec_after_admission(&self, row: &WitnessRow, sighting: &Sighting) -> bool {
-        let until = row.recorded_at_ns.max(sighting.named_ns);
+        let until = no_start_until(row.recorded_at_ns, sighting.unchanged_ns);
         self.exec_within(row.host_tgid, sighting.first_seen_ns, until)
     }
 
     /// How many starts of another program are recorded after the first call and
-    /// after the program was read, of the last two.
+    /// after a look found the program unchanged, of the last two.
     pub(super) fn execs_after(&self, row: &WitnessRow, sighting: &Sighting) -> u64 {
-        let until = row.recorded_at_ns.max(sighting.named_ns);
+        let until = no_start_until(row.recorded_at_ns, sighting.unchanged_ns);
         let Some(execs) = self.exec_ns.get(&row.host_tgid) else {
             return 0;
         };
@@ -276,14 +285,15 @@ impl DomainState {
 
     /// Whether a row recorded before its incarnation's admission may
     /// still bind (late binding): exec coverage already covered the
-    /// row's instant, and no exec of the tgid until its program was read,
-    /// and no lost lifecycle evidence, is recorded at or after it, so no
-    /// exec hides between the row and the admission. Unknown coverage
-    /// fails closed.
-    pub(super) fn late_window_clean(&self, row: &WitnessRow, named_ns: u64) -> bool {
+    /// row's instant, no exec of the tgid is recorded at or after it until a
+    /// look found the program unchanged, and no lost lifecycle evidence is
+    /// recorded at or after it, so no exec hides between the row and the
+    /// admission. Unknown coverage fails closed.
+    pub(super) fn late_window_clean(&self, row: &WitnessRow, unchanged_ns: Option<u64>) -> bool {
         let called_ns = row.recorded_at_ns;
+        let until = no_start_until(called_ns, unchanged_ns);
         !self.predates_coverage(called_ns)
-            && !self.exec_within(row.host_tgid, called_ns, named_ns)
+            && !self.exec_within(row.host_tgid, called_ns, until)
             && !self.loss_ns.is_some_and(|loss_ns| loss_ns >= called_ns)
     }
 

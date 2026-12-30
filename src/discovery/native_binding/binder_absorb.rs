@@ -205,7 +205,7 @@ impl NativeBinder {
                 live.map(|caller| Sighting {
                     caller: caller.id,
                     first_seen_ns: caller.first_seen_ns,
-                    named_ns: caller.named_ns,
+                    unchanged_ns: caller.unchanged_ns,
                     query: identity.query_cookie(row.domain, caller.pin),
                     // A read-time sighting is decided against the row's
                     // read; only a late sighting carries its own query

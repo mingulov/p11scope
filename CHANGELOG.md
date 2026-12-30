@@ -194,8 +194,10 @@ versioned separately and are opaque, exact dispatch keys.
   on a busy machine, some or even all can still have no row; their calls are then
   in a gap or with the unidentified programs, with their number ([KI-58](docs/known-limitations.md#ki-58)).
 - `inventory` keeps the calls of a program that then starts another one in its
-  place (`exec`) in the row of the program that made them. Before, they could be
-  shown as calls of an unidentified program.
+  place (`exec`) in the row of the program that made them, when it has looked at
+  the program once more between the call and the `exec`. Before, they could be
+  shown as calls of an unidentified program. After an `exec` within about a
+  second they still are.
 
 ## [0.8.3] - 2026-12-29
 

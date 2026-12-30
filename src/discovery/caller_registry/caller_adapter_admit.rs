@@ -267,7 +267,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                named_after_ns: None,
+                leader_alive: false,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -443,7 +443,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                named_after_ns: None,
+                leader_alive: false,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -565,7 +565,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             id,
             TrackedCaller {
                 leader_exit_pending: None,
-                named_after_ns: None,
+                leader_alive: false,
                 rechecked_ns: None,
                 image_began_ns: None,
                 record: CallerRecord {
@@ -777,10 +777,12 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         // between would leave the interval labeled with the pre-exec
         // image. Re-sample now: a later observation supersedes, and an
         // unreadable image withholds the proof instead of minting a
-        // possibly mislabeled interval. Any exec at or after the stamp
-        // still vetoes through the recorded hook; an exec before it is
-        // already reflected in this sample. (The display-only launcher
-        // hint keeps its admission sample.)
+        // possibly mislabeled interval. An exec recorded at or after the
+        // stamp vetoes the binder's decisions until a later pass has found
+        // the program unchanged before it: the next program is seen before
+        // its exec is recorded, so this sample may already be of the program
+        // that the record announces. (The display-only launcher hint keeps
+        // its admission sample.)
         let mut fresh_exe = None;
         if proven {
             match self.source.exe_identity(pid) {
@@ -788,11 +790,6 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
                 None => proven = false,
             }
         }
-        let named_after_ns = proven.then(|| {
-            detected()
-                .and_then(|stamp| stamp.saturating_sub(admitted_ns).try_into().ok())
-                .unwrap_or(u32::MAX)
-        });
         let tracked = self
             .callers
             .get_mut(&id)
@@ -802,7 +799,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             tracked.record.exe = Some(exe);
             tracked.record.exec_observed = true;
         }
-        tracked.named_after_ns = named_after_ns;
+        tracked.leader_alive = proven;
         if proven {
             self.proven_by_pid.entry(pid).or_default().push(id);
         }

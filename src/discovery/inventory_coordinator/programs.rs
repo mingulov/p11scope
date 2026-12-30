@@ -10,6 +10,7 @@
 //! earlier record has been read. A later exec does not change that answer.
 
 use super::*;
+use crate::discovery::native_binding::no_start_until;
 use scopekit_identity::KernelExeId;
 
 /// The program that made a departed process's calls: the file its exec
@@ -240,10 +241,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 } else {
                     None
                 };
-                last_read.is_some_and(|read_ns| {
-                    self.programs
-                        .no_exec_between(pid, from_ns, at_ns.max(read_ns))
-                })
+                let until = no_start_until(at_ns, last_read);
+                self.programs.no_exec_between(pid, from_ns, until)
             })
             .map(|record| record.id)
     }

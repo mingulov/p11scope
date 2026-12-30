@@ -277,7 +277,7 @@ impl CallerLookup<Pin> for Lookup<'_> {
         self.0.get(&pid).map(|(id, first_seen_ns, pin)| LiveCaller {
             id: *id,
             first_seen_ns: *first_seen_ns,
-            named_ns: *first_seen_ns,
+            unchanged_ns: Some(*first_seen_ns),
             pin,
         })
     }

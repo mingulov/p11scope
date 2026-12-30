@@ -10,7 +10,7 @@ pub(in crate::discovery::identity::conservative_copy) const MODULE_MISSING: &str
     "module has no comparable pinned identity; it was not attached";
 pub(in crate::discovery::identity::conservative_copy) const MODULE_ABI: &str =
     "module decoder ABI disagrees with its retained pinned identity; its tables were not attached";
-pub(in crate::discovery::identity::conservative_copy) const ENTRY_MISSING: &str =
+pub(crate) const ENTRY_MISSING: &str =
     " could not be reconciled to a comparable pinned object; entry was not attached";
 pub(in crate::discovery::identity::conservative_copy) const ENTRY_ABI: &str =
     " has a different target ABI from its provider; entry was not attached";

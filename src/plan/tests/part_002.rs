@@ -806,7 +806,8 @@ fn move_entry_aside(module: &mut ReconciledModule, name: &str, unpinned: bool) {
     if unpinned {
         table.unpinned.push(Skipped {
             subject: entry.name.to_string(),
-            reason: "target not pinned to a comparable object".into(),
+            reason: "target could not be reconciled to a comparable pinned object; entry was not attached"
+                .into(),
         });
     } else {
         table.null_entries.push(entry.name);

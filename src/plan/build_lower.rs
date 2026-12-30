@@ -272,6 +272,7 @@ pub(super) fn lower_scanned_with(
     let mut skipped = Vec::new();
     let mut entries_seen = 0usize;
     let mut any_authorized = false;
+    let mut table_authorized = Vec::new();
     for (index, table) in scanned.tables.iter().enumerate() {
         // CKF_INTERFACE_FORK_SAFE is bit 0. A table no standard interface exposes
         // is never assumed fork-safe.
@@ -297,6 +298,7 @@ pub(super) fn lower_scanned_with(
         );
         let authorized = table_name_authorized(&score) || staged_table_names(module, index);
         any_authorized |= authorized;
+        table_authorized.push(authorized);
         // Semantic eligibility is name authorization with the manifest
         // contribution removed (controller ruling 2026-11-12 05:25): a
         // stale fallback proof lends names only, so a granting arm
@@ -439,23 +441,52 @@ pub(super) fn lower_scanned_with(
     // count-only, under the export's own spelling. The export is an
     // executable definition from the pin's proof lists, like a pre-arm
     // target. Getters keep their own coverage (pre-arm pieces when the
-    // file is staged, count-only seeds when it is scanned). Only when a
-    // table authorizes names: beside an unlinked heuristic table the API
-    // is uncertain, so no PKCS#11 name is presented (mislabel guard).
-    if any_authorized {
+    // file is staged, count-only seeds when it is scanned). The export
+    // joins its function only across a proved edge: an entry in this
+    // object under an authorized table, a binder-verified cross-object
+    // forward, no entry at all under an authorized table, or a table
+    // acknowledging the name as an entry it cannot place (the pinned
+    // export is then its only known place). An uncertain API (mislabel
+    // guard) or an unproved forward (a forgery plants exactly that
+    // mismatch) leaves the export unhooked.
+    {
         let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
-        // The table entries that live in this object, by name: only
-        // beside one of these is an export another place of the same
-        // function. An entry forwarded elsewhere names bytes of another
-        // object (a forgery plants exactly that mismatch).
         let mut own_entries: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
-        for index in 0..scanned.tables.len() {
-            for (entry, object) in scanned_table_rows(module, index) {
-                if object == module.object {
-                    own_entries
-                        .entry(entry.name)
-                        .or_default()
-                        .push(entry.file_offset);
+        let mut verified_foreign: BTreeSet<&str> = BTreeSet::new();
+        let mut named_entries: BTreeSet<&str> = BTreeSet::new();
+        let mut acknowledged: BTreeSet<&str> = BTreeSet::new();
+        for (index, table) in scanned.tables.iter().enumerate() {
+            let authorized = table_authorized.get(index).copied().unwrap_or(false);
+            let objects = module.entry_objects.get(index);
+            let verified = module.forward_verified.get(index);
+            for unpinned in &table.unpinned {
+                // Only a pinning failure acknowledges: the table placed
+                // the function but its target is not comparable, so the
+                // pinned export is its only known place. A refused
+                // cross-object edge (unverified forward, another
+                // library) names an uncertain provider and stays silent.
+                if unpinned.reason.contains(
+                    crate::discovery::identity::conservative_copy::scanned_rebind::ENTRY_MISSING
+                        .trim_start(),
+                ) {
+                    acknowledged.insert(unpinned.subject.as_str());
+                }
+            }
+            for (entry_i, entry) in table.entries.iter().enumerate() {
+                named_entries.insert(entry.name);
+                let object = objects.and_then(|objects| objects.get(entry_i).copied());
+                if object == Some(module.object) {
+                    if authorized {
+                        own_entries
+                            .entry(entry.name)
+                            .or_default()
+                            .push(entry.file_offset);
+                    }
+                } else if verified
+                    .and_then(|verified| verified.get(entry_i).copied())
+                    .unwrap_or(false)
+                {
+                    verified_foreign.insert(entry.name);
                 }
             }
         }
@@ -466,9 +497,12 @@ pub(super) fn lower_scanned_with(
             if !targeted.insert(*file_offset) {
                 continue;
             }
-            let same_function = own_entries.get(name.as_str()).is_some_and(|offsets| {
-                offsets.iter().any(|offset| *offset != *file_offset)
-            });
+            let same_function = own_entries
+                .get(name.as_str())
+                .is_some_and(|offsets| offsets.iter().any(|offset| *offset != *file_offset))
+                || verified_foreign.contains(name.as_str())
+                || (!named_entries.contains(name.as_str())
+                    && (any_authorized || acknowledged.contains(name.as_str())));
             if !same_function {
                 continue;
             }

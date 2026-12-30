@@ -153,9 +153,12 @@ fn a_table_with_a_function_of_another_library_keeps_the_others() {
         .find(|table| table.entries.is_empty())
         .expect("the foreign list is kept");
     assert!(!foreign.unpinned.is_empty());
-    assert!(foreign.unpinned.iter().all(|missing| {
-        crate::discovery::scan::is_another_library_reason(&missing.reason)
-    }));
+    assert!(
+        foreign
+            .unpinned
+            .iter()
+            .all(|missing| { crate::discovery::scan::is_another_library_reason(&missing.reason) })
+    );
 }
 
 /// Which function a getter of another library is only a process shows, and the

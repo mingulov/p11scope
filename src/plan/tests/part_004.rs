@@ -601,7 +601,8 @@ fn sole_complete_unpinned_entry_refuses() {
     module.forward_verified[0].remove(position);
     table.unpinned.push(Skipped {
         subject: entry.name.to_string(),
-        reason: "target not pinned to a comparable object".into(),
+        reason: "target could not be reconciled to a comparable pinned object; entry was not attached"
+            .into(),
     });
     let exports: Vec<(String, u64)> = module
         .exports

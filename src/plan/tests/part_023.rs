@@ -112,7 +112,8 @@ fn a_table_held_twice_keeps_its_probes_across_an_unfinished_rescan() {
     let name = drop_entry(&mut waiting, 1, 67);
     waiting.scanned.tables[1].unpinned.push(Skipped {
         subject: name.to_string(),
-        reason: "target not pinned to a comparable object".into(),
+        reason: "target could not be reconciled to a comparable pinned object; entry was not attached"
+            .into(),
     });
     assert_probes_stay(sole_complete_module(), waiting, "unbound returned row");
 

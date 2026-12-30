@@ -42,7 +42,7 @@ pub(crate) use scanned_rebind::{
     InstalledModulesBacking, RetainedScannedInputs, ScannedInputMeasure, ScannedRebindCursor,
 };
 
-mod scanned_rebind;
+pub(crate) mod scanned_rebind;
 
 #[cfg(test)]
 mod lifecycle_tests {

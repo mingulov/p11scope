@@ -390,7 +390,8 @@ fn live_sibling_with_incomplete_return_keeps_static_grant_without_replace() {
     paired.entry_objects[1].remove(position);
     paired.scanned.tables[1].unpinned.push(Skipped {
         subject: entry.name.to_string(),
-        reason: "target not pinned to a comparable object".into(),
+        reason: "target could not be reconciled to a comparable pinned object; entry was not attached"
+            .into(),
     });
     assert_eq!(
         paired.scanned.tables[1].decoded_slot_count(),
@@ -618,7 +619,8 @@ fn getter_export_table_with_unpinned_nonnull_stays_count_only() {
     module.forward_verified[0].remove(position);
     module.scanned.tables[0].unpinned.push(Skipped {
         subject: entry.name.to_string(),
-        reason: "target not pinned to a comparable object".into(),
+        reason: "target could not be reconciled to a comparable pinned object; entry was not attached"
+            .into(),
     });
     assert_eq!(module.scanned.tables[0].decoded_slot_count(), 92);
     let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());

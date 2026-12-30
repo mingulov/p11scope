@@ -665,7 +665,7 @@ pub(crate) use conservative_copy::{
 };
 use scopekit_credit::memory_size;
 
-mod conservative_copy;
+pub(crate) mod conservative_copy;
 
 /// Resolves `file` in this view's mount table, re-reading the table once when
 /// the fd's mount row is missing (mount-table churn races the first read).

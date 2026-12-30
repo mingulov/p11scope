@@ -557,7 +557,7 @@ fn watch(signals: &libc::sigset_t) {
     let mut wait = ROUND;
     loop {
         let time = libc::timespec {
-            tv_sec: wait.as_secs() as libc::time_t,
+            tv_sec: wait.as_secs() as _,
             tv_nsec: wait.subsec_nanos() as _,
         };
         // SAFETY: both structures live through the call, and no report is asked.

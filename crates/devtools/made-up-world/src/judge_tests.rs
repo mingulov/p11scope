@@ -107,6 +107,9 @@ fn a_program_that_runs_has_a_row_or_is_named() {
     assert!(kinds(&gone).contains(&Kind::SomeoneElses), "none has ended");
     let mut ended = ran(5);
     ended.ended = true;
+    let faults = judge(std::slice::from_ref(&ended), true, &gone);
+    assert_eq!(faults[0].kind, Kind::SomeoneElses, "it is not named");
+    gone.modules[0].named = vec![NAME];
     assert!(judge(&[ended], true, &gone).is_empty());
 }
 

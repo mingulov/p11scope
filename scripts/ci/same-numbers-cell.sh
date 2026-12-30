@@ -34,6 +34,8 @@ mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd) || exit 2
 gcc -std=gnu17 -O1 -Wall -pthread -o "$OUT/driver" \
   "$REPO/tests/fixtures/same-numbers/driver.c" -ldl || exit 2
+gcc -std=gnu17 -O1 -Wall -shared -fPIC -fvisibility=hidden -o "$OUT/asked.so" \
+  "$REPO/tests/fixtures/same-numbers/asked.c" || exit 2
 python3 -I "$HERE/same_numbers_run.py" "$P" "$OUT/driver" "$OUT" --set "$SET" || exit 2
 python3 -I "$HERE/same_numbers_compare.py" "$OUT" --require "$SET" \
   --known "$REPO/tests/fixtures/same-numbers/known-differences.json"

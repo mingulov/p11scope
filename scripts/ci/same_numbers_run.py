@@ -31,7 +31,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from same_numbers_cells import PIN, SETS  # noqa: E402
+from same_numbers_cells import PIN, SETS, WORD_SCENES  # noqa: E402
 
 # Bounds, not tuning: a cell that needs more is broken.
 READY_SECONDS = 180
@@ -132,6 +132,10 @@ class Run:
         self.folder(self.state, user=True)
         shutil.copyfile(self.softhsm_source, self.providers["softhsm"]["module"])
         os.chmod(self.providers["softhsm"]["module"], 0o755)
+        # Another file of the same library, for the scenes that load a second.
+        self.folder(self.state / "second", user=True)
+        shutil.copyfile(self.softhsm_source, self.second("lategone"))
+        os.chmod(self.second("lategone"), 0o755)
         for name in ("soft", "nss", "nssf", "home"):
             self.folder(self.state / name, user=True)
         self.file(self.state / "softhsm2.conf",
@@ -166,6 +170,11 @@ class Run:
             check=True, timeout=60, stdout=subprocess.PIPE, text=True).stdout
         check_proxy_modules(listing)
 
+    def second(self, scene):
+        if scene == "asked":
+            return str(self.driver.parent / "asked.so")
+        return str(self.state / "second" / "libsofthsm2.so")
+
     def env(self, provider):
         return {**os.environ, **provider["env"]}
 
@@ -175,6 +184,8 @@ class Run:
                 "--getter", provider.get("getter", "C_GetFunctionList")]
         if "label" in provider:
             argv += ["--label", provider["label"]]
+        if scene in WORD_SCENES:
+            argv += ["--second", self.second(scene)]
         if sync:
             argv += ["--sync", str(work)]
         return argv
@@ -239,7 +250,9 @@ class Run:
                      *self.driver_argv(provider, meta["scene"], work, True)],
                     env={**self.env(provider), "DRV_LINGER": str(
                         LINGER_SECONDS if command.startswith("inventory")
-                        else 0)}, stdout=log, stderr=log, cwd=work)
+                        # These end as a program does, at once.
+                        and meta["scene"] not in WORD_SCENES else 0)},
+                    stdout=log, stderr=log, cwd=work)
             wait_file(work / "ready", drv, "driver not ready")
             if command.endswith("-cgroup"):
                 cgroup = Path(f"/sys/fs/cgroup/p11scope-same-{drv.pid}")

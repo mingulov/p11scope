@@ -14,7 +14,10 @@ that command, provider, scene and number with exactly that value, and a listed
 number that no longer differs is red too. A cell that did not run, or whose
 report or screen is missing or damaged, is red. No tolerance. The only rows
 that may be short are those of a program that ended early, and by no more
-calls than inventory itself gives as missing (short_of_the_ended_program).
+calls than inventory itself gives as missing (short_of_the_ended_program). In
+the scenes lategone, lateload and asked, calls can come before the hooks: there
+the word must be partial in every command and nothing may be counted above what
+the driver did; the other numbers of those cells are not compared.
 
 Compared: calls, errors, succeeded calls, errors by return code and calls
 without a return, per function; the word of the report as each command printed
@@ -47,10 +50,10 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from same_numbers_cells import (  # noqa: E402
-    COMMANDS, MATRIX, SETS, tables_may_be_missing)
+    COMMANDS, MATRIX, SETS, WORD_SCENES, tables_may_be_missing)
 from same_numbers_reports import read_report  # noqa: E402
 from same_numbers_truth import (  # noqa: E402
-    Damaged, library_version, surviving_image, truth)
+    Damaged, library_version, surviving_image, threads, truth)
 
 SCHEMA = "p11scope/known-differences/v1"
 ISSUE_RE = re.compile(r"^(KI-[0-9]{2}|[RN][0-9]+)$")
@@ -174,6 +177,20 @@ def new_notes():
     return {"R3": [], "R17": [], "short": []}
 
 
+def word_only(folder, want, got, odd):
+    """A scene in which how much is missed depends on when the hooks came:
+    the report must say partial, and counts nothing the driver did not do
+    (before an attached command's hooks included)."""
+    result = dict(odd)
+    if got.get("complete") != "PARTIAL":
+        result["complete"] = got.get("complete", "no word")
+    counted = got.get("calls", 0) + got.get("calls at another library", 0)
+    done = sum(threads(folder / "work" / "truth.txt").values())
+    if counted > done:
+        result["calls above what the driver did"] = counted - done
+    return result
+
+
 def differences(folder, state, notes=None):
     """{number: value the command printed} where it is not the driver's, and
     where the command disagrees with itself. notes takes what R3 and R17 let
@@ -186,6 +203,8 @@ def differences(folder, state, notes=None):
             raise Damaged(f"{key} {meta[key]}")
     want = truth(folder / "work" / "truth.txt", meta["command"])
     got, kinds, odd = read_report(folder, meta, state)
+    if meta["scene"] in WORD_SCENES:
+        return word_only(folder, want, got, odd)
     if tables_may_be_missing(meta["scene"], meta["command"]):
         short_of_the_ended_program(
             folder, meta, want, got,

@@ -644,6 +644,34 @@ class EndedProgramCase(CompareCase):
                       "closed (listed as 9)", output.getvalue())
 
 
+class WordSceneCase(CompareCase):
+    """Calls can come before the hooks: every command must say partial."""
+
+    CELL = ("softhsm", "asked", "profile-pid")
+
+    def report(self, word):
+        report = profile()
+        report["evidence"]["completeness"] = word
+        return report
+
+    def test_only_partial_passes_whatever_is_missed(self):
+        short = self.report("PARTIAL")
+        del short["functions"][0]
+        short["layer_totals"]["logical"]["calls"] -= 1
+        short["cgroups"][0]["calls"] -= 1
+        self.cell(short, self.CELL)
+        self.passed(self.CELL)
+        self.cell(self.report("COMPLETE"), self.CELL)
+        self.assertIn("complete is COMPLETE", self.failed(cell=self.CELL))
+
+    def test_more_than_the_driver_did_is_red(self):
+        report = self.report("PARTIAL")
+        report["functions"][0]["calls"] += 3
+        self.cell(report, self.CELL)
+        self.assertIn("calls above what the driver did",
+                      self.failed(cell=self.CELL))
+
+
 class ListCase(CompareCase):
     def test_damaged_list(self):
         for numbers in ({}, {"calls": 1.5}, {"calls": {}},

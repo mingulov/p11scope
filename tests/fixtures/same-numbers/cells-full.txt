@@ -37,3 +37,15 @@ same-numbers-p11proxy-plain-run
 same-numbers-p11proxy-plain-profile-pid
 same-numbers-p11proxy-plain-trace-pid
 same-numbers-p11proxy-plain-inventory-pid
+same-numbers-softhsm-lategone-profile-pid
+same-numbers-softhsm-lategone-trace-pid
+same-numbers-softhsm-lategone-inventory-pid
+same-numbers-softhsm-lategone-inventory-cgroup
+same-numbers-softhsm-lateload-profile-pid
+same-numbers-softhsm-lateload-trace-pid
+same-numbers-softhsm-lateload-inventory-pid
+same-numbers-softhsm-lateload-inventory-cgroup
+same-numbers-softhsm-asked-profile-pid
+same-numbers-softhsm-asked-trace-pid
+same-numbers-softhsm-asked-inventory-pid
+same-numbers-softhsm-asked-inventory-cgroup

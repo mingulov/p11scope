@@ -4,8 +4,9 @@
 // Each event is one line appended to the truth file, so that threads, forked
 // children and exec'ed images all add to the same record.
 //   driver --module P [--getter SYM] [--scene S] --truth F [--sync DIR]
-//          [--initargs STR] [--label L]
+//          [--initargs STR] [--label L] [--second P2]
 // Scenes: setup plain threads fork exec shell late
+//         lategone lateload asked (they use a second library, --second)
 //         (child, execchild are internal)
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -52,6 +53,7 @@ typedef struct { B version[2]; void *fn[NFUNCS]; } FLIST;
 
 static const char *module, *getter = "C_GetFunctionList", *truth_path, *sync_dir, *initargs, *label;
 static const char *scene = "plain";
+static const char *second;
 static int truth_fd = -1;
 static int before_go;
 static void *lib;
@@ -388,6 +390,26 @@ static void mark(const char *name) {
   if (fd >= 0) close(fd);
 }
 
+static void sleep_ms(long ms) { usleep(ms * 1000); }
+
+// Load the second library, ask for its list, and return it.
+static void load_second(void *handle) {
+  U (*gfl)(FLIST **) = (U (*)(FLIST **))dlsym(handle, "C_GetFunctionList");
+  if (!gfl) die("no getter in the second library");
+  FLIST *fl = NULL;
+  if (rec("C_GetFunctionList", gfl(&fl)) != 0 || !fl) die("second getter failed");
+  for (int i = 0; i < NFUNCS; i++) F[i] = (U (*)())fl->fn[i];
+}
+static void *open_second(void) {
+  void *handle = second ? dlopen(second, RTLD_NOW | RTLD_LOCAL) : NULL;
+  if (!handle) die("cannot load the second library");
+  return handle;
+}
+static void some_calls(int n) {
+  B info[256];
+  for (int i = 0; i < n; i++) C(C_GetInfo, info);
+}
+
 static char **self_argv(const char *newscene) {
   static char *a[20];
   int n = 0;
@@ -428,6 +450,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(f, "--sync")) sync_dir = v;
     else if (!strcmp(f, "--initargs")) initargs = v;
     else if (!strcmp(f, "--label")) label = v;
+    else if (!strcmp(f, "--second")) second = v;
   }
   if (!initargs) initargs = getenv("DRV_INIT");
   truth_fd = open(truth_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -438,6 +461,8 @@ int main(int argc, char **argv) {
   // loaded and its table asked for first (those calls are marked "pre"),
   // except in the scene that loads the library late.
   int late = !strcmp(scene, "late");
+  // Mapped at the start, its list not asked for yet.
+  void *asked = !strcmp(scene, "asked") ? open_second() : NULL;
   if (sync_dir) {
     if (!late) { before_go = 1; load(); before_go = 0; }
     mark("ready");
@@ -470,6 +495,24 @@ int main(int argc, char **argv) {
     note("exec");
     execv("/proc/self/exe", self_argv("execchild"));
     die("execv");
+  } else if (!strcmp(scene, "lategone")) {
+    // A program that loads a second library late, uses it and ends at once.
+    full(1);
+    sleep_ms(1700);
+    load_second(open_second());
+    some_calls(50);
+  } else if (!strcmp(scene, "lateload")) {
+    // A library loaded during the recording and used before anyone looks.
+    sleep_ms(4500);
+    load_second(open_second());
+    some_calls(50);
+    sleep_ms(2500);
+  } else if (!strcmp(scene, "asked")) {
+    sleep_ms(4700);
+    load_second(asked);
+    some_calls(20);
+    sleep_ms(3000);
+    some_calls(20);
   } else if (!strcmp(scene, "shell")) {
     full(1);
     char cmd[2048];

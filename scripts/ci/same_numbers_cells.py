@@ -6,6 +6,11 @@
 PIN = "Test-Pin-1234!"
 PROVIDERS = ("softhsm", "nss", "nssfips", "p11proxy")
 SCENES = ("plain", "fork", "shell", "exec", "late", "threads")
+# Scenes in which calls can come before the hooks: what counts there is that
+# no command calls its report complete (same_numbers_compare.py).
+WORD_SCENES = ("lategone", "lateload", "asked")
+_WORD_COMMANDS = ("profile-pid", "trace-pid", "inventory-pid",
+                  "inventory-cgroup")
 COMMANDS = ("run", "metrics", "profile-pid", "profile-system", "trace-pid",
             "inventory-pid", "inventory-system", "inventory-cgroup")
 
@@ -32,6 +37,8 @@ MATRIX = (
     + tuple((provider, "plain", command)
             for provider in ("nss", "nssfips", "p11proxy")
             for command in _ALL_FOUR)
+    + tuple(("softhsm", scene, command) for scene in WORD_SCENES
+            for command in _WORD_COMMANDS)
 )
 
 # The quick set, for every push (about three minutes of measuring): every

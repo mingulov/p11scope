@@ -708,6 +708,7 @@ pub fn valid_discovery_record(record: &DiscoveryRecord) -> bool {
         // particular no count, no table address and no list content.
         DISCOVERY_KIND_INTERFACE_LIST_SIZE => {
             record.status_flags == 0
+                && record.send_signal_rc == 0
                 && record.case_id == 0
                 && record.interface_index == 0
                 && record.name_class == DISCOVERY_NAME_NA

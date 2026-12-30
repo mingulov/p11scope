@@ -461,6 +461,8 @@ fn discovery_size_question_carries_only_its_symbol() {
         |value: &mut DiscoveryRecord| value.return_rv = 1,
         |value: &mut DiscoveryRecord| value.request_flags = 1,
         |value: &mut DiscoveryRecord| value.binding_id = 1,
+        |value: &mut DiscoveryRecord| value.send_signal_rc = 1,
+        |value: &mut DiscoveryRecord| value.send_signal_rc = COALESCED_NO_HELPER_RC,
     ] {
         let mut value = asked;
         mutate(&mut value);

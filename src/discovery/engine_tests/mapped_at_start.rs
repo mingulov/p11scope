@@ -175,3 +175,71 @@ fn a_library_mapped_at_the_start_and_hooked_after_the_beginning_is_named() {
         assert_eq!(module.early_use, wanted, "owned {owned}, {hooked_ns}");
     }
 }
+
+/// A program that loads a listed library after discovery, which no scan sees
+/// before its hooks are set late: calls until then are not counted, unless
+/// every program stood still for the hooks.
+#[test]
+fn a_program_that_loads_a_listed_library_unseen_before_its_late_hooks() {
+    use crate::render::{EarlyUse, PrearmWatchEnd};
+
+    for (by_manifest, owned, wanted) in [
+        (true, false, EarlyUse::BeforeHooks),
+        (false, false, EarlyUse::BeforeHooks),
+        (true, true, EarlyUse::Nothing),
+        (false, true, EarlyUse::Nothing),
+    ] {
+        let mut fixture = DiscoveryLifecycleFixture::start();
+        let pid = fixture.pid();
+        let mut args = system_args(Vec::new(), None);
+        args.scope = crate::cli::ScopeArg::Pid(pid);
+        if by_manifest {
+            args.manifests = vec![fixture.manifest.clone()];
+        } else {
+            args.prearm_modules = vec![fixture.provider.clone()];
+        }
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+        let mut engine = Engine::discover(&args, &Scope::Pid(pid), Some(view)).unwrap();
+        engine.scheduler.set_quantum_ns_for_test(u64::MAX);
+        engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+        // The program maps the library, but no scan looks before the end.
+        fixture.load();
+        engine.publish_current_capture_facts().unwrap();
+        let mut session = ScriptedSession::default();
+        session.scripted_beginning = Some(1000);
+        for slot in engine.plan().slots.iter() {
+            session.scripted_links.insert(slot.index);
+            session.scripted_stamps.insert(slot.index, 1100);
+        }
+        engine.set_scope_start_ns(Some(50));
+        engine.finish_prearm_capture(
+            &session,
+            PrearmWatchEnd::ScopeEnd,
+            None,
+            &[],
+            Some(5000),
+            &crate::metrics::KernelEvidence::default(),
+            0,
+            None,
+            owned,
+            None,
+        );
+        let case = format!("by manifest {by_manifest}, owned {owned}");
+        let [module] = engine.publish.discovery.modules.as_slice() else {
+            panic!("{case}: one library");
+        };
+        assert!(
+            !module.sources.contains(&"scan"),
+            "{case}: no scan saw it: {module:?}"
+        );
+        assert_eq!(module.early_use, wanted, "{case}");
+        let mut told = crate::render::tests::evidence();
+        told.discovery = engine.publish.discovery.clone();
+        told.verdict();
+        // Listed but never seen: uncorroborated already says partial. The
+        // sentence about early use names the missing calls beside it.
+        assert_eq!(told.completeness, "PARTIAL", "{case}");
+        let line = crate::render::early_calls_line(&told);
+        assert_eq!(line.is_some(), wanted == EarlyUse::BeforeHooks, "{case}");
+    }
+}

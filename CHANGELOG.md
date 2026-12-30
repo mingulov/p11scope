@@ -85,6 +85,10 @@ versioned separately and are opaque, exact dispatch keys.
 - When a look at a library still had no answer at the end of a capture, the
   report said only "discovery unavailable". It now names the library and the
   look that gave no answer.
+- `profile`, `trace` and metrics did not say when a listed library got its
+  hooks after the beginning and no scan saw a program with it. They now name
+  that calls until then are not counted, as they do for a library a scan
+  found.
 
 ### Changed
 

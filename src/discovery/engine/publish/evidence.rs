@@ -132,10 +132,13 @@ impl PublishState {
                 FirstUse::BeforeBeginning
             } else if row.sources.contains(&"scan") && !held {
                 FirstUse::AfterBeginning
-            } else {
-                // No program was seen with it, or its load was seen and the
-                // program waited.
+            } else if held {
+                // Its load was seen and the program waited.
                 FirstUse::NotBeforeHooks
+            } else {
+                // No program was seen with it, and none stood still: one
+                // could have used it and unloaded it before any scan.
+                FirstUse::AfterBeginning
             };
             row.early_use = LibraryTimes {
                 begins_ns: seen.begins_ns,

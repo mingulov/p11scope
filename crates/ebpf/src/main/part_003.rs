@@ -150,7 +150,9 @@ pub fn interface_list_return(ctx: RetProbeContext) -> u32 {
 /// hook symbol only. No count is read, no list content and no pointer value
 /// leaves the kernel, and nothing is paused: there is no table to read.
 /// Straight-line code, no loop and no map beyond the shared reservation.
-#[inline(always)]
+/// Outlined: the interface-tail object contract keeps ring relocations out
+/// of the return hook itself, as with the shared emit path.
+#[inline(never)]
 fn emit_interface_list_size(entry_key: &StateKey, scope: ScopeAuth) {
     let Some(symbol_id) = export_symbol_id(entry_key.attach_cookie) else {
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_STATE_FAILURES);

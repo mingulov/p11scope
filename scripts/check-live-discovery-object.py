@@ -990,16 +990,21 @@ def _stack_interface_return_contract(lines, insert_pc):
 
     The native owner now returns StartState on the caller's stack. The old
     pointer+8 load is absent; an arbitrary stack load cannot replace that proof.
-    Every accepted insert must cross these actual count/span gates, and their
-    refusal edges must be unable to reach the continuation publication.
+    A NULL table is refused before the count read: it is a size question, which
+    the hook emits and exits on, so the span gates below only see a nonzero base
+    held in r9. Every accepted insert must cross these actual count/span gates,
+    and their refusal edges must be unable to reach the continuation publication.
     """
     insns, graph = instruction_graph(lines)
+    size_gate = _tail_lowering(insns, """
+        r9 = *(u64 *)(r10 - 0x38)
+        r7 = *(u64 *)(r10 - 0x48)
+        if r9 != 0x0 goto ?
+        """)
     state = _tail_lowering(insns, """
         r3 = *(u64 *)(r10 - 0x30)
-        r0 = *(u64 *)(r10 - 0x38)
-        r8 = *(u64 *)(r10 - 0x48)
-        r9 = *(u64 *)(r10 - 0x50)
-        r1 = r7
+        r4 = *(u64 *)(r10 - 0x50)
+        r1 = r8
         r1 &= 0x1
         if r1 == 0x0 goto ?
         r1 = 0xfffffffd ll
@@ -1009,18 +1014,18 @@ def _stack_interface_return_contract(lines, insert_pc):
         r1 = r10
         r1 += -0x58
         r2 = 0x4
-        *(u64 *)(r10 - 0x80) = r0
+        *(u64 *)(r10 - 0x80) = r7
+        r7 = r4
         call 0x70
-        r5 = r8
-        r8 = r9
-        r9 = *(u64 *)(r10 - 0x80)
+        r5 = r7
+        r7 = *(u64 *)(r10 - 0x80)
         if r0 != 0x0 goto ?
         w1 = *(u32 *)(r10 - 0x58)
         goto ?
         """)
     read64 = _tail_lowering(insns, """
         if r3 > -0x8 goto ?
-        *(u64 *)(r10 - 0x80) = r0
+        *(u64 *)(r10 - 0x80) = r4
         r1 = r10
         r1 += -0x58
         r2 = 0x8
@@ -1029,12 +1034,9 @@ def _stack_interface_return_contract(lines, insert_pc):
         """)
     span = _tail_lowering(insns, """
         r1 = *(u64 *)(r10 - 0x58)
-        r5 = r8
-        r8 = r9
-        r9 = *(u64 *)(r10 - 0x80)
-        if r9 == 0x0 goto ?
+        r5 = *(u64 *)(r10 - 0x80)
         if r1 == 0x0 goto ?
-        r3 = r7
+        r3 = r8
         r3 &= 0x1
         r2 = 0xc
         if r3 != 0x0 goto @stride
@@ -1055,7 +1057,7 @@ def _stack_interface_return_contract(lines, insert_pc):
         added:
         r4 &= 0x1
         if r4 != 0x0 goto ?
-        r3 = r7
+        r3 = r8
         r3 &= 0x1
         r4 = 0x8
         if r3 != 0x0 goto @lastword
@@ -1069,22 +1071,22 @@ def _stack_interface_return_contract(lines, insert_pc):
         ended:
         r2 &= 0x1
         if r2 != 0x0 goto ?
-        r7 &= 0x1
-        if r7 == 0x0 goto ?
+        r8 &= 0x1
+        if r8 == 0x0 goto ?
         r2 = 0xfffffffd ll
         if r2 > r3 goto ?
         """)
     lp64 = _tail_lowering(insns, """
         if r3 > -0x8 goto ?
-        r2 = r5
+        r2 = r7
         r2 &= 0xffffff
         if r2 == 0x0 goto ?
         """)
     publish = _tail_lowering(insns, """
-        r2 = r5
+        r2 = r7
         r2 &= 0xffffff
         if r2 == 0x0 goto ?
-        *(u64 *)(r10 - 0x20) = r8
+        *(u64 *)(r10 - 0x20) = r5
         r2 = 0x1
         *(u64 *)(r10 - 0x10) = r2
         r2 = 0x0
@@ -1096,8 +1098,8 @@ def _stack_interface_return_contract(lines, insert_pc):
         r1 = 0xffffffff ll
         count:
         r1 <<= 0x8
-        r5 <<= 0x28
-        r1 |= r5
+        r7 <<= 0x28
+        r1 |= r7
         *(u64 *)(r10 - 0x50) = r1
         r1 = r10
         r1 += -0x20
@@ -1105,15 +1107,15 @@ def _stack_interface_return_contract(lines, insert_pc):
         r2 += -0x58
         r3 = 0x1
         """)
-    if not all((state, read64, span, lp64, publish)):
+    if not all((size_gate, state, read64, span, lp64, publish)):
         return False
     raw_helpers = {pc for _, pc, text in instruction_entries(lines)
                    if text.startswith("85 00 ")}
-    reads = {state[14][0], read64[5][0]}
+    reads = {state[13][0], read64[5][0]}
     if not reads <= raw_helpers:
         return False
-    if (relative_target(*state[6]) != read64[0][0]
-            or relative_target(*state[-1]) != span[4][0]
+    if (relative_target(*state[4]) != read64[0][0]
+            or relative_target(*state[-1]) != span[2][0]
             or relative_target(*read64[-1]) != span[0][0]
             or relative_target(*span[-3]) != lp64[0][0]
             or relative_target(*span[-1]) != publish[0][0]
@@ -1122,15 +1124,22 @@ def _stack_interface_return_contract(lines, insert_pc):
     start = insns[0][0]
     # The two ABI alternatives do not individually dominate publication.
     # The common span gates do; branch-only alternatives are checked below.
-    required = (state[0][0], *(span[i][0] for i in (4, 5, 15, 23, 35, 37)),
+    required = (state[0][0], size_gate[2][0],
+                *(span[i][0] for i in (2, 12, 20, 32, 34)),
                 publish[0][0])
     if (insert_pc in reachable(graph, [start], reads)
             or any(insert_pc in reachable(graph, [start], {pc}) for pc in required)):
         return False
-    denied = [state[9], state[18], read64[0], *[span[i] for i in (4, 5, 23, 35)],
+    denied = [state[7], state[16], read64[0], *[span[i] for i in (2, 20, 32)],
               lp64[0], publish[2]]
-    return not any(insert_pc in reachable(graph, [relative_target(pc, text)])
-                   for pc, text in denied)
+    if any(insert_pc in reachable(graph, [relative_target(pc, text)])
+           for pc, text in denied):
+        return False
+    # The size gate refuses on its fall-through: a NULL table is emitted as a
+    # size question and the hook exits, so that edge must not reach publication.
+    gate_pc, gate_text = size_gate[2]
+    size_edge = [s for s in graph[gate_pc] if s != relative_target(gate_pc, gate_text)]
+    return insert_pc not in reachable(graph, size_edge)
 
 
 def _tail_path_nodes(graph, start, end):

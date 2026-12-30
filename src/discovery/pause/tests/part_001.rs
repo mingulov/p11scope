@@ -35,6 +35,7 @@
         fail_detach: bool,
         fail_remove: bool,
         fail_read: bool,
+        fail_arm: bool,
         fail_resume: bool,
         fail_apply: bool,
         apply_outcome_diagnostic: Option<PauseDiagnostic>,
@@ -124,6 +125,7 @@
                 fail_detach: false,
                 fail_remove: false,
                 fail_read: false,
+                fail_arm: false,
                 fail_resume: false,
                 fail_apply: false,
                 apply_outcome_diagnostic: None,
@@ -274,6 +276,9 @@
 
         fn arm(&mut self, cell: &mut HeldCell, _: &PauseAuthority) -> Result<ArmOutcome, String> {
             self.events.push("arm");
+            if self.fail_arm {
+                return Err("arm".into());
+            }
             self.authorization = self.arm_leaves;
             // The cell reads back what it wrote.
             Ok(ArmOutcome::of(self.authorization(cell)))

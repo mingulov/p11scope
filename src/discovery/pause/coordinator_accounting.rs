@@ -153,17 +153,14 @@ impl PauseCoordinator {
         self.pending_diagnostic.get_or_insert(diagnostic);
     }
 
-    pub(super) fn set_message_diagnostic(&mut self, message: &str) {
-        if let Some(diagnostic) = diagnostic_for_message(message) {
-            self.set_diagnostic(diagnostic);
-        }
-    }
-
-    pub(super) fn emit_partial_diagnostic(&mut self) -> String {
-        let diagnostic = self
-            .pending_diagnostic
-            .take()
-            .unwrap_or(PauseDiagnostic::OtherAutoNonconfirmed);
+    pub(super) fn emit_partial_diagnostic(&mut self, fallback: PauseDiagnostic) -> String {
+        // Every counted partial records its cause first; the fallback only
+        // stands in when a caller failed to, which tests must catch.
+        debug_assert!(
+            self.pending_diagnostic.is_some(),
+            "a counted partial always records its cause"
+        );
+        let diagnostic = self.pending_diagnostic.take().unwrap_or(fallback);
         let count = self.diagnostic_emit_counts.entry(diagnostic).or_insert(0);
         *count = count.saturating_add(1);
         let line = render_pause_diagnostic(diagnostic);
@@ -183,10 +180,15 @@ impl PauseCoordinator {
             && let Some(primary) = errors.first_mut()
             && !self.diagnostic_annotated
         {
-            let diagnostic = self
-                .pending_diagnostic
-                .unwrap_or(PauseDiagnostic::OtherAutoNonconfirmed);
-            *primary = Self::annotate_primary(std::mem::take(primary), diagnostic);
+            // Every required failure records its cause first; without one
+            // the primary keeps its bare text rather than a nameless tag.
+            debug_assert!(
+                self.pending_diagnostic.is_some(),
+                "a required failure always records its cause"
+            );
+            if let Some(diagnostic) = self.pending_diagnostic {
+                *primary = Self::annotate_primary(std::mem::take(primary), diagnostic);
+            }
             self.diagnostic_annotated = true;
         }
     }

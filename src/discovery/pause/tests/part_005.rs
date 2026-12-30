@@ -176,8 +176,9 @@
         };
         assert!(coordinator.epoch.zero_candidate);
         assert!(coordinator.may_be_stopped);
+        let cause = error.cause();
         coordinator
-            .fail_cycle(&mut io, error.message(), true)
+            .fail_cycle(&mut io, cause, error.message(), true)
             .unwrap_err();
 
         assert_eq!(
@@ -418,7 +419,12 @@
         );
 
         coordinator
-            .fail_cycle(&mut io, "pause request had no discovery record", false)
+            .fail_cycle(
+                &mut io,
+                PauseDiagnostic::other(PauseOtherReason::RequestWithoutRecord),
+                "pause request had no discovery record",
+                false,
+            )
             .unwrap();
 
         assert!(
@@ -439,6 +445,7 @@
         let error = coordinator
             .fail_cycle_inner(
                 &mut io,
+                PauseDiagnostic::EngineIncompleteWithinDeadline,
                 "one or more frozen required attachments failed",
                 false,
                 true,
@@ -458,7 +465,13 @@
         coordinator.begin_attempt();
 
         let _ = coordinator
-            .fail_cycle_inner(&mut io, "pause coordination cancelled", true, true)
+            .fail_cycle_inner(
+                &mut io,
+                PauseDiagnostic::other(PauseOtherReason::Cancelled),
+                "pause coordination cancelled",
+                true,
+                true,
+            )
             .unwrap_err();
 
         assert!(
@@ -478,7 +491,12 @@
         coordinator.consecutive_engine_incomplete = 2;
 
         coordinator
-            .fail_cycle(&mut io, "pause request had no discovery record", false)
+            .fail_cycle(
+                &mut io,
+                PauseDiagnostic::other(PauseOtherReason::RequestWithoutRecord),
+                "pause request had no discovery record",
+                false,
+            )
             .unwrap();
 
         assert_eq!(coordinator.consecutive_engine_incomplete, 0);

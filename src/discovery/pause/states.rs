@@ -204,21 +204,64 @@ pub(crate) struct PauseGateHold {
 }
 
 /// Why the child could not be observed running on after its resume.
+/// Typed so the partial names its cause without matching message text.
 pub(super) enum ResumeFault {
     /// The key: see `fail_key`.
-    Key(String),
-    Other(String),
+    Key(ResumeKeyFault),
+    Other(ResumeWaitFault),
 }
 
-impl From<String> for ResumeFault {
-    fn from(error: String) -> Self {
-        Self::Other(error)
+/// A resume-observation failure the key itself caused.
+pub(super) enum ResumeKeyFault {
+    RestingStateUnreached,
+    AuthorizationIo(String),
+}
+
+impl ResumeKeyFault {
+    pub(super) fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::RestingStateUnreached => {
+                PauseDiagnostic::other(PauseOtherReason::RestingStateUnreached)
+            }
+            Self::AuthorizationIo(_) => {
+                PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable)
+            }
+        }
+    }
+
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::RestingStateUnreached => {
+                "pause authorization did not reach the expected resting state".into()
+            }
+            Self::AuthorizationIo(error) => error,
+        }
     }
 }
 
-impl From<&str> for ResumeFault {
-    fn from(error: &str) -> Self {
-        Self::Other(error.into())
+/// A resume-observation failure outside the key.
+pub(super) enum ResumeWaitFault {
+    GenerationChanged,
+    Deadline,
+    Io(String),
+}
+
+impl ResumeWaitFault {
+    pub(super) fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::GenerationChanged | Self::Io(_) => {
+                PauseDiagnostic::other(PauseOtherReason::ResumeUnobserved)
+            }
+            Self::Deadline => PauseDiagnostic::LaterPauseBoundary,
+        }
+    }
+
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::GenerationChanged => "owned child generation changed after resume".into(),
+            Self::Deadline => MSG_PAUSE_RESUME_DEADLINE.into(),
+            Self::Io(error) => error,
+        }
     }
 }
 

@@ -34,6 +34,7 @@ mod session_io;
 mod states;
 mod task_states;
 pub(crate) use self::cell::*;
+use self::coordinator_sampling::*;
 pub(crate) use self::diagnostics::*;
 pub(crate) use self::hook_clock::*;
 pub(crate) use self::pause_io::*;
@@ -224,6 +225,13 @@ enum TimedDequeueError {
 impl TimedDequeueError {
     fn lifecycle(&self) -> bool {
         matches!(self, Self::Failure(_))
+    }
+
+    fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::Deadline(_) => PauseDiagnostic::LaterPauseBoundary,
+            Self::Failure(_) => PauseDiagnostic::other(PauseOtherReason::DequeueFailed),
+        }
     }
 
     fn message(self) -> String {
@@ -460,15 +468,47 @@ fn cycle_deadline(hook_ns: u64) -> Result<u64, String> {
         .ok_or_else(|| "pause deadline overflow".into())
 }
 
-fn validate_received(received: &TimedItem, record_ns: u64, deadline: u64) -> Result<(), String> {
+/// Why a received record fails its causal validation. Typed so the
+/// partial names its cause without matching message text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReceiveError {
+    ReversedClocks,
+    CausalDeadline,
+    FutureRecord,
+}
+
+impl ReceiveError {
+    fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::ReversedClocks | Self::FutureRecord => {
+                PauseDiagnostic::other(PauseOtherReason::RecordClockInvalid)
+            }
+            Self::CausalDeadline => PauseDiagnostic::LaterPauseBoundary,
+        }
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::ReversedClocks => "monotonic dequeue clocks were reversed".into(),
+            Self::CausalDeadline => MSG_PAUSE_CAUSAL_DEADLINE.into(),
+            Self::FutureRecord => "pause record timestamp is in the future".into(),
+        }
+    }
+}
+
+fn validate_received(
+    received: &TimedItem,
+    record_ns: u64,
+    deadline: u64,
+) -> Result<(), ReceiveError> {
     if received.after_ns < received.before_ns {
-        return Err("monotonic dequeue clocks were reversed".into());
+        return Err(ReceiveError::ReversedClocks);
     }
     if received.before_ns > deadline || received.after_ns > deadline || record_ns > deadline {
-        return Err(MSG_PAUSE_CAUSAL_DEADLINE.into());
+        return Err(ReceiveError::CausalDeadline);
     }
     if record_ns > received.after_ns {
-        return Err("pause record timestamp is in the future".into());
+        return Err(ReceiveError::FutureRecord);
     }
     Ok(())
 }

@@ -5,9 +5,7 @@
 //! Cycle-deadline test with its record helper. Lives outside the
 //! parent ratchet row; included via `mod`.
 
-use super::{
-    DiscoveryItem, MSG_PAUSE_CAUSAL_DEADLINE, TimedItem, cycle_deadline, validate_received,
-};
+use super::{DiscoveryItem, ReceiveError, TimedItem, cycle_deadline, validate_received};
 use p11scope_ebpf_common::{
     DISCOVERY_KIND_EXEC, DISCOVERY_STATUS_COALESCED_NO_HELPER, DiscoveryRecord,
 };
@@ -36,7 +34,7 @@ fn fixed_cycle_deadline_is_500ms_and_bounds_are_inclusive() {
     };
     assert_eq!(
         validate_received(&late, 10, deadline),
-        Err(MSG_PAUSE_CAUSAL_DEADLINE.into())
+        Err(ReceiveError::CausalDeadline)
     );
 }
 

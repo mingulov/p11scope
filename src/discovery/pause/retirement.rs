@@ -237,7 +237,7 @@ pub(super) fn collect_timed_retirement_with(
                             records,
                             malformed,
                             unvalidated_records,
-                            anyhow::Error::msg(error),
+                            anyhow::Error::msg(error.message()),
                         )
                         .into());
                     }

@@ -10,10 +10,11 @@ impl PauseCoordinator {
     pub(super) fn fail_cycle(
         &mut self,
         io: &mut impl PauseIo,
+        cause: PauseDiagnostic,
         message: impl Into<String>,
         lifecycle: bool,
     ) -> Result<(), PauseError> {
-        self.fail_cycle_inner(io, message, lifecycle, false)
+        self.fail_cycle_inner(io, cause, message, lifecycle, false)
     }
 
     /// Fails the cycle because of the key itself: it is missing, unreadable,
@@ -23,18 +24,20 @@ impl PauseCoordinator {
     pub(super) fn fail_key(
         &mut self,
         io: &mut impl PauseIo,
+        cause: PauseDiagnostic,
         message: impl Into<String>,
     ) -> Result<(), PauseError> {
         let auto = self.policy == PausePolicy::Auto;
         if auto {
             self.begin_attempt();
         }
-        self.fail_cycle(io, message, !auto)
+        self.fail_cycle(io, cause, message, !auto)
     }
 
     pub(super) fn fail_cycle_inner(
         &mut self,
         io: &mut impl PauseIo,
+        cause: PauseDiagnostic,
         message: impl Into<String>,
         lifecycle: bool,
         engine_incomplete: bool,
@@ -46,7 +49,9 @@ impl PauseCoordinator {
             self.begin_attempt();
         }
         let message = message.into();
-        self.set_message_diagnostic(&message);
+        // First cause wins: a diagnostic an earlier apply recorded for this
+        // attempt keeps its name; the failing site names every other way.
+        self.set_diagnostic(cause);
         // An engine-incomplete cycle under `auto` is a counted named gap,
         // not the end of the chain: the cleanup below resumes the child,
         // so a later loader hit arms and is serviced like any other. The
@@ -63,9 +68,6 @@ impl PauseCoordinator {
             && self.consecutive_engine_incomplete < MAX_CONSECUTIVE_ENGINE_INCOMPLETE;
         let retire_after_incomplete = incomplete_candidate && !rearm_after_incomplete;
         io.note_unconfirmed_cycle();
-        if !lifecycle {
-            self.set_diagnostic(PauseDiagnostic::OtherAutoNonconfirmed);
-        }
         self.rearming_enabled = false;
         if lifecycle || self.policy == PausePolicy::Always || self.unvalidated_records != 0 {
             return self.terminal_cleanup_with_cause(
@@ -95,9 +97,10 @@ impl PauseCoordinator {
                 Ok(None) => break,
                 Err(error) => {
                     let lifecycle = error.lifecycle();
-                    let message = error.message();
-                    self.set_message_diagnostic(&message);
-                    errors.push(message);
+                    if matches!(error, TimedDequeueError::Deadline(_)) {
+                        self.set_diagnostic(PauseDiagnostic::LaterPauseBoundary);
+                    }
+                    errors.push(error.message());
                     if lifecycle {
                         return self.terminal_cleanup_with_errors(io, errors);
                     }
@@ -132,7 +135,7 @@ impl PauseCoordinator {
             self.consecutive_engine_incomplete =
                 self.consecutive_engine_incomplete.saturating_add(1);
         }
-        let result = self.finish_nonconfirmed(message);
+        let result = self.finish_nonconfirmed(cause, message);
         if retire_after_incomplete {
             self.consecutive_engine_incomplete =
                 self.consecutive_engine_incomplete.saturating_add(1);
@@ -146,20 +149,23 @@ impl PauseCoordinator {
         result
     }
 
-    pub(super) fn finish_nonconfirmed(&mut self, message: String) -> Result<(), PauseError> {
+    pub(super) fn finish_nonconfirmed(
+        &mut self,
+        cause: PauseDiagnostic,
+        message: String,
+    ) -> Result<(), PauseError> {
+        // First cause wins, as in `fail_cycle_inner`.
+        self.set_diagnostic(cause);
         match self.policy {
             PausePolicy::Auto => {
-                self.set_diagnostic(PauseDiagnostic::OtherAutoNonconfirmed);
                 self.counters.partial = self.counters.partial.saturating_add(1);
                 self.attempt_open = false;
-                let _ = self.emit_partial_diagnostic();
+                let _ = self.emit_partial_diagnostic(cause);
                 debug_assert!(self.counters.valid());
                 Ok(())
             }
             PausePolicy::Always => {
-                let diagnostic = self
-                    .pending_diagnostic
-                    .unwrap_or(PauseDiagnostic::OtherAutoNonconfirmed);
+                let diagnostic = self.pending_diagnostic.unwrap_or(cause);
                 Err(PauseError::one(
                     Self::annotate_primary(message, diagnostic),
                     true,
@@ -189,7 +195,10 @@ impl PauseCoordinator {
         result?;
         if self.attempt_open && self.unserviced_stop_pending {
             self.unserviced_stop_pending = false;
-            return self.finish_nonconfirmed(MSG_UNSERVICED_AT_CLEANUP.into());
+            return self.finish_nonconfirmed(
+                PauseDiagnostic::other(PauseOtherReason::UnservicedStopAtCleanup),
+                MSG_UNSERVICED_AT_CLEANUP.into(),
+            );
         }
         Ok(())
     }
@@ -249,9 +258,10 @@ impl PauseCoordinator {
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    let message = error.message();
-                    self.set_message_diagnostic(&message);
-                    errors.push(message);
+                    if matches!(error, TimedDequeueError::Deadline(_)) {
+                        self.set_diagnostic(PauseDiagnostic::LaterPauseBoundary);
+                    }
+                    errors.push(error.message());
                     break;
                 }
             }

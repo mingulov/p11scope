@@ -54,7 +54,9 @@
                     assert!(!error.lifecycle(), "{error}");
                     assert_eq!(
                         error.to_string(),
-                        format!("{MSG_UNSERVICED_AT_CLEANUP} [pause_diag=other_auto_nonconfirmed]")
+                        format!(
+                            "{MSG_UNSERVICED_AT_CLEANUP} [pause_diag=other_auto_nonconfirmed:unserviced_stop_at_cleanup]"
+                        )
                     );
                 }
                 PausePolicy::Never => unreachable!(),
@@ -227,11 +229,7 @@
                 "nested_collector_deadline",
             ),
             (PauseDiagnostic::LaterPauseBoundary, "later_pause_boundary"),
-            (
-                PauseDiagnostic::OtherAutoNonconfirmed,
-                "other_auto_nonconfirmed",
-            ),
-        ];
+        ]; // `other` reasons render beside the family token; see part_014.
         for (diagnostic, token) in cases {
             let line = render_pause_diagnostic(diagnostic);
             assert_eq!(
@@ -253,44 +251,27 @@
     }
 
     #[test]
-    fn pause_diagnostic_message_mapping_is_exact_and_unknown_is_fallback() {
+    fn deadline_errors_resolve_to_the_later_boundary_by_type() {
         assert_eq!(
-            diagnostic_for_message(MSG_ARM_FAILED),
-            Some(PauseDiagnostic::ArmFailedBeforeEpoch)
+            TimedDequeueError::Deadline(MSG_DEADLINE_BEFORE_DEQUEUE.into()).cause(),
+            PauseDiagnostic::LaterPauseBoundary
         );
         assert_eq!(
-            diagnostic_for_message(MSG_POST_RELEASE_REVALIDATION_INCOMPLETE),
-            Some(PauseDiagnostic::PostReleaseRevalidationIncomplete)
+            TimedDequeueError::Failure("read".into()).cause(),
+            PauseDiagnostic::other(PauseOtherReason::DequeueFailed)
         );
         assert_eq!(
-            diagnostic_for_message(MSG_PAUSE_HELPER_REJECTED),
-            Some(PauseDiagnostic::PauseHelperRejected)
+            SampleError::ConfirmationDeadline.cause(),
+            PauseDiagnostic::LaterPauseBoundary
         );
         assert_eq!(
-            diagnostic_for_message(MSG_NESTED_DEADLINE_BEFORE),
-            Some(PauseDiagnostic::NestedCollectorDeadline)
+            ReceiveError::CausalDeadline.cause(),
+            PauseDiagnostic::LaterPauseBoundary
         );
         assert_eq!(
-            diagnostic_for_message(MSG_NESTED_DEADLINE_AFTER),
-            Some(PauseDiagnostic::NestedCollectorDeadline)
+            ResumeWaitFault::Deadline.cause(),
+            PauseDiagnostic::LaterPauseBoundary
         );
-        assert_eq!(
-            diagnostic_for_message("not a recognized pause message"),
-            None
-        );
-        for message in [
-            MSG_DEADLINE_BEFORE_DEQUEUE,
-            MSG_DEADLINE_AFTER_DEQUEUE,
-            MSG_PAUSE_CONFIRMATION_DEADLINE,
-            MSG_PAUSE_RESUME_DEADLINE,
-            MSG_PAUSE_CAUSAL_DEADLINE,
-            MSG_COALESCED_RECORD_DEADLINE,
-        ] {
-            assert_eq!(
-                diagnostic_for_message(message),
-                Some(PauseDiagnostic::LaterPauseBoundary)
-            );
-        }
     }
 
     #[test]
@@ -336,7 +317,7 @@
             Some(PauseDiagnostic::LaterPauseBoundary)
         );
         assert_eq!(
-            coordinator.emit_partial_diagnostic(),
+            coordinator.emit_partial_diagnostic(PauseDiagnostic::LaterPauseBoundary),
             "p11scope: pause: partial [pause_diag=later_pause_boundary]"
         );
         assert_eq!(coordinator.pending_diagnostic, None);

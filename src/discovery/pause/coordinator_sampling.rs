@@ -6,6 +6,42 @@
 
 use super::*;
 
+/// Why one task sample fails. Typed so the partial names its cause
+/// without matching message text. Never lifecycle: an unreadable
+/// sample refuses the stop, it never ends the capture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SampleError {
+    TaskSetChanged,
+    ConfirmationDeadline,
+    SampleIo(String),
+}
+
+impl SampleError {
+    pub(super) fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::TaskSetChanged => PauseDiagnostic::other(PauseOtherReason::TaskSetChanged),
+            Self::ConfirmationDeadline => PauseDiagnostic::LaterPauseBoundary,
+            Self::SampleIo(_) => PauseDiagnostic::other(PauseOtherReason::TaskSampleUnreadable),
+        }
+    }
+
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::TaskSetChanged => MSG_TASK_SET_CHANGED.into(),
+            Self::ConfirmationDeadline => MSG_PAUSE_CONFIRMATION_DEADLINE.into(),
+            Self::SampleIo(error) => error,
+        }
+    }
+}
+
+/// Why the settling first sample fails: a sample failure, or a failed
+/// wait between samples. Only the failed wait is lifecycle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum SettleError {
+    Sample(SampleError),
+    WaitIo(String),
+}
+
 impl PauseCoordinator {
     pub(super) fn reject_cycle(
         &mut self,
@@ -100,7 +136,10 @@ impl PauseCoordinator {
             return self.terminal_cleanup_with_errors(io, lifecycle_errors);
         }
         self.epoch = PauseEpoch::default();
-        self.finish_nonconfirmed(retained_error.unwrap_or_else(|| MSG_PAUSE_HELPER_REJECTED.into()))
+        self.finish_nonconfirmed(
+            PauseDiagnostic::PauseHelperRejected,
+            retained_error.unwrap_or_else(|| MSG_PAUSE_HELPER_REJECTED.into()),
+        )
     }
 
     /// A strict sample: every thread must already be stopped and the task set
@@ -111,9 +150,9 @@ impl PauseCoordinator {
         &mut self,
         io: &mut impl PauseIo,
         deadline: u64,
-    ) -> Result<u64, String> {
+    ) -> Result<u64, SampleError> {
         self.sample_tasks(io, deadline, false)?
-            .ok_or_else(|| MSG_TASK_SET_CHANGED.into())
+            .ok_or(SampleError::TaskSetChanged)
     }
 
     /// The stop's first sample. The helper's SIGSTOP is queued before its
@@ -125,25 +164,24 @@ impl PauseCoordinator {
     /// reports the deadline; a changed set (vanished, reused or undated thread) or a thread that can
     /// never reach the stop refuses at once. Nothing is attached before this
     /// returns, so a thread that ran while the stop settled only ran before
-    /// the hooks changed. The error carries whether it is a lifecycle failure
-    /// (a failed wait).
+    /// the hooks changed.
     pub(super) fn sample_until_stopped(
         &mut self,
         io: &mut impl PauseIo,
         deadline: u64,
-    ) -> Result<u64, (String, bool)> {
+    ) -> Result<u64, SettleError> {
         for _ in 0..=MAX_SETTLE_SAMPLES {
             if let Some(now) = self
                 .sample_tasks(io, deadline, true)
-                .map_err(|error| (error, false))?
+                .map_err(SettleError::Sample)?
             {
                 return Ok(now);
             }
-            io.wait_one_ms().map_err(|error| (error, true))?;
+            io.wait_one_ms().map_err(SettleError::WaitIo)?;
         }
         // Every sample found the threads on their way into the stop: running
         // out of samples is the deadline's twin.
-        Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false))
+        Err(SettleError::Sample(SampleError::ConfirmationDeadline))
     }
 
     /// One task sample, a single `stat` read per thread. The task set and
@@ -159,24 +197,24 @@ impl PauseCoordinator {
         io: &mut impl PauseIo,
         deadline: u64,
         settling: bool,
-    ) -> Result<Option<u64>, String> {
-        let samples = io.task_samples(self.pid)?;
+    ) -> Result<Option<u64>, SampleError> {
+        let samples = io.task_samples(self.pid).map_err(SampleError::SampleIo)?;
         // Read after the starts: a later read can only see a later attach.
         let last_attach = io.last_hook_attach_boot_ns();
-        let now = io.now_ns()?;
+        let now = io.now_ns().map_err(SampleError::SampleIo)?;
         let births = self.covered_births(&samples, last_attach, settling)?;
         if samples.values().any(|sample| sample.state != b'T') {
             let settles = |sample: &TaskSample| matches!(sample.state, b'T' | b'R' | b'S' | b'D');
             if !settling || !samples.values().all(settles) {
-                return Err(MSG_TASK_SET_CHANGED.into());
+                return Err(SampleError::TaskSetChanged);
             }
             if now > deadline {
-                return Err(MSG_PAUSE_CONFIRMATION_DEADLINE.into());
+                return Err(SampleError::ConfirmationDeadline);
             }
             return Ok(None);
         }
         if now > deadline {
-            return Err(MSG_PAUSE_CONFIRMATION_DEADLINE.into());
+            return Err(SampleError::ConfirmationDeadline);
         }
         for (tid, start) in births {
             self.expected_tasks.insert(tid, b'T');
@@ -203,10 +241,10 @@ impl PauseCoordinator {
         samples: &BTreeMap<u32, TaskSample>,
         last_attach_boot_ns: Option<u64>,
         admit_births: bool,
-    ) -> Result<Vec<(u32, u64)>, String> {
+    ) -> Result<Vec<(u32, u64)>, SampleError> {
         for tid in self.expected_tasks.keys() {
             if !samples.contains_key(tid) {
-                return Err(MSG_TASK_SET_CHANGED.into());
+                return Err(SampleError::TaskSetChanged);
             }
         }
         let mut births = Vec::new();
@@ -219,7 +257,7 @@ impl PauseCoordinator {
                 {
                     births.push((*tid, start));
                 }
-                _ => return Err(MSG_TASK_SET_CHANGED.into()),
+                _ => return Err(SampleError::TaskSetChanged),
             }
         }
         Ok(births)
@@ -231,14 +269,21 @@ impl PauseCoordinator {
         deadline: u64,
         install_successor: bool,
     ) -> Result<(), ResumeFault> {
+        let waited = |error: String| ResumeFault::Other(ResumeWaitFault::Io(error));
         loop {
-            if !io.same_generation(self.pid, self.generation)? {
-                return Err("owned child generation changed after resume".into());
+            let same = io
+                .same_generation(self.pid, self.generation)
+                .map_err(waited)?;
+            if !same {
+                return Err(ResumeFault::Other(ResumeWaitFault::GenerationChanged));
             }
-            let authorization = io.authorization(&self.cell).map_err(ResumeFault::Key)?;
+            let authorization = io
+                .authorization(&self.cell)
+                .map_err(ResumeKeyFault::AuthorizationIo)
+                .map_err(ResumeFault::Key)?;
             if install_successor && authorization == Authorization::WonByHook {
-                if io.now_ns()? > deadline {
-                    return Err(MSG_PAUSE_RESUME_DEADLINE.into());
+                if io.now_ns().map_err(waited)? > deadline {
+                    return Err(ResumeFault::Other(ResumeWaitFault::Deadline));
                 }
                 return Ok(());
             }
@@ -248,20 +293,18 @@ impl PauseCoordinator {
                 Authorization::Absent
             };
             if authorization != resting {
-                return Err(ResumeFault::Key(
-                    "pause authorization did not reach the expected resting state".into(),
-                ));
+                return Err(ResumeFault::Key(ResumeKeyFault::RestingStateUnreached));
             }
-            if io.original_exited()? {
-                if io.now_ns()? > deadline {
-                    return Err(MSG_PAUSE_RESUME_DEADLINE.into());
+            if io.original_exited().map_err(waited)? {
+                if io.now_ns().map_err(waited)? > deadline {
+                    return Err(ResumeFault::Other(ResumeWaitFault::Deadline));
                 }
                 return Ok(());
             }
-            let states = io.task_states(self.pid)?;
-            let now = io.now_ns()?;
+            let states = io.task_states(self.pid).map_err(waited)?;
+            let now = io.now_ns().map_err(waited)?;
             if now > deadline {
-                return Err(MSG_PAUSE_RESUME_DEADLINE.into());
+                return Err(ResumeFault::Other(ResumeWaitFault::Deadline));
             }
             if states.keys().ne(self.expected_tasks.keys()) {
                 return Ok(());
@@ -270,9 +313,9 @@ impl PauseCoordinator {
                 return Ok(());
             }
             if now == deadline {
-                return Err(MSG_PAUSE_RESUME_DEADLINE.into());
+                return Err(ResumeFault::Other(ResumeWaitFault::Deadline));
             }
-            io.wait_one_ms()?;
+            io.wait_one_ms().map_err(waited)?;
         }
     }
 

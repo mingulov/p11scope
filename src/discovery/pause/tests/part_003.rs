@@ -84,7 +84,7 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut io, 5 * SAMPLE_NS),
-            Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false))
+            Err(SettleError::Sample(SampleError::ConfirmationDeadline))
         );
         assert!((4..=6).contains(&waits(&io)), "{} waits", waits(&io));
 
@@ -94,7 +94,7 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut late, 5),
-            Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false))
+            Err(SettleError::Sample(SampleError::ConfirmationDeadline))
         );
 
         let mut failing = FakeIo {
@@ -104,7 +104,7 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut failing, CYCLE_NS),
-            Err(("wait".into(), true))
+            Err(SettleError::WaitIo("wait".into()))
         );
     }
 
@@ -320,7 +320,7 @@
             };
             assert_eq!(
                 coordinator.sample_until_stopped(&mut io, SAMPLE_NS / 2),
-                Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false)),
+                Err(SettleError::Sample(SampleError::ConfirmationDeadline)),
                 "state {}",
                 state as char
             );
@@ -358,7 +358,7 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut io, u64::MAX / 2),
-            Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false))
+            Err(SettleError::Sample(SampleError::ConfirmationDeadline))
         );
         assert_eq!(waits(&io), MAX_SETTLE_SAMPLES as usize + 1);
 
@@ -371,7 +371,7 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut io, u64::MAX / 2),
-            Err((MSG_TASK_SET_CHANGED.into(), false))
+            Err(SettleError::Sample(SampleError::TaskSetChanged))
         );
         assert_eq!(waits(&io), 0);
     }
@@ -388,7 +388,7 @@
         };
         assert_eq!(
             coordinator.sample_stopped(&mut io, 0),
-            Err(MSG_TASK_SET_CHANGED.into())
+            Err(SampleError::TaskSetChanged)
         );
         for state in *b"ZXxt" {
             let unreachable: BTreeMap<u32, u8> = [(41, b'T'), (42, state)].into_iter().collect();
@@ -398,7 +398,7 @@
             };
             assert_eq!(
                 coordinator.sample_until_stopped(&mut io, 0),
-                Err((MSG_TASK_SET_CHANGED.into(), false)),
+                Err(SettleError::Sample(SampleError::TaskSetChanged)),
                 "state {}",
                 state as char
             );
@@ -455,12 +455,12 @@
         };
         assert_eq!(
             coordinator.sample_until_stopped(&mut io, SAMPLE_NS / 2),
-            Err((MSG_PAUSE_CONFIRMATION_DEADLINE.into(), false))
+            Err(SettleError::Sample(SampleError::ConfirmationDeadline))
         );
         assert_eq!(waits(&io), 1);
         assert_eq!(
-            diagnostic_for_message(MSG_PAUSE_CONFIRMATION_DEADLINE),
-            Some(PauseDiagnostic::LaterPauseBoundary)
+            SampleError::ConfirmationDeadline.cause(),
+            PauseDiagnostic::LaterPauseBoundary
         );
     }
 

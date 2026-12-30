@@ -6,6 +6,29 @@
 
 use super::*;
 
+/// Why the ring-loss check fails. Typed so the partial names its
+/// cause without matching message text.
+pub(super) enum RingLossError {
+    Unreadable(String),
+    LossObserved,
+}
+
+impl RingLossError {
+    pub(super) fn cause(&self) -> PauseDiagnostic {
+        match self {
+            Self::Unreadable(_) => PauseDiagnostic::other(PauseOtherReason::RingLossUnreadable),
+            Self::LossObserved => PauseDiagnostic::other(PauseOtherReason::RingLossInEpoch),
+        }
+    }
+
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Unreadable(error) => error,
+            Self::LossObserved => "discovery ring loss in pause epoch".into(),
+        }
+    }
+}
+
 impl PauseCoordinator {
     pub(super) fn service_next(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
         if self.policy == PausePolicy::Never {
@@ -13,12 +36,22 @@ impl PauseCoordinator {
         }
         let received = match self.timed_dequeue(io, None) {
             Ok(received) => received,
-            Err(error) => return self.fail_cycle(io, error.message(), true),
+            Err(error) => {
+                let cause = error.cause();
+                return self.fail_cycle(io, cause, error.message(), true);
+            }
         };
         let Some(received) = received else {
             let ring_loss = match io.ring_loss() {
                 Ok(loss) => loss,
-                Err(error) => return self.fail_cycle(io, error, true),
+                Err(error) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::RingLossUnreadable),
+                        error,
+                        true,
+                    );
+                }
             };
             #[cfg(test)]
             let ring_loss = if self.counters.confirmed >= 3 && cell::race::wants_removal() {
@@ -28,12 +61,23 @@ impl PauseCoordinator {
             };
             if self.armed && ring_loss > self.ring_loss_baseline {
                 self.begin_attempt();
-                return self.fail_cycle(io, "discovery record reservation loss", false);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::RingLossInEpoch),
+                    "discovery record reservation loss",
+                    false,
+                );
             }
             if self.armed {
                 let authorization = match io.authorization(&self.cell) {
                     Ok(authorization) => authorization,
-                    Err(error) => return self.fail_key(io, error),
+                    Err(error) => {
+                        return self.fail_key(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable),
+                            error,
+                        );
+                    }
                 };
                 match authorization {
                     Authorization::Armed => {
@@ -46,14 +90,24 @@ impl PauseCoordinator {
                     Authorization::WonByHook => {
                         let now = match io.now_ns() {
                             Ok(now) => now,
-                            Err(error) => return self.fail_cycle(io, error, true),
+                            Err(error) => {
+                                return self.fail_cycle(
+                                    io,
+                                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                                    error,
+                                    true,
+                                );
+                            }
                         };
                         let deadline = now.saturating_add(CYCLE_NS);
                         return self.service_requested(io, deadline);
                     }
                     Authorization::Absent | Authorization::Unknown(_) => {
-                        return self
-                            .fail_key(io, "armed pause authorization was absent or unknown");
+                        return self.fail_key(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::EpochAuthorizationLost),
+                            "armed pause authorization was absent or unknown",
+                        );
                     }
                 }
             }
@@ -74,16 +128,35 @@ impl PauseCoordinator {
         if !self.pending_records.is_empty()
             && let Err(error) = self.apply_unowned(io, Some(deadline))
         {
-            return self.fail_cycle(io, error.to_string(), error.lifecycle());
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::UnownedApplyFailed),
+                error.to_string(),
+                error.lifecycle(),
+            );
         }
         loop {
             match io.cancelled() {
                 Ok(false) => {}
-                Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
-                Err(error) => return self.fail_cycle(io, error, true),
+                Ok(true) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::Cancelled),
+                        "pause coordination cancelled",
+                        true,
+                    );
+                }
+                Err(error) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                        error,
+                        true,
+                    );
+                }
             }
             if let Err(error) = self.check_ring_loss(io) {
-                return self.fail_cycle(io, error, false);
+                return self.fail_cycle(io, error.cause(), error.message(), false);
             }
             match self.timed_dequeue(io, Some(deadline)) {
                 Ok(Some(received))
@@ -97,7 +170,12 @@ impl PauseCoordinator {
                         unreachable!("stale-record guard matched a non-record")
                     };
                     if let Err(error) = self.apply_unowned(io, Some(deadline)) {
-                        return self.fail_cycle(io, error.to_string(), error.lifecycle());
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::UnownedApplyFailed),
+                            error.to_string(),
+                            error.lifecycle(),
+                        );
                     }
                     continue;
                 }
@@ -105,18 +183,36 @@ impl PauseCoordinator {
                 Ok(None) => {
                     let now = match io.now_ns() {
                         Ok(now) => now,
-                        Err(error) => return self.fail_cycle(io, error, true),
+                        Err(error) => {
+                            return self.fail_cycle(
+                                io,
+                                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                                error,
+                                true,
+                            );
+                        }
                     };
                     if now >= deadline {
-                        return self.fail_cycle(io, "pause request had no discovery record", false);
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::RequestWithoutRecord),
+                            "pause request had no discovery record",
+                            false,
+                        );
                     }
                     if let Err(error) = io.wait_one_ms() {
-                        return self.fail_cycle(io, error, true);
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                            error,
+                            true,
+                        );
                     }
                 }
                 Err(error) => {
                     let lifecycle = error.lifecycle();
-                    return self.fail_cycle(io, error.message(), lifecycle);
+                    let cause = error.cause();
+                    return self.fail_cycle(io, cause, error.message(), lifecycle);
                 }
             }
         }
@@ -144,16 +240,40 @@ impl PauseCoordinator {
         clamp_deadline(&mut self.failure_deadline, failure_candidate);
         match io.cancelled() {
             Ok(false) => {}
-            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
-            Err(error) => return self.fail_cycle(io, error, true),
+            Ok(true) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::Cancelled),
+                    "pause coordination cancelled",
+                    true,
+                );
+            }
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         }
         let DiscoveryItem::Record(first) = received.item else {
             self.begin_attempt();
-            return self.fail_cycle(io, "malformed discovery record in pause epoch", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::MalformedRecord),
+                "malformed discovery record in pause epoch",
+                false,
+            );
         };
         if exact_pid(&first) != self.pid {
             self.begin_attempt();
-            return self.fail_cycle(io, "unaccounted discovery record in pause epoch", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::UnaccountedRecord),
+                "unaccounted discovery record in pause epoch",
+                false,
+            );
         }
 
         if !self.armed {
@@ -163,11 +283,18 @@ impl PauseCoordinator {
                         self.may_be_stopped = true;
                         return self.fail_key(
                             io,
+                            PauseDiagnostic::other(PauseOtherReason::RequestedWithoutEpoch),
                             "REQUESTED authorization existed without an active epoch",
                         );
                     }
                     Ok(_) => self.may_be_stopped = false,
-                    Err(error) => return self.fail_key(io, error),
+                    Err(error) => {
+                        return self.fail_key(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable),
+                            error,
+                        );
+                    }
                 }
             }
             return self.apply_unowned(io, None);
@@ -175,14 +302,25 @@ impl PauseCoordinator {
         if self.predates_arm(&first) {
             let authorization = match io.authorization(&self.cell) {
                 Ok(authorization) => authorization,
-                Err(error) => return self.fail_key(io, error),
+                Err(error) => {
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable),
+                        error,
+                    );
+                }
             };
             let deadline = self.failure_deadline.unwrap_or(u64::MAX);
             match authorization {
                 Authorization::WonByHook => return self.service_requested(io, deadline),
                 Authorization::Armed => {
                     if let Err(error) = self.apply_unowned_opening_on_error(io, deadline) {
-                        return self.fail_cycle(io, error.to_string(), error.lifecycle());
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::UnownedApplyFailed),
+                            error.to_string(),
+                            error.lifecycle(),
+                        );
                     }
                     match io.authorization(&self.cell) {
                         Ok(Authorization::Armed) => {
@@ -193,23 +331,46 @@ impl PauseCoordinator {
                             return self.service_requested(io, deadline);
                         }
                         Ok(_) => {
-                            return self
-                                .fail_key(io, "stale record authorization was absent or unknown");
+                            return self.fail_key(
+                                io,
+                                PauseDiagnostic::other(PauseOtherReason::EpochAuthorizationLost),
+                                "stale record authorization was absent or unknown",
+                            );
                         }
-                        Err(error) => return self.fail_key(io, error),
+                        Err(error) => {
+                            return self.fail_key(
+                                io,
+                                PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable),
+                                error,
+                            );
+                        }
                     }
                 }
                 Authorization::Absent | Authorization::Unknown(_) => {
-                    return self.fail_key(io, "stale record authorization was absent or unknown");
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::EpochAuthorizationLost),
+                        "stale record authorization was absent or unknown",
+                    );
                 }
             }
         }
         let state = match io.authorization(&self.cell) {
             Ok(state) => state,
-            Err(error) => return self.fail_key(io, error),
+            Err(error) => {
+                return self.fail_key(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::AuthorizationUnreadable),
+                    error,
+                );
+            }
         };
         if self.epoch.authorization_consumed && state != Authorization::WonByHook {
-            return self.fail_key(io, "pause request authorization did not remain REQUESTED");
+            return self.fail_key(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::RequestAuthorizationChanged),
+                "pause request authorization did not remain REQUESTED",
+            );
         }
         if state != Authorization::WonByHook {
             // An exact ARMED readback refutes the candidate. The kernel is the
@@ -226,6 +387,7 @@ impl PauseCoordinator {
                 self.begin_attempt();
                 return self.fail_cycle(
                     io,
+                    PauseDiagnostic::other(PauseOtherReason::ZeroCandidateAuthorizationLost),
                     "zero stop candidate did not retain REQUESTED authorization",
                     false,
                 );
@@ -241,7 +403,11 @@ impl PauseCoordinator {
         self.begin_attempt();
         let successor = self.epoch.successor_installed && self.epoch.successor_unresolved;
         if successor && !self.epoch.resume_succeeded {
-            return self.fail_key(io, "successor was consumed before prior resume");
+            return self.fail_key(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::SuccessorConsumedEarly),
+                "successor was consumed before prior resume",
+            );
         }
         let zero_candidate = self.epoch.zero_candidate;
         self.epoch = PauseEpoch {
@@ -254,22 +420,35 @@ impl PauseCoordinator {
         let winner = if first.send_signal_rc == COALESCED_NO_HELPER_RC {
             self.failure_items = 1;
             if first.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0 {
-                return self.fail_cycle(io, "unknown coalesced record status", false);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::UnknownCoalescedStatus),
+                    "unknown coalesced record status",
+                    false,
+                );
             }
             let provisional_candidate = match cycle_deadline(first.hook_ts_ns) {
                 Ok(deadline) => deadline,
-                Err(error) => return self.fail_cycle(io, error, false),
+                Err(error) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::DeadlineOverflow),
+                        error,
+                        false,
+                    );
+                }
             };
             let provisional = clamp_deadline(&mut self.failure_deadline, provisional_candidate);
             let provisional = clamp_deadline(&mut self.active_deadline, provisional);
             if let Err(error) = validate_received(&received, first.hook_ts_ns, provisional) {
-                return self.fail_cycle(io, error, false);
+                return self.fail_cycle(io, error.cause(), error.message(), false);
             }
             records.push(first);
             loop {
                 if self.failure_items >= MAX_FAILURE_ITEMS {
                     return self.fail_cycle(
                         io,
+                        PauseDiagnostic::other(PauseOtherReason::CoalescedWithoutWinner),
                         "coalesced record had no winner within the item budget",
                         false,
                     );
@@ -278,28 +457,52 @@ impl PauseCoordinator {
                     Ok(next) => next,
                     Err(error) => {
                         let lifecycle = error.lifecycle();
-                        return self.fail_cycle(io, error.message(), lifecycle);
+                        let cause = error.cause();
+                        return self.fail_cycle(io, cause, error.message(), lifecycle);
                     }
                 };
                 let Some(next) = next else {
                     let now = match io.now_ns() {
                         Ok(now) => now,
-                        Err(error) => return self.fail_cycle(io, error, true),
+                        Err(error) => {
+                            return self.fail_cycle(
+                                io,
+                                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                                error,
+                                true,
+                            );
+                        }
                     };
                     if now >= provisional {
-                        return self.fail_cycle(io, "coalesced record had no winner", false);
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::CoalescedWithoutWinner),
+                            "coalesced record had no winner",
+                            false,
+                        );
                     }
                     if let Err(error) = io.wait_one_ms() {
-                        return self.fail_cycle(io, error, true);
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                            error,
+                            true,
+                        );
                     }
                     continue;
                 };
                 let DiscoveryItem::Record(record) = next.item else {
-                    return self.fail_cycle(io, "malformed discovery record before winner", false);
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::MalformedRecord),
+                        "malformed discovery record before winner",
+                        false,
+                    );
                 };
                 if exact_pid(&record) != self.pid {
                     return self.fail_cycle(
                         io,
+                        PauseDiagnostic::other(PauseOtherReason::UnaccountedRecord),
                         "unaccounted discovery record before winner",
                         false,
                     );
@@ -307,10 +510,15 @@ impl PauseCoordinator {
                 if record.send_signal_rc == COALESCED_NO_HELPER_RC {
                     self.failure_items += 1;
                     if record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0 {
-                        return self.fail_cycle(io, "unknown coalesced record status", false);
+                        return self.fail_cycle(
+                            io,
+                            PauseDiagnostic::other(PauseOtherReason::UnknownCoalescedStatus),
+                            "unknown coalesced record status",
+                            false,
+                        );
                     }
                     if let Err(error) = validate_received(&next, record.hook_ts_ns, provisional) {
-                        return self.fail_cycle(io, error, false);
+                        return self.fail_cycle(io, error.cause(), error.message(), false);
                     }
                     records.push(record);
                     continue;
@@ -333,7 +541,12 @@ impl PauseCoordinator {
             return self.reject_cycle(io, deadline);
         }
         if winner_record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER != 0 {
-            return self.fail_cycle(io, "winner carried coalesced status", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::WinnerCoalescedStatus),
+                "winner carried coalesced status",
+                false,
+            );
         }
         if winner_record.send_signal_rc == 0 {
             // The record plus REQUESTED proves an accepted request, even if a
@@ -342,56 +555,119 @@ impl PauseCoordinator {
         }
         let candidate = match cycle_deadline(winner_record.hook_ts_ns) {
             Ok(deadline) => deadline,
-            Err(error) => return self.fail_cycle(io, error, false),
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::DeadlineOverflow),
+                    error,
+                    false,
+                );
+            }
         };
         let deadline = clamp_deadline(&mut self.failure_deadline, candidate);
         let deadline = clamp_deadline(&mut self.active_deadline, deadline);
         if let Err(error) = validate_received(&winner_received, winner_record.hook_ts_ns, deadline)
         {
-            return self.fail_cycle(io, error, false);
+            return self.fail_cycle(io, error.cause(), error.message(), false);
         }
         if records.iter().any(|record| record.hook_ts_ns > deadline) {
-            return self.fail_cycle(io, MSG_COALESCED_RECORD_DEADLINE, false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::LaterPauseBoundary,
+                MSG_COALESCED_RECORD_DEADLINE,
+                false,
+            );
         }
         records.push(winner_record);
 
         if winner_record.send_signal_rc != 0 {
-            return self.fail_cycle(io, "winner carried an unknown helper result", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::WinnerUnknownHelper),
+                "winner carried an unknown helper result",
+                false,
+            );
         }
         self.may_be_stopped = true;
         let ring_loss = match io.ring_loss() {
             Ok(loss) => loss,
-            Err(error) => return self.fail_cycle(io, error, true),
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::RingLossUnreadable),
+                    error,
+                    true,
+                );
+            }
         };
         if ring_loss > self.ring_loss_baseline {
-            return self.fail_cycle(io, "discovery ring loss in pause epoch", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::RingLossInEpoch),
+                "discovery ring loss in pause epoch",
+                false,
+            );
         }
 
         let first_sample = match self.sample_until_stopped(io, deadline) {
             Ok(sample) => sample,
-            Err((error, lifecycle)) => return self.fail_cycle(io, error, lifecycle),
+            Err(SettleError::Sample(error)) => {
+                return self.fail_cycle(io, error.cause(), error.message(), false);
+            }
+            Err(SettleError::WaitIo(error)) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         };
         self.epoch.held = true;
         if let Err(error) = io.wait_one_ms() {
-            return self.fail_cycle(io, error, true);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                error,
+                true,
+            );
         }
         let second_sample = match self.sample_stopped(io, deadline) {
             Ok(sample) => sample,
-            Err(error) => return self.fail_cycle(io, error, false),
+            Err(error) => return self.fail_cycle(io, error.cause(), error.message(), false),
         };
         self.note_hold_sample(second_sample);
         if second_sample
             .checked_sub(first_sample)
             .is_none_or(|delta| delta < SAMPLE_NS)
         {
-            return self.fail_cycle(io, "stopped snapshots were less than 1 ms apart", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::StoppedSnapshotsTooClose),
+                "stopped snapshots were less than 1 ms apart",
+                false,
+            );
         }
         #[cfg(test)]
         raise_test_sigint_while_held();
         match io.cancelled() {
             Ok(false) => {}
-            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
-            Err(error) => return self.fail_cycle(io, error, true),
+            Ok(true) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::Cancelled),
+                    "pause coordination cancelled",
+                    true,
+                );
+            }
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         }
 
         loop {
@@ -399,33 +675,56 @@ impl PauseCoordinator {
                 Ok(received) => received,
                 Err(error) => {
                     let lifecycle = error.lifecycle();
-                    return self.fail_cycle(io, error.message(), lifecycle);
+                    let cause = error.cause();
+                    return self.fail_cycle(io, cause, error.message(), lifecycle);
                 }
             };
             let Some(received) = received else { break };
             let DiscoveryItem::Record(record) = received.item else {
-                return self.fail_cycle(io, "malformed discovery record in causal drain", false);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::MalformedRecord),
+                    "malformed discovery record in causal drain",
+                    false,
+                );
             };
             if exact_pid(&record) != self.pid
                 || record.send_signal_rc != COALESCED_NO_HELPER_RC
                 || record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0
             {
-                return self.fail_cycle(io, "duplicate or unaccounted pause record", false);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::UnexpectedDrainRecord),
+                    "duplicate or unaccounted pause record",
+                    false,
+                );
             }
             if let Err(error) = validate_received(&received, record.hook_ts_ns, deadline) {
-                return self.fail_cycle(io, error, false);
+                return self.fail_cycle(io, error.cause(), error.message(), false);
             }
             records.push(record);
         }
         if let Err(error) = self.check_ring_loss(io) {
-            return self.fail_cycle(io, error, false);
+            return self.fail_cycle(io, error.cause(), error.message(), false);
         }
         let marker_seen = match io.marker_seen() {
             Ok(seen) => seen,
-            Err(error) => return self.fail_cycle(io, error, true),
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         };
         if marker_seen {
-            return self.fail_cycle(io, "protected marker preceded attachment", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::ProtectedMarkerObserved),
+                "protected marker preceded attachment",
+                false,
+            );
         }
         // One return can write several records, but only one thread writes them.
         let one_thread = self
@@ -445,7 +744,12 @@ impl PauseCoordinator {
                     self.set_diagnostic(diagnostic);
                 }
                 self.take_stop_candidate_seen(io);
-                return self.fail_cycle(io, error.to_string(), false);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::FrozenApplyFailed),
+                    error.to_string(),
+                    false,
+                );
             }
         };
         if let Some(diagnostic) = outcome.diagnostic {
@@ -454,33 +758,64 @@ impl PauseCoordinator {
         if !outcome.required_complete {
             let engine_incomplete =
                 outcome.diagnostic == Some(PauseDiagnostic::EngineIncompleteWithinDeadline);
+            let cause = if engine_incomplete {
+                PauseDiagnostic::EngineIncompleteWithinDeadline
+            } else {
+                PauseDiagnostic::other(PauseOtherReason::FrozenAttachmentsIncomplete)
+            };
             return self.fail_cycle_inner(
                 io,
+                cause,
                 "one or more frozen required attachments failed",
                 false,
                 engine_incomplete,
             );
         }
         if let Err(error) = io.wait_one_ms() {
-            return self.fail_cycle(io, error, true);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                error,
+                true,
+            );
         }
         match self.sample_stopped(io, deadline) {
             Ok(sample) => self.note_hold_sample(sample),
-            Err(error) => return self.fail_cycle(io, error, false),
+            Err(error) => return self.fail_cycle(io, error.cause(), error.message(), false),
         }
         let marker_seen = match io.marker_seen() {
             Ok(seen) => seen,
-            Err(error) => return self.fail_cycle(io, error, true),
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         };
         if marker_seen {
-            return self.fail_cycle(io, "protected marker raced attachment", false);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::ProtectedMarkerObserved),
+                "protected marker raced attachment",
+                false,
+            );
         }
         match self.timed_dequeue(io, Some(deadline)) {
             Ok(None) => {}
-            Ok(Some(_)) => return self.fail_cycle(io, "queue was not empty before resume", false),
+            Ok(Some(_)) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::QueueNotEmptyBeforeResume),
+                    "queue was not empty before resume",
+                    false,
+                );
+            }
             Err(error) => {
                 let lifecycle = error.lifecycle();
-                return self.fail_cycle(io, error.message(), lifecycle);
+                let cause = error.cause();
+                return self.fail_cycle(io, cause, error.message(), lifecycle);
             }
         }
 
@@ -496,12 +831,22 @@ impl PauseCoordinator {
         let mut successor_baseline = None;
         if install_successor {
             if let Err(error) = self.remove_and_account(io) {
-                return self.fail_key(io, error.to_string());
+                return self.fail_key(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::KeyRemovalFailed),
+                    error.to_string(),
+                );
             }
             let armed_at = io.now_ns().ok();
             let outcome = match self.issue_key(io) {
                 Ok(outcome) => outcome,
-                Err(error) => return self.fail_key(io, error),
+                Err(error) => {
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::SuccessorArmFailed),
+                        error,
+                    );
+                }
             };
             // The key is out: from here a win is the successor's.
             self.epoch.successor_installed = true;
@@ -510,56 +855,125 @@ impl PauseCoordinator {
             match outcome {
                 ArmOutcome::Armed => {}
                 ArmOutcome::WonByHook | ArmOutcome::Absent => {
-                    return self.fail_key(io, "successor was consumed before prior resume");
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::SuccessorConsumedEarly),
+                        "successor was consumed before prior resume",
+                    );
                 }
-                ArmOutcome::Unknown(cause) => return self.fail_key(io, cause),
+                ArmOutcome::Unknown(cause) => {
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::SuccessorArmUnknown),
+                        cause,
+                    );
+                }
             }
             self.armed_at_ns = armed_at;
             successor_baseline = match io.ring_loss() {
                 Ok(loss) => Some(loss),
-                Err(error) => return self.fail_cycle(io, error, true),
+                Err(error) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::RingLossUnreadable),
+                        error,
+                        true,
+                    );
+                }
             };
             self.successors_left -= 1;
             self.unrenewed_left = self.unrenewed_left.saturating_sub(1);
             if let Err(error) = io.wait_one_ms() {
-                return self.fail_cycle(io, error, true);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
             }
             match self.sample_stopped(io, deadline) {
                 Ok(sample) => self.note_hold_sample(sample),
-                Err(error) => return self.fail_cycle(io, error, false),
+                Err(error) => return self.fail_cycle(io, error.cause(), error.message(), false),
             }
             match io.marker_seen() {
                 Ok(false) => {}
-                Ok(true) => return self.fail_cycle(io, "marker raced successor pre-arm", false),
-                Err(error) => return self.fail_cycle(io, error, true),
+                Ok(true) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::ProtectedMarkerObserved),
+                        "marker raced successor pre-arm",
+                        false,
+                    );
+                }
+                Err(error) => {
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                        error,
+                        true,
+                    );
+                }
             }
             match self.timed_dequeue(io, Some(deadline)) {
                 Ok(None) => {}
                 Ok(Some(_)) => {
-                    return self.fail_key(io, "successor was consumed before prior resume");
+                    return self.fail_key(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::SuccessorConsumedEarly),
+                        "successor was consumed before prior resume",
+                    );
                 }
                 Err(error) => {
                     let lifecycle = error.lifecycle();
-                    return self.fail_cycle(io, error.message(), lifecycle);
+                    let cause = error.cause();
+                    return self.fail_cycle(io, cause, error.message(), lifecycle);
                 }
             }
         } else if let Err(error) = self.remove_and_account(io) {
-            return self.fail_key(io, error.to_string());
+            return self.fail_key(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::KeyRemovalFailed),
+                error.to_string(),
+            );
         }
 
         if let Err(error) = hold_until_the_attach_tick_passes(io, deadline) {
-            return self.fail_cycle(io, error, true);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                error,
+                true,
+            );
         }
         match io.cancelled() {
             Ok(false) => {}
-            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
-            Err(error) => return self.fail_cycle(io, error, true),
+            Ok(true) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::Cancelled),
+                    "pause coordination cancelled",
+                    true,
+                );
+            }
+            Err(error) => {
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                    error,
+                    true,
+                );
+            }
         }
         if let Err(error) = self.check_ring_loss(io) {
-            return self.fail_cycle(io, error, false);
+            return self.fail_cycle(io, error.cause(), error.message(), false);
         }
         if let Err(error) = io.resume(&AUTHORITY) {
-            return self.fail_cycle(io, error, true);
+            return self.fail_cycle(
+                io,
+                PauseDiagnostic::other(PauseOtherReason::ResumeFailed),
+                error,
+                true,
+            );
         }
         self.epoch.resume_succeeded = true;
         self.epoch.held = false;
@@ -576,16 +990,20 @@ impl PauseCoordinator {
         }
         match self.observe_resumed(io, deadline, install_successor) {
             Ok(()) => {}
-            Err(ResumeFault::Key(error)) => return self.fail_key(io, error),
+            Err(ResumeFault::Key(error)) => {
+                return self.fail_key(io, error.cause(), error.message());
+            }
             // The child could not be seen to run again. Under `auto` that
             // costs this stop and not the recording: wake the child once
             // more, go on without the pause and report it. A wake that fails
             // still ends the capture, so that no thread stays stopped.
             Err(ResumeFault::Other(error)) if self.policy == PausePolicy::Auto => {
                 self.release_owed = true;
-                return self.fail_cycle(io, error, false);
+                return self.fail_cycle(io, error.cause(), error.message(), false);
             }
-            Err(ResumeFault::Other(error)) => return self.fail_cycle(io, error, true),
+            Err(ResumeFault::Other(error)) => {
+                return self.fail_cycle(io, error.cause(), error.message(), true);
+            }
         }
         if self.renewed.is_current()
             && let Ok(now) = io.now_ns()
@@ -712,10 +1130,10 @@ impl PauseCoordinator {
         result
     }
 
-    pub(super) fn check_ring_loss(&mut self, io: &mut impl PauseIo) -> Result<(), String> {
-        let loss = io.ring_loss()?;
+    pub(super) fn check_ring_loss(&mut self, io: &mut impl PauseIo) -> Result<(), RingLossError> {
+        let loss = io.ring_loss().map_err(RingLossError::Unreadable)?;
         if loss > self.ring_loss_baseline {
-            Err("discovery ring loss in pause epoch".into())
+            Err(RingLossError::LossObserved)
         } else {
             Ok(())
         }

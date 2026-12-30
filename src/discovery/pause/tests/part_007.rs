@@ -445,7 +445,10 @@
         coordinator.set_diagnostic(PauseDiagnostic::PostReleaseRevalidationIncomplete);
 
         let error = coordinator
-            .finish_nonconfirmed(MSG_POST_RELEASE_REVALIDATION_INCOMPLETE.into())
+            .finish_nonconfirmed(
+                PauseDiagnostic::PostReleaseRevalidationIncomplete,
+                MSG_POST_RELEASE_REVALIDATION_INCOMPLETE.into(),
+            )
             .unwrap_err();
 
         assert!(error.required());
@@ -464,7 +467,10 @@
         coordinator.set_diagnostic(PauseDiagnostic::PauseHelperRejected);
 
         let error = coordinator
-            .finish_nonconfirmed("dynamic [pause_diag=forged]".into())
+            .finish_nonconfirmed(
+                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                "dynamic [pause_diag=forged]".into(),
+            )
             .unwrap_err()
             .to_string();
 
@@ -486,7 +492,12 @@
         coordinator.may_be_stopped = true;
 
         let error = coordinator
-            .fail_cycle(&mut io, MSG_PAUSE_CONFIRMATION_DEADLINE, false)
+            .fail_cycle(
+                &mut io,
+                PauseDiagnostic::LaterPauseBoundary,
+                MSG_PAUSE_CONFIRMATION_DEADLINE,
+                false,
+            )
             .unwrap_err();
 
         assert!(error.required());
@@ -521,7 +532,12 @@
         coordinator.set_diagnostic(PauseDiagnostic::PauseHelperRejected);
 
         let error = coordinator
-            .fail_cycle(&mut io, "primary pause refusal", false)
+            .fail_cycle(
+                &mut io,
+                PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                "primary pause refusal",
+                false,
+            )
             .unwrap_err();
 
         assert!(error.required());
@@ -547,14 +563,19 @@
         coordinator.may_be_stopped = true;
 
         let error = coordinator
-            .fail_cycle(&mut io, "primary pause refusal", false)
+            .fail_cycle(
+                &mut io,
+                PauseDiagnostic::LaterPauseBoundary,
+                "primary pause refusal",
+                false,
+            )
             .unwrap_err();
 
         assert!(error.required());
         assert!(
             error
                 .to_string()
-                .contains("[pause_diag=other_auto_nonconfirmed]")
+                .contains("[pause_diag=later_pause_boundary]")
         );
         assert_eq!(error.to_string().matches("pause_diag=").count(), 1);
         let detach = io.events.iter().position(|event| *event == "detach");
@@ -863,7 +884,9 @@
                     assert!(!error.lifecycle(), "{error}");
                     assert_eq!(
                         error.to_string(),
-                        format!("{MSG_UNSERVICED_AT_CLEANUP} [pause_diag=other_auto_nonconfirmed]")
+                        format!(
+                            "{MSG_UNSERVICED_AT_CLEANUP} [pause_diag=other_auto_nonconfirmed:unserviced_stop_at_cleanup]"
+                        )
                     );
                 }
                 PausePolicy::Never => unreachable!(),

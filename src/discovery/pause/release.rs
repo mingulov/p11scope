@@ -232,7 +232,12 @@ impl PauseCoordinator {
             io.note_release_unproven();
             if self.release_failures >= MAX_RELEASE_FAILURES {
                 self.begin_attempt();
-                return self.fail_cycle(io, MSG_RELEASE_FAILED_REPEATEDLY, true);
+                return self.fail_cycle(
+                    io,
+                    PauseDiagnostic::other(PauseOtherReason::ReleaseFailedRepeatedly),
+                    MSG_RELEASE_FAILED_REPEATEDLY,
+                    true,
+                );
             }
         }
         Ok(())

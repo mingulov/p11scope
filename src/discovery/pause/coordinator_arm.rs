@@ -53,7 +53,10 @@ impl PauseCoordinator {
         self.failure_items = 0;
         // What the release still owes is retried by every later `arm`.
         errors.insert(0, cause.to_string());
-        self.finish_nonconfirmed(errors.join("; "))
+        self.finish_nonconfirmed(
+            PauseDiagnostic::other(PauseOtherReason::HandBackRefused),
+            errors.join("; "),
+        )
     }
 
     pub(crate) fn service(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
@@ -79,7 +82,12 @@ impl PauseCoordinator {
             Err(error) => {
                 self.begin_attempt();
                 return self
-                    .fail_cycle(io, error, true)
+                    .fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::IoFailed),
+                        error,
+                        true,
+                    )
                     .map(|()| ArmResult::Disabled);
             }
         };
@@ -91,7 +99,12 @@ impl PauseCoordinator {
             Err(error) => {
                 self.begin_attempt();
                 return self
-                    .fail_cycle(io, error, true)
+                    .fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::RingLossUnreadable),
+                        error,
+                        true,
+                    )
                     .map(|()| ArmResult::Disabled);
             }
         };
@@ -178,14 +191,24 @@ impl PauseCoordinator {
                 Ok(PauseRevalidationOutcome::Complete(_)) => {
                     self.begin_attempt();
                     self.set_diagnostic(PauseDiagnostic::PostReleaseRevalidationIncomplete);
-                    return self.fail_cycle(io, MSG_POST_RELEASE_REVALIDATION_INCOMPLETE, false);
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::PostReleaseRevalidationIncomplete,
+                        MSG_POST_RELEASE_REVALIDATION_INCOMPLETE,
+                        false,
+                    );
                 }
                 Err(error) if !pause_owned => {
                     return Err(Self::policy_error(self.policy, error, true));
                 }
                 Err(error) => {
                     self.begin_attempt();
-                    return self.fail_cycle(io, error, false);
+                    return self.fail_cycle(
+                        io,
+                        PauseDiagnostic::other(PauseOtherReason::PostReleaseRevalidationError),
+                        error,
+                        false,
+                    );
                 }
             }
         }
@@ -231,7 +254,7 @@ impl PauseCoordinator {
                     }
                 }
                 self.counters.partial = self.counters.partial.saturating_add(1);
-                let _ = self.emit_partial_diagnostic();
+                let _ = self.emit_partial_diagnostic(PauseDiagnostic::ArmFailedBeforeEpoch);
                 self.attempt_open = false;
                 Ok(ArmResult::Disabled)
             }
@@ -250,8 +273,13 @@ impl PauseCoordinator {
     ) -> Result<ArmResult, PauseError> {
         self.begin_attempt();
         self.set_diagnostic(PauseDiagnostic::ArmFailedBeforeEpoch);
-        self.fail_cycle(io, message, lifecycle)
-            .map(|()| ArmResult::Disabled)
+        self.fail_cycle(
+            io,
+            PauseDiagnostic::ArmFailedBeforeEpoch,
+            message,
+            lifecycle,
+        )
+        .map(|()| ArmResult::Disabled)
     }
 
     /// Whether a stop may be waiting for `service` between capture frames

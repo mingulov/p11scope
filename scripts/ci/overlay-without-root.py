@@ -19,6 +19,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("shared_image_file", HERE / "shared-image-file.py")
@@ -32,31 +33,35 @@ NOBODY = 65534
 def watch(case, *programs, scope=None, user=NOBODY):
     """Watches the programs while they make their calls: the report, and the first
     line of the summary below its title."""
-    name = f"{user}{(scope or ['--pid'])[0]}"
-    observer = case.dir / f"p11scope{name}"
-    shutil.copyfile(case.observer, observer)
-    observer.chmod(0o755)
-    shared.run("setcap", RIGHTS, observer)
-    out = case.dir / f"out{name}"
-    out.mkdir()
-    os.chown(out, user, user)
-    case.report = out / "report.json"
     scope = scope or ["--pid", str(programs[0].pid)]
-    with open(case.dir / "observer.log", "w") as log, open(out / "summary", "w") as summary:
-        case.capture = subprocess.Popen(
-            [observer, "profile", *scope, "-o", case.report],
-            stdin=subprocess.DEVNULL,
-            stdout=summary,
-            stderr=log,
-            cwd=out,
-            user=user,
-            group=user,
-            extra_groups=[],
-        )
-    case.wait_for_line(shared.READY["profile"])
-    shared.work(*programs)
-    report = case.stop()
-    lines = (out / "summary").read_text().splitlines()
+    # A folder of this user in one that all may use. Below a home, such as the one
+    # of the CI, it could not start a program, and p11scope would write no report.
+    base = os.environ.get("TMPDIR", "/var/tmp")
+    with tempfile.TemporaryDirectory(dir=base, ignore_cleanup_errors=True) as own:
+        own = pathlib.Path(own)
+        observer = own / "p11scope"
+        shutil.copyfile(case.observer, observer)
+        observer.chmod(0o755)
+        shared.run("setcap", RIGHTS, observer)
+        os.chown(own, user, user)
+        case.report = own / "report.json"
+        summary = case.dir / f"summary{user}{scope[0]}"
+        with open(case.dir / "observer.log", "w") as log, open(summary, "w") as output:
+            case.capture = subprocess.Popen(
+                [observer, "profile", *scope, "-o", case.report],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=log,
+                cwd=own,
+                user=user,
+                group=user,
+                extra_groups=[],
+            )
+        case.wait_for_line(shared.READY["profile"])
+        shared.work(*programs)
+        report = case.stop()
+        shutil.copyfile(case.report, case.dir / f"report{user}{scope[0]}.json")
+    lines = summary.read_text().splitlines()
     return report, lines[1] if len(lines) > 1 else ""
 
 

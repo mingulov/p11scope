@@ -333,16 +333,24 @@ def producer_reasons():
         and len(handoff) == 12
         and len(capture_start) == 1
     ), (const, verdict_const, handoff_const)
+    # The rows for the programs without a hook on the loader live in the crate
+    # that both engines share; each subject has its own reason.
+    last_look_path = ROOT / "crates" / "unseen" / "src" / "last_look.rs"
+    last_look = {
+        producer_constant_from(last_look_path, name)
+        for name in ("ENDED_REASON", "LOADED_REASON", "UNCHECKED_REASON")
+    }
+    assert len(last_look) == 3, last_look
     return (
         entry, discovery, run_tree, learned, metrics,
-        coverage, pause, member_stop, handoff, capture_start,
+        coverage, pause, member_stop, handoff, capture_start, last_look,
     )
 
 
 class SkipReasonVocabularyTests(unittest.TestCase):
     def test_validator_accepts_exactly_the_producer_vocabulary(self):
         (entry, discovery, run_tree, learned, metrics, coverage,
-         pause, member_stop, handoff, capture_start) = producer_reasons()
+         pause, member_stop, handoff, capture_start, last_look) = producer_reasons()
         # Two-way: a producer reason the validator rejects fails here, and
         # so does a validator reason the producer never emits.
         self.assertEqual(set(CHECKER["ENTRY_REASONS"]), entry)
@@ -355,6 +363,8 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         self.assertEqual(set(CHECKER["MEMBER_STOP_UNAVAILABLE_REASONS"]), member_stop)
         self.assertEqual(set(CHECKER["HANDOFF_REASONS"]), handoff)
         self.assertEqual(set(CHECKER["CAPTURE_START_REASONS"]), capture_start)
+        self.assertEqual(
+            set().union(*CHECKER["LAST_LOOK_REASONS_BY_SUBJECT"].values()), last_look)
 
     def test_producer_extraction_covers_every_dispatched_family(self):
         # Meta-closure: the producer extraction above must cover every
@@ -376,7 +386,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
 
     def test_every_producer_reason_passes_bounded_skip(self):
         (entry, discovery, run_tree, learned, metrics, coverage,
-         pause, member_stop, handoff, capture_start) = producer_reasons()
+         pause, member_stop, handoff, capture_start, last_look) = producer_reasons()
         for reason in sorted(capture_start):
             item = {"name": CHECKER["CAPTURE_START_SUBJECT"], "reason": reason}
             self.assertFalse(CHECKER["bounded_skip"](item), item)
@@ -428,7 +438,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # and are still undocumented there (postponed: another lane
         # must word their subject scoping, not this one).
         (entry, discovery, run_tree, learned, metrics, _coverage,
-         _pause, _member_stop, _handoff, capture_start) = producer_reasons()
+         _pause, _member_stop, _handoff, capture_start, _last_look) = producer_reasons()
         doc = SCHEMA_DOC.read_text(encoding="utf-8")
         for reason in sorted(
                 entry | discovery | run_tree | learned | metrics | capture_start):
@@ -441,7 +451,7 @@ class SkipReasonVocabularyTests(unittest.TestCase):
         # copies and the producer vocabulary would fail closed (safe)
         # but silently stop qualifying, so pin the rows to their
         # canonical subjects and reasons.
-        _, discovery, _, _, metrics, _, _, _, _, _ = producer_reasons()
+        _, discovery, _, _, metrics, _, _, _, _, _, _ = producer_reasons()
         for key in ("DISCLOSABLE_DISCOVERY_SKIP", "EXIT_MID_FLIGHT_SKIP"):
             row = ORACLE[key]
             self.assertEqual(row["name"], CHECKER["DISCOVERY_SUBJECT"], key)

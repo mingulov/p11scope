@@ -449,7 +449,7 @@ impl Engine {
                         );
                     }
                 }
-                GenerationMutation::Committed(Err(_)) => {
+                GenerationMutation::Committed(Err(error)) => {
                     complete = false;
                     if let Some(module) = &work.module {
                         self.timings.lose(module);
@@ -459,7 +459,7 @@ impl Engine {
                     }
                     self.mark_partial(
                         "live export hook",
-                        "a fixed-purpose dynamic export attachment failed",
+                        &format!("a fixed-purpose dynamic export attachment failed: {error:#}"),
                     );
                 }
                 GenerationMutation::PostcheckFailed(Ok((added, _))) => {

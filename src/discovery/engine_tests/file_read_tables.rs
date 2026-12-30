@@ -326,6 +326,54 @@ fn a_file_named_in_advance_gets_its_table_in_the_first_plan() {
     assert!(engine.learn.run_modules().is_empty());
 }
 
+/// A `--module` file is staged like `--prearm-module`: pinned and read
+/// before the first call, so no `--prearm-module` is needed beside it.
+#[test]
+fn a_module_file_is_staged_before_the_first_call() {
+    let files = HalfLoadable::new(Symbols::None);
+    let expected = hooks_of_a_living_process(&files);
+    // A plain process that maps nothing of the provider: the hooks can
+    // only come from staging the named file.
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("spawn sleep");
+    let pid = child.id();
+    let args = crate::cli::CaptureArgs {
+        track_short_lived: false,
+        verbose: false,
+        quiet: false,
+        kind: crate::cli::Kind::Profile,
+        modules: vec![files.provider.clone()],
+        exclude_modules: Vec::new(),
+        manifests: Vec::new(),
+        prearm_modules: Vec::new(),
+        module_only: Vec::new(),
+        hooks: crate::discovery::hooks::HookRegistry::builtin(),
+        scope: crate::cli::ScopeArg::Pid(pid),
+        metrics: false,
+        counter_mode: None,
+        select_endpoint: None,
+        duration: None,
+        out: None,
+        output_owner: None,
+        out_is_stdout: false,
+        max_events: None,
+        max_scan_pids: None,
+        ring_bytes: None,
+        drain_interval: None,
+        unsafe_requested: false,
+        allow_confined_uretprobe: false,
+        attach_backend: crate::attach::BackendSelection::default(),
+        count_internal_calls: false,
+    };
+    let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+    let engine = Engine::discover(&args, &crate::attach::Scope::Pid(pid), Some(view))
+        .expect("module discovery");
+    assert_eq!(hooks(&engine, &files), expected);
+    child.kill().expect("stop sleep");
+}
+
 /// `run` stopped a program at its first load of the provider and of a copy of
 /// it. It goes on only when the functions that the tables in both files name
 /// are hooked, because it can call them without the exported getter.

@@ -90,6 +90,15 @@ pub(in crate::discovery::engine) fn discover_plan(
         super::module_only::finish_discovered_plan(&mut discovered)?;
         return Ok(discovered);
     }
+    // `--module` names files to hook; those with an absolute path are
+    // staged here like `--prearm-module`, so their tables are read before
+    // the first call. Anything else stays a scan-time hint.
+    let mut staged: Vec<PathBuf> = a.prearm_modules.clone();
+    for hint in &a.modules {
+        if hint.is_absolute() && !staged.contains(hint) {
+            staged.push(hint.clone());
+        }
+    }
     let (pids, unlisted) = scope_pids(scope);
     attribution::note_all(&unlisted);
     for skip in unlisted {
@@ -222,10 +231,7 @@ pub(in crate::discovery::engine) fn discover_plan(
     // cap. Released after the C1/C2 loop below.
     let trusted_reserved = discovered
         .handles
-        .reserve_trusted(count_trusted_reservation_rows(
-            &a.manifests,
-            &a.prearm_modules,
-        ));
+        .reserve_trusted(count_trusted_reservation_rows(&a.manifests, &staged));
     // Library-handle cap, read live from the capture-owned table: at
     // most 1000 distinct library files held at once. One prune per pass
     // keeps the O(1) `len()` pre-check below honest; the in-loop
@@ -709,18 +715,18 @@ pub(in crate::discovery::engine) fn discover_plan(
         });
     }
 
-    // Pre-arm inputs pin once at startup, after the manifests, through the
-    // shared worker and budget (R2-D1-1/2/3). One bad path fails the whole
-    // startup; nothing pins partially, and no pre-arm input populates
-    // `module_hints` or manufactures manifest claims.
-    if !a.prearm_modules.is_empty() {
+    // Staged inputs pin once at startup, after the manifests, through the
+    // shared worker and budget (R2-D1-1/2/3). Per-path failures become
+    // gaps naming the bad path; good pins continue. No staged input
+    // populates `module_hints` or manufactures manifest claims.
+    if !staged.is_empty() {
         let named_pid = match scope {
             Scope::Pid(pid) => Some(*pid),
             Scope::Cgroup { .. } | Scope::System => None,
         };
         let (prior_objects, prior_bytes) = discovered.inputs.pinned_totals();
         let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
-            &a.prearm_modules,
+            &staged,
             discovered.view_table.views(),
             named_pid,
             prior_objects,

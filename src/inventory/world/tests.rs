@@ -715,8 +715,8 @@ fn calls_held_over_a_fork_stay_in_their_rows() {
     assert_eq!(kinds(words), []);
 }
 
-/// The capture ends while the proof is missing: what was held is given up in
-/// one numbered gap, and every call is told exactly once.
+/// The capture ends while the proof is missing: the file had one owner all the
+/// time, so the terminal round still places every call in the row.
 #[test]
 fn calls_held_when_the_capture_ends_are_told_once() {
     let words = "A starts
@@ -731,7 +731,7 @@ fn calls_held_when_the_capture_ends_are_told_once() {
                  the next look refuses x
                  p11scope has published
                  the user stops p11scope";
-    assert_eq!(kinds(words), [Kind::TakenBack]);
+    assert_eq!(kinds(words), []);
 }
 
 /// Two programs share one library; only one of them is doubted. The other

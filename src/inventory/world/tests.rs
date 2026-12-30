@@ -943,6 +943,18 @@ fn replaced_library_courses() {
     );
 }
 
+/// The library's file written over in place: same inode, new bytes. Whoever
+/// maps it maps what is live now.
+#[test]
+fn rewritten_library_courses() {
+    let courses = change_courses(&[], "x is written over", false);
+    let red = red_courses(&courses);
+    assert!(
+        red.is_empty(),
+        "R74: a rewritten library costs rows: {red:?}"
+    );
+}
+
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {

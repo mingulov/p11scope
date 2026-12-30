@@ -867,3 +867,104 @@ fn an_incomplete_terminal_drain_is_continued_and_dispatched_exactly_once() {
         "a consumed terminal batch is never collected or dispatched again"
     );
 }
+
+/// The hooks of a program that ended are taken away during the run, often
+/// before the capture end that would close their coverage. They saw all that
+/// it did, so its library stays covered; in every other case it does not.
+#[test]
+fn retiring_hooks_keeps_coverage_only_for_a_program_that_ended_as_it_was() {
+    use SelectionCoverageState::{OwnedClosed, OwnedOpen, OwnedPending, Uncovered};
+    let generation = NonZeroU64::new(1).unwrap();
+    let covered = Some(SelectionCoverageVerdict::AbsentCovered);
+    let uncovered = Some(SelectionCoverageVerdict::AbsentUncovered);
+    // (case, ended, became another, before, a call nobody saw, after, verdict)
+    for (case, ended, replaced, before, unseen_call, after, verdict) in [
+        ("ended", true, false, OwnedOpen(generation), false, OwnedClosed(generation), covered),
+        ("the program lives", false, false, OwnedOpen(generation), false, Uncovered, uncovered),
+        ("exec, then ended", true, true, OwnedOpen(generation), false, Uncovered, uncovered),
+        ("hook never opened", true, false, OwnedPending(generation), false, Uncovered, uncovered),
+        // A forked child or a process that shares the memory goes on: what it
+        // asks is counted, and no hook saw the answer.
+        ("a call nobody saw", true, false, OwnedOpen(generation), true, OwnedClosed(generation), uncovered),
+    ] {
+        let view = ProcessView::open(ProcessViewId::for_test(29), std::process::id()).unwrap();
+        let mut engine = Engine::empty();
+        engine.view_table.views.push(view);
+        engine.selection.selection_bindings.insert(
+            1,
+            SelectionBindingFact {
+                id: 1,
+                context: LoaderContextId::from_case_id(1),
+                view: ProcessViewId::for_test(29),
+                object: PinnedObjectId(1),
+                file_offset: 0,
+                hook_id: 0,
+                abi: HookAbi::Interface,
+                attached: true,
+                retired: false,
+                provider: plan::ModuleId(0),
+                observed: false,
+                answers: 0,
+                coverage: before,
+            },
+        );
+        if ended {
+            engine.set_final_exit_for_test(ProcessViewId::for_test(29));
+        }
+        if replaced {
+            engine.view_table.owe_exec_rearm(ProcessViewId::for_test(29), None);
+        }
+        let mut unseen = UnseenAnswers::default();
+        if unseen_call {
+            unseen.note_for_test(plan::ModuleId(0));
+        }
+        engine.retire_context_bindings(LoaderContextId::from_case_id(1));
+        let binding = &engine.selection.selection_bindings[&1];
+        assert!(binding.retired, "{case}");
+        assert_eq!(binding.coverage, after, "{case}");
+        assert_eq!(engine.selection_coverage(plan::ModuleId(0), &unseen), verdict, "{case}");
+    }
+}
+
+/// A program that ends while its hooks are being taken away may have asked
+/// once more with no hook left to see it: its library is not covered.
+#[test]
+fn a_program_that_ends_during_the_detach_is_not_covered() {
+    let program = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let id = ProcessViewId::for_test(29);
+    let context = LoaderContextId::from_case_id(1);
+    let view = ProcessView::open(id, program.id()).unwrap();
+    let mut engine = Engine::empty();
+    engine.view_table.views.push(view);
+    engine.getter.view_getter_contexts.insert(id, context);
+    engine.selection.selection_bindings.insert(
+        1,
+        SelectionBindingFact {
+            id: 1,
+            context,
+            view: id,
+            object: PinnedObjectId(1),
+            file_offset: 0,
+            hook_id: 0,
+            abi: HookAbi::Interface,
+            attached: true,
+            retired: false,
+            provider: plan::ModuleId(0),
+            observed: false,
+            answers: 0,
+            coverage: SelectionCoverageState::OwnedOpen(NonZeroU64::new(1).unwrap()),
+        },
+    );
+    let mut session = ScriptedSession::default();
+    session.ends_during_detach = Some(program);
+    engine.retire_view_getter_context(id, &mut session, &mut true, &mut PauseClosure::new(true));
+    assert_eq!(session.detached, [context]);
+    assert_eq!(engine.group_is_over(id), Ok(true));
+    assert_eq!(
+        engine.selection.selection_bindings[&1].coverage,
+        SelectionCoverageState::Uncovered
+    );
+}

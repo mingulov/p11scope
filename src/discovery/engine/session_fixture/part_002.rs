@@ -695,6 +695,10 @@ impl EngineSession for ScriptedSession {
         context: LoaderContextId,
     ) -> (Vec<DynamicExportIdentity>, bool) {
         self.detached.push(context);
+        if let Some(mut program) = self.ends_during_detach.take() {
+            program.kill().expect("end the scripted program");
+            program.wait().expect("reap the scripted program");
+        }
         self.dynamic_export_links
             .retain(|identity| identity.0 != context);
         self.dynamic_loader_links

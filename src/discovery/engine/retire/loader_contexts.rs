@@ -18,13 +18,74 @@ pub(in crate::discovery::engine) struct EndedLoaderOrigin {
 pub(in crate::discovery::engine) const MAX_ENDED_LOADER_ORIGINS: usize = 32;
 
 impl Engine {
+    /// Whether no thread of `view`'s program can run again: its pidfd says
+    /// so, or every thread is past its last instruction. The leader-exit
+    /// record comes from inside `do_exit`, so the pidfd of a program that
+    /// ends as a whole is often not ready yet; that is no lost link.
+    pub(in crate::discovery::engine) fn group_is_over(
+        &self,
+        view: ProcessViewId,
+    ) -> Result<bool, String> {
+        let exited = self.view_table.view(view).map_or_else(
+            || Err("retained process view is no longer available".to_string()),
+            ProcessView::original_exited,
+        );
+        match exited {
+            Ok(false) if self.original_ending(view) => Ok(true),
+            answer => answer,
+        }
+    }
+
     /// Retires every selection binding that `context`'s hooks own: their
-    /// coverage fails closed (a naturally closed one stays closed).
+    /// coverage fails closed (a naturally closed one stays closed). The hooks
+    /// of a program that has ended saw every call that it made, so theirs
+    /// close naturally first: some callers come here during the run, before
+    /// the capture end that would close them. A call that a counter has and
+    /// no hook saw still leaves the library uncovered.
     pub(in crate::discovery::engine) fn retire_context_bindings(
         &mut self,
         context: LoaderContextId,
     ) {
+        self.close_coverage_of_ended(context);
         self.selection.retire_context(context);
+    }
+
+    /// Takes `context`'s hooks away and retires its selection bindings.
+    /// Whether their program has ended is asked while the hooks are on: one
+    /// that ends during the detach may have called with no hook left to see.
+    pub(in crate::discovery::engine) fn detach_and_retire_context(
+        &mut self,
+        context: LoaderContextId,
+        session: &mut dyn EngineSession,
+    ) -> (Vec<DynamicExportIdentity>, bool) {
+        self.close_coverage_of_ended(context);
+        let detached = session.detach_dynamic_context(context);
+        self.selection.retire_context(context);
+        detached
+    }
+
+    fn close_coverage_of_ended(&mut self, context: LoaderContextId) {
+        let bindings = self.selection.bindings().values();
+        let views: BTreeSet<_> = bindings
+            .filter(|binding| binding.context == context)
+            .map(|binding| binding.view)
+            .collect();
+        for view in views {
+            if self.group_is_over(view) == Ok(true) && !self.became_another_program(view) {
+                self.close_owned_selection_for_view(view);
+            }
+        }
+    }
+
+    /// Whether an `exec` of `view`'s process is on the books: the hooks did
+    /// not watch the program that it became, however that one ended.
+    fn became_another_program(&self, view: ProcessViewId) -> bool {
+        let pid = self.view_table.view(view).map(ProcessView::pid);
+        self.view_table.exec_rearm_views().contains_key(&view)
+            || self.intake.pending().iter().any(|queued| {
+                queued.record.kind == DISCOVERY_KIND_EXEC
+                    && Some((queued.record.pid_tgid >> 32) as u32) == pid
+            })
     }
 
     // The persistent view intent and original terminal journal retain the
@@ -94,14 +155,14 @@ impl Engine {
                     bail!("terminal loader drain authority is already pending");
                 }
                 let detach_retire_dynamic_start = crate::attach::monotonic_ns();
-                let (terminal_exports, detach_failed) = session.detach_dynamic_context(context_id);
+                let (terminal_exports, detach_failed) =
+                    self.detach_and_retire_context(context_id, session);
                 self.stage_timings.span(
                     crate::timing::StageKind::Attach,
                     "detach_dynamic_context",
                     detach_retire_dynamic_start,
                     crate::attach::monotonic_ns(),
                 );
-                self.selection.retire_context(context_id);
                 if detach_failed {
                     closure.fail();
                     *additions_allowed = false;

@@ -30,6 +30,11 @@ impl UnseenAnswers {
         self.libraries.is_empty() && !self.of_any
     }
 
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn note_for_test(&mut self, library: ModuleId) {
+        self.libraries.insert(library);
+    }
+
     pub(super) fn libraries(&self) -> impl Iterator<Item = ModuleId> + '_ {
         self.libraries.iter().copied()
     }

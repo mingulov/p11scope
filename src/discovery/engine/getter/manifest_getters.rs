@@ -581,8 +581,7 @@ impl Engine {
         let Some(context) = self.getter.view_getter_contexts.remove(&view) else {
             return;
         };
-        let (_, detach_failed) = session.detach_dynamic_context(context);
-        self.retire_context_bindings(context);
+        let (_, detach_failed) = self.detach_and_retire_context(context, session);
         if detach_failed {
             closure.fail();
             *additions_allowed = false;

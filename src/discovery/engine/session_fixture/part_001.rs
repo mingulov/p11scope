@@ -62,6 +62,8 @@ pub(crate) struct ScriptedSession {
     pub(crate) refuse_dynamic_loader: bool,
     detach_failures: Vec<String>,
     pub(crate) detached: Vec<LoaderContextId>,
+    /// A program that ends while the next dynamic detach runs.
+    pub(crate) ends_during_detach: Option<std::process::Child>,
     /// Slot counts of every `detach_slots` call, in order.
     pub(crate) detached_slots: Vec<usize>,
     /// Exact slot identities of every `detach_slots` call, in order.

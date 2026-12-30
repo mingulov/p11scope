@@ -68,10 +68,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             && let Some(id) = self.registry.module_id_for(module)
             && let Some(row_ns) = said.rows.get(&(caller, id))
         {
-            if !said.undecided.contains(key) {
-                return;
-            }
-            until_ns = read_ns.min(*row_ns);
+            // Said again when decided: a row that the count only now makes
+            // was not there to hear it.
+            until_ns = if said.undecided.contains(key) {
+                read_ns.min(*row_ns)
+            } else {
+                *row_ns
+            };
         }
         self.registry.note_counted_until(caller, module, until_ns);
     }

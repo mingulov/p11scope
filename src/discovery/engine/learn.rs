@@ -274,6 +274,18 @@ impl LearnState {
         &self.learned_notes
     }
 
+    /// Files the drain staged, with the kernel file where it told it: their
+    /// loads were observed, so unless in `used_early`/`never_hooked` their
+    /// mappers waited for the hooks.
+    pub(in crate::discovery::engine) fn staged_pairs(
+        &self,
+    ) -> BTreeSet<(ObjectKey, Option<KernelFile>)> {
+        self.learned_notes
+            .keys()
+            .map(|key| (*key, self.noted_files.get(key).copied()))
+            .collect()
+    }
+
     /// Tables learned from short-lived scans of the owned run.
     pub(in crate::discovery::engine) fn run_modules(&self) -> &[ScannedModule] {
         &self.run_learned_modules

@@ -597,10 +597,12 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
             row.first_loaded_by = None;
         }
         engine.learn.note_used_early(key, kernel);
+        let learned = engine.learn.staged_pairs();
         let seen = crate::discovery::engine::publish::SeenUse {
             begins_ns: Some(100),
             went_on: engine.learn.used_early(),
             never_hooked: engine.learn.never_hooked(),
+            learned: &learned,
             programs_are_held: true,
         };
         (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| Some(200));

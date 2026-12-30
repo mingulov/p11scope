@@ -16,6 +16,8 @@ pub(in crate::discovery::engine) struct SeenUse<'a> {
     pub(in crate::discovery::engine) went_on: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
     /// Files with functions that never got a hook.
     pub(in crate::discovery::engine) never_hooked: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    /// Files the drain staged: their loads were observed.
+    pub(in crate::discovery::engine) learned: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
     /// Each new program and each load is stopped until the hooks are set.
     pub(in crate::discovery::engine) programs_are_held: bool,
 }
@@ -92,6 +94,7 @@ impl PublishState {
     ) {
         let went_on = self.modules_of(seen.went_on);
         let never_hooked = self.modules_of(seen.never_hooked);
+        let learned = self.modules_of(seen.learned);
         for row in &mut self.discovery.modules {
             let object = (self.plan.modules.iter())
                 .find(|module| module.id == row.id)
@@ -134,6 +137,10 @@ impl PublishState {
                 FirstUse::AfterBeginning
             } else if held {
                 // Its load was seen and the program waited.
+                FirstUse::NotBeforeHooks
+            } else if learned.contains(&row.id) {
+                // The drain staged it and no program went on with it: each
+                // mapper waited for the hooks.
                 FirstUse::NotBeforeHooks
             } else {
                 // No program was seen with it, and none stood still: one

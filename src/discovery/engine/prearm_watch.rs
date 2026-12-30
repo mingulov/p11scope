@@ -284,10 +284,12 @@ impl Engine {
             &first_stamps,
             &proofs,
         );
+        let learned = self.learn.staged_pairs();
         let seen = super::publish::SeenUse {
             begins_ns: session.attach_mono_ns(),
             went_on: self.learn.used_early(),
             never_hooked: self.learn.never_hooked(),
+            learned: &learned,
             programs_are_held: owned_run && !self.owned_run.members_not_held(),
         };
         let hooked_at = |object, keys: &[plan::AttachKey]| {

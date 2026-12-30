@@ -125,10 +125,12 @@ fn a_library_that_left_the_plan_keeps_what_was_seen_of_it() {
         let mut row = merged_module(vec!["scan"]);
         row.unobserved_windows = windows;
         engine.publish.discovery.modules.push(row);
+        let learned = engine.learn.staged_pairs();
         let seen = crate::discovery::engine::publish::SeenUse {
             begins_ns: Some(100),
             went_on: engine.learn.used_early(),
             never_hooked: engine.learn.never_hooked(),
+            learned: &learned,
             programs_are_held: held,
         };
         (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);
@@ -153,10 +155,12 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
         reason: UnobservedReason::LateDiscovery,
     }]);
     engine.publish.discovery.modules.push(row);
+    let learned = engine.learn.staged_pairs();
     let seen = crate::discovery::engine::publish::SeenUse {
         begins_ns: Some(100),
         went_on: engine.learn.used_early(),
         never_hooked: engine.learn.never_hooked(),
+        learned: &learned,
         programs_are_held: false,
     };
     (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);
@@ -177,10 +181,12 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
     let mut row = merged_module(vec!["scan"]);
     row.unobserved_windows = None;
     engine.publish.discovery.modules.push(row);
+    let learned = engine.learn.staged_pairs();
     let seen = crate::discovery::engine::publish::SeenUse {
         begins_ns: Some(100),
         went_on: engine.learn.used_early(),
         never_hooked: engine.learn.never_hooked(),
+        learned: &learned,
         programs_are_held: false,
     };
     (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);

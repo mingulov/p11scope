@@ -156,6 +156,19 @@ fn an_export_at_another_offset_than_the_table_entry_is_hooked_too() {
     let mut exports = module.exports.to_vec();
     exports[moved].1 = 0x9000;
     module.exports = std::sync::Arc::from(exports);
+    // OpenSC links its table through an exact interface too, so the
+    // moved export does not take name authority with it.
+    module
+        .scanned
+        .interfaces
+        .push(crate::discovery::scan::ScannedInterface {
+            index: 0,
+            name_class: "exact_standard",
+            name_lossy: None,
+            name_private: None,
+            flags: 0,
+            table: Some(0),
+        });
     let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
     let at = |offset: u64| {
         plan.slots

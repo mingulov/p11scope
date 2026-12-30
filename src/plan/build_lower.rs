@@ -271,6 +271,7 @@ pub(super) fn lower_scanned_with(
     let mut targets = Vec::new();
     let mut skipped = Vec::new();
     let mut entries_seen = 0usize;
+    let mut any_authorized = false;
     for (index, table) in scanned.tables.iter().enumerate() {
         // CKF_INTERFACE_FORK_SAFE is bit 0. A table no standard interface exposes
         // is never assumed fork-safe.
@@ -295,6 +296,7 @@ pub(super) fn lower_scanned_with(
             &exports,
         );
         let authorized = table_name_authorized(&score) || staged_table_names(module, index);
+        any_authorized |= authorized;
         // Semantic eligibility is name authorization with the manifest
         // contribution removed (controller ruling 2026-11-12 05:25): a
         // stale fallback proof lends names only, so a granting arm
@@ -437,33 +439,37 @@ pub(super) fn lower_scanned_with(
     // count-only, under the export's own spelling. The export is an
     // executable definition from the pin's proof lists, like a pre-arm
     // target. Getters keep their own coverage (pre-arm pieces when the
-    // file is staged, count-only seeds when it is scanned).
-    let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
-    for (name, file_offset) in module.exports.iter() {
-        if getter_kind(name).is_some() || standard_name_of(name).is_none() {
-            continue;
+    // file is staged, count-only seeds when it is scanned). Only when a
+    // table authorizes names: beside an unlinked heuristic table the API
+    // is uncertain, so no PKCS#11 name is presented (mislabel guard).
+    if any_authorized {
+        let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
+        for (name, file_offset) in module.exports.iter() {
+            if getter_kind(name).is_some() || standard_name_of(name).is_none() {
+                continue;
+            }
+            if !targeted.insert(*file_offset) {
+                continue;
+            }
+            entries_seen += 1;
+            targets.push(Target {
+                name: name.as_str(),
+                object: module.object,
+                object_path: scanned.path.as_str(),
+                file_offset: *file_offset,
+                fork_safe: false,
+                semantic_authorized: false,
+                standard_layout_evidence: None,
+                name_authorized: true,
+                unproven: None,
+                table: None,
+                ordinal: standard_ordinal(name).map(|ordinal| SlotOrdinal {
+                    table_file_offset: None,
+                    ordinal,
+                }),
+                aliases: exports.aliases_at(name, *file_offset),
+            });
         }
-        if !targeted.insert(*file_offset) {
-            continue;
-        }
-        entries_seen += 1;
-        targets.push(Target {
-            name: name.as_str(),
-            object: module.object,
-            object_path: scanned.path.as_str(),
-            file_offset: *file_offset,
-            fork_safe: false,
-            semantic_authorized: false,
-            standard_layout_evidence: None,
-            name_authorized: true,
-            unproven: None,
-            table: None,
-            ordinal: standard_ordinal(name).map(|ordinal| SlotOrdinal {
-                table_file_offset: None,
-                ordinal,
-            }),
-            aliases: exports.aliases_at(name, *file_offset),
-        });
     }
     Discovered {
         object: module.object,

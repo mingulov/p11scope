@@ -33,7 +33,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// A writer waits at most this long for the hooks of its file.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
@@ -143,13 +143,23 @@ struct Lease {
     has_to_wait: bool,
 }
 
-/// A file as the kernel numbers it: each opening of it has the same.
+/// A file as the kernel numbers it: each opening of it has the same. The numbers
+/// say which file it is only as long as somebody holds it open. ext4 and xfs give
+/// those of a deleted file to the next new one, and `born` tells the two apart. A
+/// write does not change it. Where a file system has no such time, a new file can
+/// be taken for the deleted one, and is read once more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileId(u64, u64);
+struct FileId {
+    numbers: (u64, u64),
+    born: Option<SystemTime>,
+}
 
 impl FileId {
     fn of(file: &File) -> Option<Self> {
-        file.metadata().ok().map(|it| Self(it.dev(), it.ino()))
+        file.metadata().ok().map(|it| Self {
+            numbers: (it.dev(), it.ino()),
+            born: it.created().ok(),
+        })
     }
 }
 

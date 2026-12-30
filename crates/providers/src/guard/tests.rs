@@ -140,6 +140,48 @@ fn hooks_are_gone_before_a_writer_goes_on() {
     assert_eq!(other.set(), 0);
 }
 
+/// ext4 gives the number of a deleted file to the next new one. That the deleted
+/// one was written says nothing about the new one: all calls before its first
+/// write count.
+#[test]
+fn a_new_file_with_the_number_of_a_deleted_one_was_not_written() {
+    with_leases();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lib.so");
+    std::fs::write(&path, "old").unwrap();
+    let new = FileId::of(&File::open(&path).unwrap()).unwrap();
+    let born = new
+        .born
+        .expect("this file system tells when a file was made");
+    let deleted = FileId {
+        born: Some(born - Duration::from_secs(1)),
+        ..new
+    };
+    lock(&guard().unwrap().written).push(Written {
+        file: deleted,
+        since: None,
+        is_named: false,
+    });
+
+    let library = Library::at(dir, path);
+    assert!(!lock(&library.hooked.lease).had_a_gap, "it was read whole");
+    let _hook = library.hook(Duration::ZERO).unwrap();
+    std::fs::write(&library.path, "new").unwrap();
+    until(|| library.told() == 1);
+    assert!(library.in_time.load(Ordering::SeqCst));
+}
+
+/// A write changes the bytes and the times of a file, not which file it is.
+#[test]
+fn a_written_file_is_the_same_file() {
+    let library = Library::new();
+    let before = FileId::of(&library.hooked.file);
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(&library.path, "other bytes, and more").unwrap();
+    assert!(before.is_some());
+    assert_eq!(FileId::of(&File::open(&library.path).unwrap()), before);
+}
+
 /// p11scope drops a hook itself, as at its end, and the kernel takes long: a
 /// writer that comes meanwhile waits for that, too.
 #[test]

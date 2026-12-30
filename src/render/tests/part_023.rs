@@ -144,32 +144,52 @@ fn the_sentence_about_early_calls_has_one_maker() {
     assert!(late.starts_with("A program could use this library before"), "{late}");
 }
 
-/// One rule for `run`, `profile`, `trace` and `metrics`: a library that came
-/// after the recording began and was used before its hooks is a loss, one that
-/// was mapped before it is only told, and a library hooked before anyone asked
-/// for its functions is complete.
+/// The one rule over the times, for every command. The report begins at 100.
+#[test]
+fn calls_are_missing_only_when_the_hooks_came_after_the_beginning_and_the_first_use() {
+    use completeness::{EarlyUse::*, FirstUse, LibraryTimes};
+    for (first_use, by_then, later) in [
+        (FirstUse::NotBeforeHooks, Nothing, Nothing),
+        (FirstUse::BeforeBeginning, BeforeWatch, BeforeHooks),
+        (FirstUse::AfterBeginning, Nothing, BeforeHooks),
+        (FirstUse::Unknown, MaybeBeforeWatch, BeforeHooks),
+    ] {
+        for (begins_ns, hooked_ns, wanted) in [
+            (Some(100), Some(90), by_then),
+            (Some(100), Some(100), by_then),
+            (Some(100), Some(101), later),
+            // A time that is not known proves nothing.
+            (Some(100), None, later),
+            (None, Some(90), later),
+        ] {
+            let times = LibraryTimes {
+                begins_ns,
+                hooked_ns,
+                first_use,
+            };
+            assert_eq!(times.early_use(), wanted, "{times:?}");
+        }
+    }
+}
+
+/// `run`, `profile`, `trace` and `metrics`: calls missing since the beginning
+/// are a loss, calls before it are only told.
 #[test]
 fn a_library_used_before_its_hooks_is_partial_and_one_mapped_before_is_not() {
-    for (mapped_at_start, used_before_hooks, partial, said) in [
-        (false, true, true, "before all its functions were hooked"),
-        (true, false, false, "Mapped before the watch started"),
-        (true, true, false, "Mapped before the watch started"),
-        (false, false, false, ""),
+    for (early_use, partial, said) in [
+        (EarlyUse::BeforeHooks, true, "before all its functions were hooked"),
+        (EarlyUse::BeforeWatch, false, "Mapped before the watch started"),
+        (EarlyUse::MaybeBeforeWatch, false, "may have used this library then"),
+        (EarlyUse::Nothing, false, ""),
     ] {
         for counts_only in [false, true] {
             let mut library = discovered_fixture();
-            library.mapped_at_start = mapped_at_start;
-            library.used_before_hooks = used_before_hooks;
-            library.unobserved_windows = Some(vec![UnobservedWindow {
-                start_ns: 10,
-                end_ns: 20,
-                reason: UnobservedReason::PreAttach,
-            }]);
+            library.early_use = early_use;
             let mut ev = evidence();
             ev.facts.counts_only = counts_only;
             ev.discovery.modules = vec![library];
             let (got, text) = judged(&mut ev, &[]);
-            let case = format!("{mapped_at_start} {used_before_hooks} {counts_only}\n{text}");
+            let case = format!("{early_use:?} {counts_only}\n{text}");
             assert_eq!(got, partial, "{case}");
             assert!(text.contains(said), "{case}");
             assert_eq!(!said.is_empty(), early_calls_line(&ev).is_some(), "{case}");

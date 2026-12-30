@@ -166,7 +166,7 @@ fn counted_rows_name_the_calls_missed_before_the_watch() {
     for (earlier, named) in [
         (Some(MISSED), Some(MISSING)),
         (
-            Some(EarlierCalls::MayBeMissing { before_ns: 100 }),
+            Some(EarlierCalls::MayBeMissing { before_ns: 100, in_watch: false }),
             Some(MAYBE),
         ),
         (None, None),

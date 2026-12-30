@@ -524,6 +524,16 @@ impl PrearmState {
         self.mapped_at_start.extend(objects);
     }
 
+    /// Whether the first scan found a program that had the file mapped.
+    pub(crate) fn is_mapped_at_start(&self, object: PinnedObjectId) -> bool {
+        self.mapped_at_start.contains(&object)
+    }
+
+    /// The file of a module of the initial build, also when it left the plan.
+    pub(crate) fn initial_object(&self, id: crate::plan::ModuleId) -> Option<PinnedObjectId> {
+        self.initial_modules.get(&id).copied()
+    }
+
     /// Records the initial build's module objects. A module absent here at
     /// assembly was discovered late.
     pub(crate) fn record_initial_modules(
@@ -753,8 +763,6 @@ impl PrearmState {
                 && !proof_matches
                 && let Some(start) = self.scope_start_ns
             {
-                record.mapped_at_start =
-                    object.is_some_and(|object| self.mapped_at_start.contains(&object));
                 let reason =
                     if object.is_some_and(|object| self.initial_module_objects.contains(&object)) {
                         UnobservedReason::PreAttach

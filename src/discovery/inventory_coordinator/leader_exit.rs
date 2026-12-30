@@ -362,9 +362,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         match observation {
             LeaderExitObservation::GroupExited => self.adapter.mark_leader_exit_pending(caller, None),
             LeaderExitObservation::LiveNonleader => self.record_live_nonleader_loss(caller, pid),
+            // The program ended: the report says so for all of them at once.
+            LeaderExitObservation::Unresolved if self.adapter.source().gone(pid) => {}
             LeaderExitObservation::Unresolved => self.registry.record_gap(RegistryGap {
                 caller: Some(caller), module: None, pid: Some(pid),
-                subject: "leader exit status unresolved at stop".into(),
+                subject: "main thread ended, whether the program goes on is not known".into(),
                 reason: format!("final hook={hook_ns} domain={domain:?} had no live-worker or group-exit proof within the shared final-batch allowance; semantic inputs retain custody refusal"),
                 budget: None,
                 units: None,
@@ -384,13 +386,17 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     pub(super) fn stop_pending_leader_exits(&mut self) {
-        let count = self.leader_exit.pending_leader_exits.len();
+        // Of a program that ended the report says so, for all of them at once.
+        let source = self.adapter.source();
+        let pending = &mut self.leader_exit.pending_leader_exits;
+        pending.retain(|_, exit| !source.gone(exit.pid));
+        let count = pending.len();
         // Retain the allocation-free fence through final H0 disposition.
         // Stop releases retry rows, not the caller's original custody.
         if let Some((caller, pending)) = self.leader_exit.pending_leader_exits.first_key_value() {
             self.registry.record_gap(RegistryGap {
                 caller: Some(*caller), module: None, pid: Some(pending.pid),
-                subject: "leader exit status unresolved at stop".into(),
+                subject: "main thread ended, whether the program goes on is not known".into(),
                 reason: format!("{count} pending leader exit(s) remain unknown; first hook={} domain={:?}; semantic inputs retain custody refusal", pending.hook_ns, pending.domain),
                 budget: None,
                 units: None,

@@ -676,7 +676,7 @@ fn automatic_exec_recovery_budget_failure_and_stop_are_finite() {
         assert_eq!(
             conv.gap_pairs()
                 .iter()
-                .filter(|(subject, _)| subject == "leader exit status unresolved at stop")
+                .filter(|(subject, _)| subject == "main thread ended, whether the program goes on is not known")
                 .count(),
             1,
             "the drained unproved hook has one explicit final uncertainty"

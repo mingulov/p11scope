@@ -26,6 +26,33 @@ const MAX_RUNNING: usize = 65_536;
 /// The name of the row that carries [`Unseen::text`].
 pub const UNSEEN_PROGRAMS_SUBJECT: &str = "programs not read, calls may be missing";
 
+/// The name of the row that carries [`ended_after_read_text`].
+pub const ENDED_PROGRAMS_SUBJECT: &str =
+    "programs that ended, libraries loaded last may be missing";
+
+/// Why a report is not whole although each of these programs was read.
+pub fn ended_after_read_text(programs: u64) -> String {
+    let programs = match programs {
+        1 => "1 program ended".to_string(),
+        programs => format!("{programs} programs ended"),
+    };
+    format!("{programs}; a library that it loaded after p11scope's last look is not listed")
+}
+
+/// The name of the row that carries [`loaded_last_text`].
+pub const LOADED_LAST_SUBJECT: &str = "libraries loaded after the last look";
+
+/// Why a report is not whole although these programs were read and still run.
+pub fn loaded_last_text(programs: u64) -> String {
+    let programs = match programs {
+        1 => "1 program".to_string(),
+        programs => format!("{programs} programs"),
+    };
+    format!(
+        "{programs} loaded or unloaded a library after p11scope's last look; what came is not listed"
+    )
+}
+
 /// How many process numbers are kept of each kind, and how many the text says.
 const PIDS_KEPT: usize = 1024;
 const PIDS_SHOWN: usize = 10;
@@ -299,6 +326,8 @@ pub struct UnseenPrograms {
     overflow_said: bool,
     finished: bool,
     seen: Unseen,
+    /// Programs that were read and ended later.
+    ended_after_read: u64,
 }
 
 impl UnseenPrograms {
@@ -313,6 +342,12 @@ impl UnseenPrograms {
     /// What the report says.
     pub fn report(&self) -> &Unseen {
         &self.seen
+    }
+
+    /// How many programs were read and ended later: who only looks from time to
+    /// time does not know what they loaded after the last look.
+    pub fn ended_after_read(&self) -> u64 {
+        self.ended_after_read
     }
 
     /// Whether a list was made.
@@ -441,6 +476,7 @@ impl UnseenPrograms {
         let before = life.clone();
         change(life);
         let after = life.clone();
+        self.count_ended_after_read(&before, &after);
         let was = (self.is_missed(pid, &before)).then_some(before.is_over());
         let is = (self.is_missed(pid, &after)).then_some(after.is_over());
         match (before.is_over(), after.is_over()) {
@@ -457,6 +493,22 @@ impl UnseenPrograms {
         }
         if let Some(is_over) = is {
             self.seen.count(pid, is_over, self.finished, true);
+        }
+    }
+
+    /// A read program ends with its process, or when the process starts another
+    /// one.
+    fn count_ended_after_read(&mut self, before: &Life, after: &Life) {
+        let ended = |life: &Life| life.is_over() && !life.unread();
+        let replaced = !before.unread() && after.exec > before.exec && after.exec > after.read;
+        let count = &mut self.ended_after_read;
+        match (ended(before), ended(after)) {
+            (false, true) => *count = count.saturating_add(1),
+            (true, false) => *count = count.saturating_sub(1),
+            _ => {}
+        }
+        if replaced && !before.is_over() {
+            *count = count.saturating_add(1);
         }
     }
 
@@ -896,12 +948,12 @@ impl UnseenPrograms {
                 self.arrived(*pid, None, born);
             }
         }
-        let unread: Vec<(u32, usize)> = (self.lives.iter())
+        let running: Vec<(u32, usize)> = (self.lives.iter())
             .filter_map(|(pid, lives)| Some((*pid, lives.len() - 1, lives.last()?)))
-            .filter(|(_, _, life)| !life.is_over() && life.unread())
+            .filter(|(_, _, life)| !life.is_over())
             .map(|(pid, index, _)| (pid, index))
             .collect();
-        for (pid, index) in unread {
+        for (pid, index) in running {
             if !still_runs(&self.lives[&pid][index], runs(pid)) {
                 self.change(pid, index, |life| life.gone_by(u64::MAX));
             }

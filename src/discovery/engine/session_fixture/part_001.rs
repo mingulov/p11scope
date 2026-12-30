@@ -42,6 +42,8 @@ pub(crate) struct ScriptedSession {
     /// The kernel has not let go of detached function hooks yet.
     pub(crate) detached_hooks_linger: bool,
     pub(crate) scripted_stamps: BTreeMap<u32, u64>,
+    /// When what was there at the start had its hooks.
+    pub(crate) scripted_beginning: Option<u64>,
     /// When set, every slot an `attach_targets` call attaches gets this
     /// attach-complete stamp (first stamp wins) and a live link, like
     /// the real session's per-slot completion. Unset, attaches leave

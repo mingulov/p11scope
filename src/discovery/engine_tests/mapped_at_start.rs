@@ -34,6 +34,8 @@ fn only_a_library_the_first_scan_found_mapped_was_there_before_the_watch() {
             refresh_until_provider_mapped(&mut engine, pid);
             engine.publish_current_capture_facts().unwrap();
             let mut session = ScriptedSession::default();
+            // An option brought the probes before the capture began.
+            session.scripted_beginning = Some(1000);
             for slot in engine.plan().slots.iter() {
                 session.scripted_links.insert(slot.index);
                 session.scripted_stamps.insert(slot.index, 900);
@@ -95,6 +97,7 @@ fn a_library_that_a_later_scan_found_in_use_is_named() {
         refresh_until_provider_mapped(&mut engine, pid);
         engine.publish_current_capture_facts().unwrap();
         let mut session = ScriptedSession::default();
+        session.scripted_beginning = Some(100);
         for slot in engine.plan().slots.iter() {
             session.scripted_links.insert(slot.index);
             session.scripted_stamps.insert(slot.index, 900);
@@ -120,5 +123,55 @@ fn a_library_that_a_later_scan_found_in_use_is_named() {
         };
         let is_named = line.starts_with("A program could use") && line.contains(&module.path);
         assert_eq!(is_named, named, "owned {owned}, held {held}: {line:?}");
+    }
+}
+
+/// A library that a program had from the start, with functions that were hooked
+/// only later, such as those of a list that it builds when it is asked: calls
+/// since the beginning are missing, unless the program was held until then.
+#[test]
+fn a_library_mapped_at_the_start_and_hooked_after_the_beginning_is_named() {
+    use crate::render::{EarlyUse, PrearmWatchEnd};
+
+    for (owned, hooked_ns, wanted) in [
+        (false, 900, EarlyUse::BeforeWatch),
+        (false, 1001, EarlyUse::BeforeHooks),
+        (true, 1001, EarlyUse::BeforeWatch),
+    ] {
+        let mut fixture = DiscoveryLifecycleFixture::start();
+        fixture.load();
+        let pid = fixture.pid();
+        let mut args = system_args(Vec::new(), None);
+        args.scope = crate::cli::ScopeArg::Pid(pid);
+        let view = ProcessView::open(ProcessViewId::for_test(0), pid).unwrap();
+        let mut engine = Engine::discover(&args, &Scope::Pid(pid), Some(view)).unwrap();
+        engine.scheduler.set_quantum_ns_for_test(u64::MAX);
+        engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+        engine.publish_current_capture_facts().unwrap();
+        let mut session = ScriptedSession::default();
+        session.scripted_beginning = Some(1000);
+        for slot in engine.plan().slots.iter() {
+            session.scripted_links.insert(slot.index);
+            session.scripted_stamps.insert(slot.index, 900);
+        }
+        let last = engine.plan().slots.last().unwrap().index;
+        session.scripted_stamps.insert(last, hooked_ns);
+        engine.set_scope_start_ns(Some(50));
+        engine.finish_prearm_capture(
+            &session,
+            PrearmWatchEnd::ScopeEnd,
+            None,
+            &[],
+            Some(5000),
+            &crate::metrics::KernelEvidence::default(),
+            0,
+            None,
+            owned,
+            None,
+        );
+        let [module] = engine.publish.discovery.modules.as_slice() else {
+            panic!("one library");
+        };
+        assert_eq!(module.early_use, wanted, "owned {owned}, {hooked_ns}");
     }
 }

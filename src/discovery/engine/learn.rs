@@ -171,6 +171,9 @@ owned_state! {
         /// Files that a program could use before all their functions were
         /// hooked. The rows about it do not say which files they are about.
         used_early: BTreeSet<(ObjectKey, Option<KernelFile>)>,
+        /// Files with a function table that was never read, so functions of
+        /// theirs never got a hook.
+        never_hooked: BTreeSet<(ObjectKey, Option<KernelFile>)>,
         /// The drain was shut down orderly (joined): its channel closing
         /// afterwards is the expected terminal state, not drain death.
         /// Genuine loss at shutdown rides the drain's lost-tail report.
@@ -208,6 +211,20 @@ impl LearnState {
         kernel: Option<KernelFile>,
     ) {
         self.used_early.insert((key, kernel));
+    }
+
+    pub(in crate::discovery::engine) fn note_never_hooked(
+        &mut self,
+        key: ObjectKey,
+        kernel: Option<KernelFile>,
+    ) {
+        self.never_hooked.insert((key, kernel));
+    }
+
+    pub(in crate::discovery::engine) fn never_hooked(
+        &self,
+    ) -> &BTreeSet<(ObjectKey, Option<KernelFile>)> {
+        &self.never_hooked
     }
 
     pub(in crate::discovery::engine) fn used_early(
@@ -316,6 +333,7 @@ impl LearnState {
             run_learned_alias_refused: 0,
             learned_staged_files: 0,
             learned_event_loss: 0,
+            never_hooked: BTreeSet::new(),
             learned_cap_skipped: 0,
             learned_proof_gaps: 0,
             owned_learned_staged: BTreeSet::new(),

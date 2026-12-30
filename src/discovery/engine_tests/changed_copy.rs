@@ -597,8 +597,13 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
             row.first_loaded_by = None;
         }
         engine.learn.note_used_early(key, kernel);
-        let early = engine.learn.used_early().clone();
-        engine.publish.name_used_early(&early);
+        let seen = crate::discovery::engine::publish::SeenUse {
+            begins_ns: Some(100),
+            went_on: engine.learn.used_early(),
+            never_hooked: engine.learn.never_hooked(),
+            programs_are_held: true,
+        };
+        (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| Some(200));
         engine.publish_terminal_learned_records();
         let rows = &engine.publish.discovery().modules;
         let layers: Vec<_> = rows.iter().map(|row| row.layer).collect();
@@ -606,7 +611,9 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
             layers,
             [None, Some(crate::render::ModuleLayer::ChangedCopy)]
         );
-        let early: Vec<_> = rows.iter().map(|row| row.used_before_hooks).collect();
+        let early: Vec<_> = (rows.iter())
+            .map(|row| row.early_use == crate::render::EarlyUse::BeforeHooks)
+            .collect();
         assert_eq!(early, named, "{noted:?}");
         let loaded: Vec<_> = rows
             .iter()

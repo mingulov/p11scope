@@ -18,6 +18,12 @@ impl EngineSession for ScriptedSession {
                 .as_ref()
                 .is_some_and(|state| state.borrow().has_slot_link(slot))
     }
+    fn attach_mono_ns(&self) -> Option<u64> {
+        self.scripted_beginning
+    }
+    fn last_point_of(&self, _: PinnedObjectId) -> Option<u64> {
+        self.scripted_stamps.values().copied().max()
+    }
     fn slot_attached_at(&self, slot: u32) -> Option<u64> {
         self.scripted_stamps.get(&slot).copied()
     }

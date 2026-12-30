@@ -284,11 +284,20 @@ impl Engine {
             &first_stamps,
             &proofs,
         );
-        self.publish.name_used_early(self.learn.used_early());
-        // A program that stood still until the hooks were set used nothing.
-        if !owned_run || self.members_not_held() {
-            self.publish.name_found_in_use();
-        }
+        let seen = super::publish::SeenUse {
+            begins_ns: session.attach_mono_ns(),
+            went_on: self.learn.used_early(),
+            never_hooked: self.learn.never_hooked(),
+            programs_are_held: owned_run && !self.owned_run.members_not_held(),
+        };
+        let hooked_at = |object, keys: &[plan::AttachKey]| {
+            let own = keys.iter().filter_map(|key| session.key_first_attach(*key));
+            own.map(|(_, at)| at)
+                .chain(session.last_point_of(object))
+                .max()
+        };
+        self.publish
+            .judge_early_use(&self.prearm_watch.prearm, &seen, hooked_at);
         module_only::file_unproven_module_only_gaps(self);
         self.file_lost_named_paths(&lost_paths);
         self.publish_terminal_learned_records();

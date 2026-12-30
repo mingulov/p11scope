@@ -29,6 +29,15 @@ pub(crate) trait EngineSession {
     fn revival_finalized(&self, _: u32) -> bool {
         false
     }
+    /// When the session had the hooks of everything that was there at the start.
+    fn attach_mono_ns(&self) -> Option<u64> {
+        None
+    }
+    /// The last first attach of a function of this file, also when its hooks
+    /// are gone since.
+    fn last_point_of(&self, _: PinnedObjectId) -> Option<u64> {
+        None
+    }
     /// The session's retained attach-complete instant for one slot, if it
     /// ever attached (packet 6.13, R2-D1-5). Scripted sessions override.
     fn slot_attached_at(&self, _: u32) -> Option<u64> {
@@ -372,6 +381,12 @@ impl EngineSession for Session {
     }
     fn old_hooks(&self, slots: &BTreeSet<u32>, objects: &BTreeSet<PinnedObjectId>) -> OldHooks {
         Session::old_hooks(self, slots, objects)
+    }
+    fn attach_mono_ns(&self) -> Option<u64> {
+        Session::attach_mono_ns(self)
+    }
+    fn last_point_of(&self, object: PinnedObjectId) -> Option<u64> {
+        Session::last_point_of(self, object)
     }
     fn slot_attached_at(&self, slot: u32) -> Option<u64> {
         Session::slot_attached_at(self, slot)

@@ -83,6 +83,18 @@ impl AttachTimes {
         self.slot_attached_at.get(&slot).copied()
     }
 
+    /// When the last function of this file got its first hook.
+    pub(super) fn last_point_of(
+        &self,
+        object: crate::discovery::identity::PinnedObjectId,
+    ) -> Option<u64> {
+        let points = self.key_first_attach.iter();
+        points
+            .filter(|(key, _)| key.object == object)
+            .map(|(_, (_, at))| *at)
+            .max()
+    }
+
     pub(super) fn point(&self, key: &crate::plan::AttachKey) -> Option<(Option<u64>, u64)> {
         self.key_first_attach.get(key).copied()
     }

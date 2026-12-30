@@ -8,7 +8,14 @@ use super::*;
 use crate::discovery::caller_registry::CallerRecord;
 use crate::discovery::scan_pass::MemberOutcome;
 use crate::inspect_system::MemberStatus;
-use p11scope_unseen::{Born, UNSEEN_PROGRAMS_SUBJECT};
+use p11scope_unseen::{
+    Born, ENDED_PROGRAMS_SUBJECT, LOADED_LAST_SUBJECT, UNSEEN_PROGRAMS_SUBJECT,
+    ended_after_read_text, loaded_last_text,
+};
+
+/// How long the stop may take to compare what the programs map now with what
+/// they mapped at the last look.
+const LAST_MAPS_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// One look at the process `pid`: `None` when it is gone.
 fn look_at<Source: ProcessSource>(source: &Source, pid: u32) -> Option<Option<Born>> {
@@ -348,6 +355,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
+    /// How many running programs map other libraries than when they were looked
+    /// at. No look follows, so what they loaded is in no row.
+    fn changed_since_the_last_look(&self, live: &[u32]) -> u64 {
+        let until = crate::clock::now() + LAST_MAPS_LIMIT;
+        let looked = &self.looked_rows.looked();
+        let changed = live.iter().filter(|pid| {
+            looked.ever(**pid)
+                && crate::discovery::scan_pass::MappedFiles::now(**pid, until)
+                    .is_some_and(|now| looked.is_changed(**pid, now))
+        });
+        changed.count() as u64
+    }
+
     /// The report at the end of the capture: lists the scope once more, for
     /// the programs that started after the last pass.
     pub(crate) fn note_unseen_programs(&mut self) -> bool {
@@ -396,7 +416,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         for reason in text.into_iter().chain(overflow) {
             self.note_scope_gap(UNSEEN_PROGRAMS_SUBJECT.into(), reason);
         }
-        named || stop_lost > 0
+        let ended = self.engine.unseen.ended_after_read();
+        if ended > 0 {
+            // Until `inventory` has hooks on the loader, only the next look
+            // finds a library, and these had none.
+            let reason = ended_after_read_text(ended);
+            self.note_scope_gap(ENDED_PROGRAMS_SUBJECT.into(), reason);
+        }
+        let moved = self.changed_since_the_last_look(&live);
+        if moved > 0 {
+            self.note_scope_gap(LOADED_LAST_SUBJECT.into(), loaded_last_text(moved));
+        }
+        named || stop_lost > 0 || ended > 0 || moved > 0
     }
 }
 

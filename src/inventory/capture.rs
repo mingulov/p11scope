@@ -108,6 +108,8 @@ pub(crate) struct NativeLane<L> {
     windows: LaneWindows,
     /// The last receipt's `deferred`, resubmitted ahead of the next delta.
     backlog: TargetDelta,
+    /// A look at the programs was made and its targets were handed over.
+    looked: bool,
     /// Events staged by ticks, emitted with the next pass.
     pending_events: Vec<CallerEvent>,
     passes: u64,

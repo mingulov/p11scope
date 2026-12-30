@@ -170,7 +170,12 @@ impl CallerRegistry {
                     Some(before_ns),
                 );
             }
-            Some(EarlierCalls::MayBeMissing { before_ns }) => {
+            Some(EarlierCalls::MayBeMissing {
+                before_ns,
+                in_watch,
+            }) => {
+                departed.coverage_maybe_in_watch =
+                    (departed.coverage_maybe_in_watch).saturating_add(u64::from(in_watch));
                 departed.coverage_maybe_early = departed.coverage_maybe_early.saturating_add(1);
                 max_opt(
                     &mut departed.coverage_maybe_uncounted_before_max_ns,

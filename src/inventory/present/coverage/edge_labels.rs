@@ -78,6 +78,9 @@ pub(crate) fn early_window_label(edge: &EdgeView) -> Option<String> {
     let (watch_ns, seen) = match edge.earlier_calls? {
         EarlierCalls::Missing { before_ns } => (before_ns, "mapped before the watch started"),
         EarlierCalls::BeforeHooks { before_ns } => (before_ns, "used before it was hooked"),
+        EarlierCalls::MayBeMissing { in_watch: true, .. } => {
+            return Some("calls before it was hooked may be missing".into());
+        }
         EarlierCalls::MayBeMissing { .. } => {
             return Some("calls before the watch started may be missing".into());
         }

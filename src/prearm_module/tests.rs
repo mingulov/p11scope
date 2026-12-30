@@ -279,9 +279,8 @@ fn module(id: u32, object: u32) -> ModuleSummary {
 
 fn record(id: u32, sources: Vec<&'static str>) -> crate::render::DiscoveredModule {
     crate::render::DiscoveredModule {
-        mapped_at_start: false,
+        early_use: Default::default(),
         replaced: false,
-        used_before_hooks: false,
         id: ModuleId(id),
         admission_class: None,
         dev: (8, 1),
@@ -353,7 +352,9 @@ fn a_module_that_left_the_plan_keeps_what_the_first_scan_saw() {
         &BTreeMap::new(),
         &BTreeMap::new(),
     );
-    assert!(records[0].mapped_at_start);
+    let object = state.initial_object(ModuleId(3));
+    assert_eq!(object, Some(PinnedObjectId(7)));
+    assert!(state.is_mapped_at_start(PinnedObjectId(7)));
     assert_eq!(
         records[0].unobserved_windows,
         Some(vec![UnobservedWindow {

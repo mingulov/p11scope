@@ -530,7 +530,7 @@ fn empty_pass_reconciles_exits_without_a_scan() {
             .registry()
             .gaps()
             .iter()
-            .any(|gap| gap.subject == "scan pass produced no observation" && gap.reason == "boom"),
+            .any(|gap| gap.subject == "one look at the programs failed" && gap.reason == "boom"),
         "empty passes gap their reason: {:?}",
         coordinator.registry().gaps()
     );

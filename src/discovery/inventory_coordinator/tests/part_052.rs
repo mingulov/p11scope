@@ -81,6 +81,7 @@ fn a_counted_row_names_the_calls_made_before_the_probes_were_set() {
 #[test]
 fn a_program_born_during_the_watch_used_the_library_before_its_hooks() {
     let (mut scene, caller) = early_calls_scene(STARTED_AFTER);
+    scene.coordinator.note_all_hooked(Some(45));
     scene.project(7, 50);
     scene.coordinator.registry.publish();
     scene.attach_all(100, ScopeCustody::System);
@@ -100,7 +101,7 @@ fn a_program_born_during_the_watch_used_the_library_before_its_hooks() {
 #[test]
 fn a_library_found_by_a_later_look_and_used_before_its_hooks_is_partial() {
     let (mut scene, caller) = early_calls_scene(STARTED_BEFORE);
-    scene.coordinator.note_look(10);
+    scene.coordinator.note_all_hooked(Some(10));
     scene.project(7, 50);
     scene.coordinator.registry.publish();
     scene.attach_all(100, ScopeCustody::System);
@@ -146,7 +147,7 @@ fn a_library_with_a_probe_still_to_be_set_misses_some_calls() {
     let (mut scene, caller) = early_calls_scene(STARTED_BEFORE);
     let endpoints = scene.delta.endpoints.clone();
     scene.delta.endpoints.truncate(1);
-    scene.attach_all(30, ScopeCustody::System);
+    scene.attach_some(30, ScopeCustody::System);
     scene.project(7, 50);
     scene.coordinator.registry.publish();
     scene.delta.endpoints = endpoints[1..].to_vec();

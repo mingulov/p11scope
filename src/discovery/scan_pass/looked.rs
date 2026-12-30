@@ -31,6 +31,16 @@ impl MappedFiles {
         files.hash(&mut digest);
         Self::Files(digest.finish())
     }
+
+    /// What the process maps now; `None` when it cannot be read before `until`.
+    pub(crate) fn now(pid: u32, until: std::time::Instant) -> Option<Self> {
+        if crate::clock::now() >= until {
+            return None;
+        }
+        let maps = std::fs::read(format!("/proc/{pid}/maps")).ok()?;
+        let entries = scopekit_procfs::maps::parse_maps(&maps).ok()?;
+        Some(Self::of(&entries))
+    }
 }
 
 /// What one pass read of the memory maps, by pid.
@@ -71,6 +81,13 @@ impl LookedMembers {
     /// now, that is not known, and unknown is never "unchanged".
     pub(crate) fn still_holds(&self, pid: u32, now: Option<MappedFiles>) -> bool {
         now.is_some() && self.of_pid(pid).any(|then| then == now)
+    }
+
+    /// Whether `pid` maps other files `now` than when it was looked at. What
+    /// was not read then says nothing.
+    pub(crate) fn is_changed(&self, pid: u32, now: MappedFiles) -> bool {
+        let known: Vec<_> = self.of_pid(pid).flatten().collect();
+        !known.is_empty() && !known.contains(&now)
     }
 
     /// Whether any pass has looked at `pid`, whatever it maps now.

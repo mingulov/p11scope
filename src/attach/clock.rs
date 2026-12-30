@@ -113,6 +113,14 @@ impl Session {
         self.detach.wall_ms()
     }
 
+    /// When the last function of this file got its first hook.
+    pub(crate) fn last_point_of(
+        &self,
+        object: crate::discovery::identity::PinnedObjectId,
+    ) -> Option<u64> {
+        self.attached_at.last_point_of(object)
+    }
+
     /// The retained attach-complete instant for one slot, if it ever
     /// attached in this session (packet 6.13: per-provider evidence reads
     /// these, never the once-only session stamp).

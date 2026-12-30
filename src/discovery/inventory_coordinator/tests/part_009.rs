@@ -45,7 +45,13 @@ impl CaptureScene {
         }
     }
 
+    /// As the lane does after a look: every hook that it asked for is set.
     pub(super) fn attach_all(&mut self, at_ns: u64, custody: ScopeCustody) {
+        self.attach_some(at_ns, custody);
+        self.coordinator.note_all_hooked(Some(at_ns));
+    }
+
+    pub(super) fn attach_some(&mut self, at_ns: u64, custody: ScopeCustody) {
         let receipt = ExtendReceipt {
             attached: self
                 .delta
@@ -81,8 +87,6 @@ impl CaptureScene {
                 exe: record.exe.clone(),
             });
         let catalog = capture_catalog(&self.pins, paths, pid, generation);
-        // As `apply_catalog` does before it projects.
-        self.coordinator.note_look(now_ns);
         self.coordinator
             .project_catalog(&catalog, &self.verdicts, now_ns);
     }

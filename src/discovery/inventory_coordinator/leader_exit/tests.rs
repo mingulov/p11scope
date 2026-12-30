@@ -306,7 +306,7 @@ fn stopped_exit_dispositions_share_one_budget_and_retain_no_retry_rows() {
     assert_eq!(
         gaps.iter()
             .filter(|gap| gap.caller == Some(second)
-                && gap.subject == "leader exit status unresolved at stop")
+                && gap.subject == "main thread ended, whether the program goes on is not known")
             .count(),
         1
     );
@@ -405,7 +405,7 @@ fn production_stop_gate_adjudicates_pending_leader_exits() {
     assert_eq!(
         gaps.iter()
             .filter(|gap| gap.caller == Some(caller)
-                && gap.subject == "leader exit status unresolved at stop")
+                && gap.subject == "main thread ended, whether the program goes on is not known")
             .count(),
         1
     );
@@ -419,7 +419,9 @@ fn production_stop_gate_adjudicates_pending_leader_exits() {
             .registry
             .gaps()
             .iter()
-            .filter(|gap| gap.subject == "leader exit status unresolved at stop")
+            .filter(
+                |gap| gap.subject == "main thread ended, whether the program goes on is not known"
+            )
             .count(),
         1
     );

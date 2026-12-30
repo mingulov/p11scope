@@ -278,22 +278,15 @@ fn unmatched_module_inputs_are_serialized() {
 
 /// A library that the first scan found in a program was used before its
 /// probes were set, for all anyone knows: `profile` says so in one line. The
-/// twins say nothing: a proof that nothing was missed, and a library that the
-/// first scan did not find in a program, with the same window.
+/// twin says nothing.
 #[test]
 fn a_library_mapped_before_its_probes_were_set_is_named_once() {
-    let window = |reason| UnobservedWindow {
-        start_ns: 50,
-        end_ns: 900,
-        reason,
-    };
-    let summary = |mapped_at_start: bool, windows: &[UnobservedWindow], count: u32| {
+    let summary = |early_use: EarlyUse, count: u32| {
         let mut ev = evidence();
         ev.discovery.modules = (1..=count)
             .map(|id| {
                 let mut module = provider(id, "scan", &format!("/opt/lib{id}.so"));
-                module.mapped_at_start = mapped_at_start;
-                module.unobserved_windows = Some(windows.to_vec());
+                module.early_use = early_use;
                 module
             })
             .collect();
@@ -306,26 +299,20 @@ fn a_library_mapped_before_its_probes_were_set_is_named_once() {
         .map(|verbosity| scope_summary_with_verbosity("system", &[], &ev, verbosity))
     };
     const LINE: &str = "Mapped before the watch started, earlier calls are not counted: ";
-    let early = [window(UnobservedReason::PreAttach)];
-    let [concise, verbose, quiet] = summary(true, &early, 1);
+    let [concise, verbose, quiet] = summary(EarlyUse::BeforeWatch, 1);
     for text in [concise, verbose] {
         assert_eq!(text.matches(LINE).count(), 1, "{text}");
         assert!(text.contains(&format!("{LINE}/opt/lib1.so.\n")), "{text}");
     }
     assert!(!quiet.contains(LINE), "{quiet}");
-    let [several, ..] = summary(true, &early, 5);
+    let [several, ..] = summary(EarlyUse::BeforeWatch, 5);
     assert!(
         several.contains(&format!(
             "{LINE}/opt/lib1.so, /opt/lib2.so, /opt/lib3.so, and 2 more.\n"
         )),
         "{several}"
     );
-    for (mapped_at_start, windows) in [(true, &[][..]), (false, &early)] {
-        for text in summary(mapped_at_start, windows, 1) {
-            assert!(
-                !text.contains(LINE),
-                "{mapped_at_start} {windows:?}: {text}"
-            );
-        }
+    for text in summary(EarlyUse::Nothing, 1) {
+        assert!(!text.contains(LINE), "{text}");
     }
 }

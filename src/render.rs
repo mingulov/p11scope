@@ -35,6 +35,7 @@ pub(crate) fn path_basename(path: &str) -> &str {
 }
 mod causes;
 pub(crate) mod completeness;
+pub use completeness::EarlyUse;
 mod counted;
 mod coverage_line;
 mod discovery;

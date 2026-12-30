@@ -548,7 +548,7 @@ fn inject_discovery_loss() {
         subjects,
         [
             "usage coverage without mapping evidence",
-            "scan pass produced no observation"
+            "one look at the programs failed"
         ]
     );
 }

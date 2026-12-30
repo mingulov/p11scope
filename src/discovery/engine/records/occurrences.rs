@@ -69,9 +69,8 @@ pub(in crate::discovery::engine) fn merge_discovered_module(
     extend_occurrences(&mut retained.skipped, incoming.skipped);
     retained.interfaces = retained.interfaces.max(incoming.interfaces);
     retained.corroborated |= incoming.corroborated;
-    retained.mapped_at_start |= incoming.mapped_at_start;
+    retained.early_use = retained.early_use.max(incoming.early_use);
     retained.replaced |= incoming.replaced;
-    retained.used_before_hooks |= incoming.used_before_hooks;
     retained.sources = canonical_sources(&retained.sources, &incoming.sources);
     for outcome in incoming.corroboration {
         if !retained.corroboration.contains(&outcome) {

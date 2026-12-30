@@ -15,11 +15,14 @@ use std::collections::BTreeSet;
 pub(crate) fn early_causes(presentation: &Presentation) -> Vec<Cause> {
     let mut before: BTreeSet<ModuleId> = BTreeSet::new();
     let mut late: BTreeSet<ModuleId> = BTreeSet::new();
+    let mut maybe: BTreeSet<ModuleId> = BTreeSet::new();
     for edge in &presentation.edges {
         match edge.earlier_calls {
             Some(EarlierCalls::Missing { .. }) => before.insert(edge.module),
             Some(EarlierCalls::BeforeHooks { .. }) => late.insert(edge.module),
-            Some(EarlierCalls::MayBeMissing { .. }) | None => false,
+            Some(EarlierCalls::MayBeMissing { in_watch: true, .. }) => late.insert(edge.module),
+            Some(EarlierCalls::MayBeMissing { .. }) => maybe.insert(edge.module),
+            None => false,
         };
     }
     for module in &presentation.modules {
@@ -29,10 +32,15 @@ pub(crate) fn early_causes(presentation: &Presentation) -> Vec<Cause> {
         if departed.coverage_early > departed.coverage_used_early {
             before.insert(module.id);
         }
-        if departed.coverage_used_early > 0 {
+        if departed.coverage_used_early > 0 || departed.coverage_maybe_in_watch > 0 {
             late.insert(module.id);
         }
+        if departed.coverage_maybe_early > departed.coverage_maybe_in_watch {
+            maybe.insert(module.id);
+        }
     }
+    // The stronger sentence covers the weaker one.
+    maybe.retain(|id| !before.contains(id) && !late.contains(id));
     let paths = |ids: &BTreeSet<ModuleId>| -> Vec<String> {
         presentation
             .modules
@@ -44,6 +52,9 @@ pub(crate) fn early_causes(presentation: &Presentation) -> Vec<Cause> {
     let mut causes = Vec::new();
     if !before.is_empty() {
         causes.push(Cause::MappedBeforeWatch(paths(&before)));
+    }
+    if !maybe.is_empty() {
+        causes.push(Cause::MaybeBeforeWatch(paths(&maybe)));
     }
     if !late.is_empty() {
         causes.push(Cause::UsedBeforeHooks(paths(&late)));

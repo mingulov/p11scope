@@ -66,6 +66,7 @@ impl<L> NativeLane<L> {
             capture,
             windows,
             backlog: receipt.deferred,
+            looked: false,
             pending_events: Vec::new(),
             passes: 0,
             attached: receipt.attached.len(),
@@ -157,6 +158,8 @@ impl<L> NativeLane<L> {
         L: CaptureLane<Pin>,
         H: LaneHost<Pin> + ?Sized,
     {
+        // The ticks since the last look may have set the last hooks it owed.
+        self.note_when_all_hooked(host);
         let mut delta = std::mem::take(&mut self.backlog);
         delta.append(host.take_target_delta());
         host.order_drain_targets(&mut delta.endpoints, self.capture.backend().backend());
@@ -175,7 +178,21 @@ impl<L> NativeLane<L> {
         self.failed += receipt.failed.len();
         self.note_refused_extend(host, &receipt, owed);
         self.backlog = receipt.deferred;
+        self.looked = true;
+        self.note_when_all_hooked(host);
         self.cache_backlog_targets(host);
+    }
+
+    /// The one place, for every scope, that tells when the watch began: a look
+    /// was made and nothing it found still waits for its hooks.
+    fn note_when_all_hooked<Pin, H>(&self, host: &mut H)
+    where
+        L: CaptureLane<Pin>,
+        H: LaneHost<Pin> + ?Sized,
+    {
+        if self.looked && self.backlog.endpoints.is_empty() {
+            host.note_all_hooked(crate::attach::monotonic_ns());
+        }
     }
 
     /// A refused extend means providers that are not attached. After the

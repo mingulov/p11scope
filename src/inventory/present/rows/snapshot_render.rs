@@ -83,7 +83,14 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     // counts, and never while settled aggregates await disclosure:
     // known-but-undisclosed loss is partial without publishing a
     // mutable gap identity.
-    let gaps = loss_gap_count(&presentation.gaps);
+    // These two have a reason of their own in the line.
+    let rows_of = |subject: &str| {
+        let gaps = presentation.gaps.iter();
+        gaps.filter(|gap| gap.subject == subject).count()
+    };
+    let ended = rows_of(p11scope_unseen::ENDED_PROGRAMS_SUBJECT);
+    let loaded_last = rows_of(p11scope_unseen::LOADED_LAST_SUBJECT);
+    let gaps = loss_gap_count(&presentation.gaps) - ended - loaded_last;
     let provider_gaps = provider_gap_total(presentation);
     let pending = presentation.pending_aggregate_loss;
     let counted = crate::render::counted_note(
@@ -96,6 +103,8 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     let early = early_causes(presentation);
     let mut causes: Vec<Cause> = [
         (gaps > 0).then_some(Cause::Gaps(gaps as u64)),
+        (ended > 0).then_some(Cause::EndedAfterLastLook),
+        (loaded_last > 0).then_some(Cause::LoadedAfterLastLook),
         (budgets.refusals() > 0).then_some(Cause::Refused(budgets.refusals())),
         (provider_gaps > 0).then_some(Cause::ProviderInfoRefused(provider_gaps)),
         (pending > 0).then_some(Cause::PendingAggregates(pending)),
@@ -111,6 +120,11 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         let _ = writeln!(out, "coverage: partial - {}{counted}", reasons.join(", "));
     } else {
         let _ = writeln!(out, "coverage: complete{counted}");
+        let _ = writeln!(
+            out,
+            "Libraries are looked for about once a second: one that came and went between two \
+             looks is not listed."
+        );
     }
     if let Some(sentence) = early_calls_sentence(&early) {
         let _ = writeln!(out, "{sentence}");

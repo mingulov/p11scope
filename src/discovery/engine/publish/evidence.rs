@@ -6,6 +6,19 @@
 
 use super::*;
 use crate::discovery::identity::kernel_key::KernelFile;
+use crate::render::completeness::{FirstUse, LibraryTimes};
+
+/// What the engine saw of programs that use libraries.
+pub(in crate::discovery::engine) struct SeenUse<'a> {
+    /// When what was there at the start had its hooks.
+    pub(in crate::discovery::engine) begins_ns: Option<u64>,
+    /// Files with which a program went on before they were hooked.
+    pub(in crate::discovery::engine) went_on: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    /// Files with functions that never got a hook.
+    pub(in crate::discovery::engine) never_hooked: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    /// Each new program and each load is stopped until the hooks are set.
+    pub(in crate::discovery::engine) programs_are_held: bool,
+}
 
 impl PublishState {
     /// A listed module ended without a proof of complete coverage. The
@@ -48,13 +61,76 @@ impl PublishState {
         );
     }
 
-    /// Marks the rows of the `files`: a program could use them before all their
-    /// functions were hooked.
-    pub(in crate::discovery::engine) fn name_used_early(
+    /// Writes into each row what is missing of the calls before its hooks. The
+    /// one place where `run`, `profile`, `trace` and `metrics` give the shared
+    /// rule its times.
+    pub(in crate::discovery::engine) fn judge_early_use(
         &mut self,
-        files: &BTreeSet<(ObjectKey, Option<KernelFile>)>,
+        watches: &crate::prearm_module::PrearmState,
+        seen: &SeenUse<'_>,
+        hooked_at: impl Fn(PinnedObjectId, &[plan::AttachKey]) -> Option<u64>,
     ) {
+        let went_on = self.modules_of(seen.went_on);
+        let never_hooked = self.modules_of(seen.never_hooked);
+        for row in &mut self.discovery.modules {
+            let object = (self.plan.modules.iter())
+                .find(|module| module.id == row.id)
+                .map(|module| module.object)
+                .or_else(|| watches.initial_object(row.id));
+            let Some(object) = object else {
+                continue;
+            };
+            let slots = self.plan.slots.iter();
+            let keys: Vec<_> = slots
+                .filter(|slot| slot.module_ids.contains(&row.id))
+                .map(plan::AttachKey::of)
+                .collect();
+            let hooked_ns = hooked_at(object, &keys);
+            let went_on = went_on.contains(&row.id);
+            let never_hooked = never_hooked.contains(&row.id);
+            // Nothing of it was to be hooked: other rows say why.
+            if hooked_ns.is_none() && keys.is_empty() && !went_on && !never_hooked {
+                continue;
+            }
+            let hooked_ns = hooked_ns.filter(|_| !never_hooked);
+            // Every program stood still until the hooks were set.
+            let held = seen.programs_are_held && !went_on && !never_hooked;
+            let proven = (row.unobserved_windows.as_ref()).is_some_and(Vec::is_empty);
+            let first_use = if went_on || never_hooked {
+                match watches.is_mapped_at_start(object) {
+                    true => FirstUse::BeforeBeginning,
+                    false => FirstUse::AfterBeginning,
+                }
+            } else if proven {
+                FirstUse::NotBeforeHooks
+            } else if watches.is_mapped_at_start(object) {
+                FirstUse::BeforeBeginning
+            } else if row.sources.contains(&"scan") && !held {
+                FirstUse::AfterBeginning
+            } else {
+                // No program was seen with it, or its load was seen and the
+                // program waited.
+                FirstUse::NotBeforeHooks
+            };
+            row.early_use = LibraryTimes {
+                begins_ns: seen.begins_ns,
+                hooked_ns: match held {
+                    true => hooked_ns.min(seen.begins_ns).or(seen.begins_ns),
+                    false => hooked_ns,
+                },
+                first_use,
+            }
+            .early_use();
+        }
+    }
+
+    /// The modules of these files.
+    fn modules_of(
+        &self,
+        files: &BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    ) -> BTreeSet<plan::ModuleId> {
         let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
+        let mut found = BTreeSet::new();
         for (key, kernel) in files {
             let pins = self.pinned();
             let only = pins
@@ -65,25 +141,13 @@ impl PublishState {
                 None => pins.files_under(*key, *kernel),
             };
             let modules = self.plan.modules.iter();
-            let ids: BTreeSet<_> = modules
-                .filter(|it| named.contains(&it.object))
-                .map(|it| it.id)
-                .collect();
-            for row in &mut self.discovery.modules {
-                row.used_before_hooks |= ids.contains(&row.id);
-            }
+            found.extend(
+                modules
+                    .filter(|it| named.contains(&it.object))
+                    .map(|it| it.id),
+            );
         }
-    }
-
-    /// Marks the rows of the libraries that a scan during the capture found in a
-    /// program and that were hooked only then. Nothing else tells of a program
-    /// whose load was not learned, such as one on a mount p11scope cannot name.
-    pub(in crate::discovery::engine) fn name_found_in_use(&mut self) {
-        for row in &mut self.discovery.modules {
-            let mut windows = row.unobserved_windows.iter().flatten();
-            row.used_before_hooks |= row.sources.contains(&"scan")
-                && windows.any(|it| it.reason == crate::render::UnobservedReason::LateDiscovery);
-        }
+        found
     }
 
     /// Renders the current state of each module's watch. A row whose module

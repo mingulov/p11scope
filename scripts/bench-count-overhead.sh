@@ -240,7 +240,7 @@ if absolute != want:
 if "budget" in reason or "limit" in reason:
     sys.exit("demoted gap line mentions budget/limit")
 leader = [g for g in gaps
-          if g.get("subject") == "leader exit status unresolved at stop"
+          if g.get("subject") == "main thread ended, whether the program goes on is not known"
           and g.get("caller") == sample_caller]
 custody = [g for g in gaps
            if g.get("subject") == "native capture scope custody unproven"
@@ -507,7 +507,7 @@ EOF
     # gap with base=90 absolute=105 and exit-time evidence. One pass
     # control and one failure control per mode.
     ST_TAIL_REJECTED='{"caller":"c0","module":null,"pid":null,"subject":"rejected demoted count","reason":"the current physical owner is not proven for absolute count range (90, 105] (15 unattributed calls); historical counts remain and no witness or module-level use is recorded","budget":null,"repeats":1}'
-    ST_TAIL_LEADER='{"caller":"c0","module":null,"pid":4242,"subject":"leader exit status unresolved at stop","reason":"1 pending leader exit(s) remain unknown; first hook=1 domain=NativeDomainId(1); semantic inputs retain custody refusal","budget":null,"repeats":1}'
+    ST_TAIL_LEADER='{"caller":"c0","module":null,"pid":4242,"subject":"main thread ended, whether the program goes on is not known","reason":"1 pending leader exit(s) remain unknown; first hook=1 domain=NativeDomainId(1); semantic inputs retain custody refusal","budget":null,"repeats":1}'
     ST_TAIL_CUSTODY='{"caller":null,"module":null,"pid":null,"subject":"native capture scope custody unproven","reason":"PID custody lost: the PID target exited; every watched no-use interval ends at the earlier of the custody instant and the last clean read; a watch starting at or after that instant reads unknown, and no watch starts again","budget":null,"repeats":1}'
     ST_TAIL_IMAGE='{"caller":null,"module":null,"pid":null,"subject":"exact image authority unavailable","reason":"no BPF image identity; scan-lane incarnations by pidfd/start-time with exe-identity exec detection","budget":null,"repeats":1}'
     ST_TAIL_PLACED='{"caller":"c0","module":"m0","pid":null,"subject":"demoted count placed","reason":"a demoted count placed post-demotion growth on this edge (fixture reason shortened; the gate matches the subject)","budget":null,"repeats":1}'

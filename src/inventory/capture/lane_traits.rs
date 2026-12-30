@@ -101,6 +101,8 @@ pub(crate) trait LaneHost<Pin> {
     /// Forget a capture coverage that never activated (the auto fallback).
     fn abandon_capture_coverage(&mut self);
     fn note_extend_receipt(&mut self, receipt: &ExtendReceipt, kind: ReceiptKind);
+    /// Everything that the looks found so far has its hooks at `at_ns`.
+    fn note_all_hooked(&mut self, _at_ns: Option<u64>) {}
     /// Terminal accounting for the lane backlog still deferred when the
     /// stop lands. The coordinator stashes it for the paced fold below.
     /// Default: ignore (hosts without a fold).
@@ -185,6 +187,10 @@ impl<S: ProcessSource> LaneHost<S::Pin> for InventoryCoordinator<S> {
 
     fn note_extend_receipt(&mut self, receipt: &ExtendReceipt, kind: ReceiptKind) {
         InventoryCoordinator::note_extend_receipt(self, receipt, kind);
+    }
+
+    fn note_all_hooked(&mut self, at_ns: Option<u64>) {
+        InventoryCoordinator::note_all_hooked(self, at_ns);
     }
 
     fn note_stop_backlog(&mut self, backlog: TargetDelta) {

@@ -60,7 +60,7 @@ fn terminal_summary_names_a_library_mapped_before_the_watch() {
     ev.event_loss = 1;
     let module = &mut ev.discovery.modules[0];
     module.path = "/opt/p11.so".into();
-    module.mapped_at_start = true;
+    module.early_use = crate::render::EarlyUse::BeforeWatch;
     module.unobserved_windows = Some(vec![crate::render::UnobservedWindow {
         start_ns: 50,
         end_ns: 900,

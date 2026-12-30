@@ -363,9 +363,8 @@ fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
 fn discovered_fixture() -> DiscoveredModule {
     let sha = "11".repeat(32);
     DiscoveredModule {
-        mapped_at_start: false,
+        early_use: Default::default(),
         replaced: false,
-        used_before_hooks: false,
         id: ModuleId(0),
         admission_class: None,
         dev: (8, 1),

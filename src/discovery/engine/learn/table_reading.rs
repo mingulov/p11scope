@@ -446,7 +446,7 @@ impl Engine {
             files.push(None);
         }
         for kernel in files {
-            self.learn.note_used_early(key, kernel);
+            self.learn.note_never_hooked(key, kernel);
         }
         self.mark_partial(
             crate::render::LEARNED_SKIP_SUBJECT,

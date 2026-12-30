@@ -650,7 +650,7 @@ fn b3_sigkill_freezes_evidence_with_exit_state() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|gap| gap["subject"] == "scan pass produced no observation"),
+            .any(|gap| gap["subject"] == "one look at the programs failed"),
         "death passes must gap: {}",
         dance.doc["gaps"]
     );

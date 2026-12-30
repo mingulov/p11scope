@@ -72,9 +72,8 @@ impl CoverageState {
 /// the endpoint budget N: each endpoint is attached or failed at most once.
 pub(crate) struct CaptureCoverage {
     pub(super) scope: CaptureScopeCoverage,
-    /// When the capture began, and when the first look at the scope did.
-    pub(super) began_ns: u64,
-    pub(super) first_look_ns: Option<u64>,
+    /// The beginning of the watch: what the first look found has its hooks.
+    pub(super) watch_began_ns: Option<u64>,
     /// The first caller proven to be the scope incarnation.
     pub(super) bound: Option<CallerId>,
     pub(super) attached_at: BTreeMap<EndpointId, u64>,
@@ -277,8 +276,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     pub(crate) fn begin_capture_coverage(&mut self, scope: CaptureScopeCoverage) {
         self.coverage.capture = Some(CaptureCoverage {
             scope,
-            began_ns: crate::attach::monotonic_ns().unwrap_or(0),
-            first_look_ns: None,
+            watch_began_ns: None,
             bound: None,
             attached_at: BTreeMap::new(),
             failed: BTreeSet::new(),
@@ -302,16 +300,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         });
     }
 
-    /// Forgets a capture coverage whose capture never activated (the
-    /// `--capture auto` fallback): the run is the scan lane again.
-    /// A pass looked at the scope at `now_ns`. What the first one saw mapped
-    /// was mapped before the watch; what a later one finds came after it.
-    pub(crate) fn note_look(&mut self, now_ns: u64) {
+    /// What a look found has its hooks at `at_ns`. The first such moment is
+    /// the beginning of the watch.
+    pub(crate) fn note_all_hooked(&mut self, at_ns: Option<u64>) {
         if let Some(capture) = self.coverage.capture.as_mut() {
-            capture.first_look_ns.get_or_insert(now_ns);
+            capture.watch_began_ns = capture.watch_began_ns.or(at_ns);
         }
     }
 
+    /// Forgets a capture coverage whose capture never activated (the
+    /// `--capture auto` fallback): the run is the scan lane again.
     pub(crate) fn abandon_capture_coverage(&mut self) {
         self.coverage.capture = None;
     }
@@ -877,8 +875,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .entry(edge.module)
             .or_insert_with(|| self.module_probes_set_ns(edge.module));
         let capture = self.coverage.capture.as_ref();
-        let first_look_ns = capture.and_then(|one| one.first_look_ns);
-        let watch_began_ns = capture.map(|one| one.began_ns);
+        let watch_began_ns = capture.and_then(|one| one.watch_began_ns);
         let clocks = times.clocks;
         let began_later = |instant: u64| {
             let started = self
@@ -891,10 +888,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .image_began_ns(edge.caller)
                     .is_some_and(|began_ns| began_ns >= instant)
         };
-        EarlierCalls::of(coverage, edge, set_ns, began_later, || {
-            first_look_ns.is_some_and(|look| edge.mapping_first_seen_ns <= look)
-                && !watch_began_ns.is_some_and(began_later)
-        })
+        EarlierCalls::of(coverage, edge, watch_began_ns, set_ns, began_later)
     }
 
     /// Whether `caller` (at `pid`) is the capture's scope incarnation.

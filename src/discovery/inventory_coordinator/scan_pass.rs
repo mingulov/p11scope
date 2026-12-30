@@ -128,6 +128,9 @@ pub(super) const DEADLINE_DEFERRED: &str =
 /// pass; the backstop only bounds the exotic same-maps swap.
 pub(crate) const SKIP_BACKSTOP_EVERY: u64 = 4;
 
+/// The row of a look at the programs that brought nothing.
+const LOOK_FAILED_SUBJECT: &str = "one look at the programs failed";
+
 /// Test snapshot of the pass-owned state the demand step must not
 /// touch; see [`InventoryCoordinator::pass_state_snapshot_for_test`].
 #[cfg(test)]
@@ -862,15 +865,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.registry.note_member_unscanned(*caller);
             self.semantic_tail.physically_uncertain(*caller);
         }
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "scan pass produced no observation".into(),
-            reason: reason.to_string(),
-            budget: None,
-            units: None,
-        });
+        // When the one program of the capture ended, the row at the end of the
+        // report says what can be missing.
+        let ended = match self.engine.inputs.scope() {
+            Scope::Pid(pid) => self.adapter.source().gone(*pid),
+            _ => false,
+        };
+        if !ended {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: LOOK_FAILED_SUBJECT.into(),
+                reason: reason.to_string(),
+                budget: None,
+                units: None,
+            });
+        }
         self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
         let native_callers = live
             .iter()

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::plan;
-use crate::render::completeness::{Cause, early_calls_sentence};
+use crate::render::completeness::{Cause, EarlyUse, early_calls_sentence};
 use p11scope_file_functions::{
     FIELDS_3_0, INTERFACE_GETTER_NAMES, OLD_FIELDS, function_names, getter_kind,
 };
@@ -43,26 +43,24 @@ pub(crate) fn early_calls_line(ev: &Evidence) -> Option<String> {
     early_calls_sentence(&early_causes(ev))
 }
 
-/// The libraries a program had mapped before their probes were set (the first
-/// scan itself found them) or could use before all their functions were
-/// hooked. An unobserved window alone does not say the first, because it
-/// starts with the capture also for a file that an option names and a program
-/// loads later.
+/// What the report says about calls before the hooks, with the libraries.
 pub(crate) fn early_causes(ev: &Evidence) -> Vec<Cause> {
-    let before = library_names(ev, |module| {
-        module.mapped_at_start && has_window(module, UnobservedReason::PreAttach)
-    });
-    let late = library_names(ev, |module| {
-        module.used_before_hooks && !module.mapped_at_start
-    });
-    let mut causes = Vec::new();
-    if !before.is_empty() {
-        causes.push(Cause::MappedBeforeWatch(before));
-    }
-    if !late.is_empty() {
-        causes.push(Cause::UsedBeforeHooks(late));
-    }
-    causes
+    let named = |early: EarlyUse, cause: fn(Vec<String>) -> Cause| {
+        let modules = ev.discovery.modules.iter();
+        let paths: Vec<String> = modules
+            .filter(|module| module.early_use == early)
+            .map(|module| module.path.clone())
+            .collect();
+        (!paths.is_empty()).then(|| cause(paths))
+    };
+    [
+        named(EarlyUse::BeforeWatch, Cause::MappedBeforeWatch),
+        named(EarlyUse::MaybeBeforeWatch, Cause::MaybeBeforeWatch),
+        named(EarlyUse::BeforeHooks, Cause::UsedBeforeHooks),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The way out for calls of children that `--pause never` let go by. Said only
@@ -77,20 +75,6 @@ pub(crate) fn unheld_children_line(ev: &Evidence) -> Option<&'static str> {
     (ev.facts.members_not_held && missed).then_some(
         "--pause never held no child process while its hooks were set; --pause auto holds them.",
     )
-}
-
-fn has_window(module: &DiscoveredModule, reason: UnobservedReason) -> bool {
-    (module.unobserved_windows.iter().flatten())
-        .any(|window| window.reason == reason && window.end_ns > window.start_ns)
-}
-
-fn library_names(ev: &Evidence, chosen: impl Fn(&DiscoveredModule) -> bool) -> Vec<String> {
-    ev.discovery
-        .modules
-        .iter()
-        .filter(|module| chosen(module))
-        .map(|module| module.path.clone())
-        .collect()
 }
 
 pub(crate) fn joined_names(mut paths: Vec<&str>) -> Option<String> {

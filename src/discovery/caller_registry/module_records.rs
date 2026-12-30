@@ -3,6 +3,7 @@
 //! split-from: src/discovery/caller_registry.rs
 
 use super::*;
+use crate::render::completeness::{EarlyUse, FirstUse, LibraryTimes};
 
 /// Physical module-instance identity, reusing the Phase 1 authority: the
 /// (device, inode) file identity plus the whole-file SHA-256 that guards
@@ -271,12 +272,13 @@ pub(crate) enum EarlierCalls {
     /// The library was mapped before the watch started: calls made then are
     /// not counted.
     Missing { before_ns: u64 },
-    /// The program had the library before its functions were hooked, and the
-    /// watch had started: calls until then are not counted.
+    /// The program could use the library before its functions were hooked, and
+    /// the watch had started: calls until then are not counted.
     BeforeHooks { before_ns: u64 },
     /// The program ran earlier, and nothing shows whether it had the library
-    /// then: it may have called before that.
-    MayBeMissing { before_ns: u64 },
+    /// then: it may have called before that. `in_watch`: also at a time when the
+    /// watch had started.
+    MayBeMissing { before_ns: u64, in_watch: bool },
 }
 
 impl EarlierCalls {
@@ -290,14 +292,14 @@ impl EarlierCalls {
     /// loaded the library after it. Neither does a scan that did not show the
     /// library: the program may have used it and unloaded it before.
     ///
-    /// `before_watch` says whether the mapping was there before the first
-    /// hook of the capture and its program before the capture.
+    /// `watch_began_ns` is the beginning that the report names. The shared rule
+    /// says what is missing since then.
     pub(crate) fn of(
         coverage: &UseCoverage,
         edge: &EdgeRecord,
+        watch_began_ns: Option<u64>,
         probes_set_ns: Option<u64>,
         began_later: impl FnOnce(u64) -> bool,
-        before_watch: impl FnOnce() -> bool,
     ) -> Option<Self> {
         let set_after_sight = probes_set_ns
             .zip(edge.probes_at_sight_ns)
@@ -312,16 +314,30 @@ impl EarlierCalls {
             UseCoverage::Counted { .. } => (probes_set_ns?, set_after_sight),
             UseCoverage::Witnessed { .. } | UseCoverage::Unknown(_) => return None,
         };
-        if seen_before && edge.mapping_first_seen_ns < before_ns {
-            Some(if before_watch() {
-                Self::Missing { before_ns }
-            } else {
-                Self::BeforeHooks { before_ns }
-            })
+        let first_use = if seen_before && edge.mapping_first_seen_ns < before_ns {
+            FirstUse::BeforeBeginning
         } else if began_later(before_ns) {
-            None
+            FirstUse::NotBeforeHooks
         } else {
-            Some(Self::MayBeMissing { before_ns })
+            FirstUse::Unknown
+        };
+        let times = LibraryTimes {
+            begins_ns: watch_began_ns,
+            hooked_ns: Some(before_ns),
+            first_use,
+        };
+        match times.early_use() {
+            EarlyUse::Nothing => None,
+            EarlyUse::MaybeBeforeWatch => Some(Self::MayBeMissing {
+                before_ns,
+                in_watch: false,
+            }),
+            EarlyUse::BeforeWatch => Some(Self::Missing { before_ns }),
+            EarlyUse::BeforeHooks if first_use == FirstUse::Unknown => Some(Self::MayBeMissing {
+                before_ns,
+                in_watch: true,
+            }),
+            EarlyUse::BeforeHooks => Some(Self::BeforeHooks { before_ns }),
         }
     }
 
@@ -334,7 +350,7 @@ impl EarlierCalls {
 
     pub(crate) fn may_be_missing_before_ns(self) -> Option<u64> {
         match self {
-            Self::MayBeMissing { before_ns } => Some(before_ns),
+            Self::MayBeMissing { before_ns, .. } => Some(before_ns),
             Self::Missing { .. } | Self::BeforeHooks { .. } => None,
         }
     }

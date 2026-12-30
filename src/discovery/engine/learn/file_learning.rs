@@ -234,9 +234,12 @@ impl Engine {
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
             let row = render::DiscoveredModule {
-                mapped_at_start: false,
+                early_use: if self.learn.used_early().iter().any(|(it, _)| it == key) {
+                    crate::render::EarlyUse::BeforeHooks
+                } else {
+                    crate::render::EarlyUse::Nothing
+                },
                 replaced: false,
-                used_before_hooks: self.learn.used_early().iter().any(|(it, _)| it == key),
                 id,
                 admission_class: None,
                 dev: (key.device.major, key.device.minor),

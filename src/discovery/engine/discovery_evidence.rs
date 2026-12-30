@@ -210,9 +210,8 @@ pub(super) fn discovery_evidence(
                 is_copy.then_some(render::ModuleLayer::ChangedCopy)
             };
             Some(render::DiscoveredModule {
-                mapped_at_start: false,
+                early_use: Default::default(),
                 replaced: false,
-                used_before_hooks: false,
                 id: m.id,
                 admission_class: m.admission_class,
                 dev: identity.dev,

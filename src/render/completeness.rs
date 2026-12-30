@@ -24,11 +24,77 @@ pub(crate) enum Cause {
     ProviderInfoRefused(u64),
     PendingAggregates(u64),
     GapsNotShown(u64),
+    /// Programs ended, and a library that one loaded after the last look is not
+    /// known.
+    EndedAfterLastLook,
+    /// Running programs loaded a library after the last look.
+    LoadedAfterLastLook,
     /// Libraries a program had before all their functions were hooked.
     UsedBeforeHooks(Vec<String>),
     /// Libraries mapped before the watch started. Calls made then were not
     /// asked for.
     MappedBeforeWatch(Vec<String>),
+    /// Libraries of programs that ran before the watch started, where nothing
+    /// shows whether they had the library then.
+    MaybeBeforeWatch(Vec<String>),
+}
+
+/// When p11scope could count the calls of one library, or of one library in
+/// one program. All commands fill this in, and [`Self::early_use`] is the one
+/// place that says what it means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LibraryTimes {
+    /// The beginning that the report names: when what was there at the start
+    /// had its hooks ("since the probes attached", "the watch started").
+    pub(crate) begins_ns: Option<u64>,
+    /// When the last of its functions got its hook. `None` when that is not
+    /// known, or one never got it.
+    pub(crate) hooked_ns: Option<u64>,
+    pub(crate) first_use: FirstUse,
+}
+
+/// When a program could call the library for the first time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstUse {
+    /// Not before its hooks: no program had it, or each that did was stopped
+    /// until they were set.
+    NotBeforeHooks,
+    /// A program had it before the beginning.
+    BeforeBeginning,
+    /// After the beginning, at a time that is not known.
+    AfterBeginning,
+    /// Nothing is known.
+    Unknown,
+}
+
+/// What is missing of the calls made before the hooks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EarlyUse {
+    #[default]
+    Nothing,
+    /// Only calls before the beginning, if there were any.
+    MaybeBeforeWatch,
+    /// Only calls before the beginning.
+    BeforeWatch,
+    /// Calls that the report should have: made after the beginning, or at a
+    /// time that is not known.
+    BeforeHooks,
+}
+
+impl LibraryTimes {
+    pub(crate) fn early_use(self) -> EarlyUse {
+        if self.first_use == FirstUse::NotBeforeHooks {
+            return EarlyUse::Nothing;
+        }
+        let hooked_by_the_beginning =
+            (self.hooked_ns.zip(self.begins_ns)).is_some_and(|(hooked, begins)| hooked <= begins);
+        match self.first_use {
+            _ if !hooked_by_the_beginning => EarlyUse::BeforeHooks,
+            FirstUse::BeforeBeginning => EarlyUse::BeforeWatch,
+            FirstUse::Unknown => EarlyUse::MaybeBeforeWatch,
+            FirstUse::AfterBeginning | FirstUse::NotBeforeHooks => EarlyUse::Nothing,
+        }
+    }
 }
 
 /// What a cause says about calls and data.
@@ -43,7 +109,7 @@ pub(crate) enum Calls {
 impl Cause {
     pub(crate) fn calls(&self) -> Calls {
         match self {
-            Self::MappedBeforeWatch(_) => Calls::Note,
+            Self::MappedBeforeWatch(_) | Self::MaybeBeforeWatch(_) => Calls::Note,
             Self::Refused(_) | Self::GapsNotShown(_) => Calls::Missing,
             _ => Calls::MayBeMissing,
         }
@@ -59,8 +125,16 @@ impl Cause {
             Self::ProviderInfoRefused(n) => format!("provider info: {n} refused"),
             Self::PendingAggregates(n) => format!("{n} pending aggregate{}", plural(n)),
             Self::GapsNotShown(n) => format!("{n} more not shown"),
+            Self::EndedAfterLastLook => {
+                "programs ended, what they loaded after the last look is not listed".to_string()
+            }
+            Self::LoadedAfterLastLook => {
+                "libraries loaded after the last look are not listed".to_string()
+            }
             Self::UsedBeforeHooks(_) => "a library was used before it was hooked".to_string(),
-            Self::Check(_) | Self::MappedBeforeWatch(_) => return None,
+            Self::Check(_) | Self::MappedBeforeWatch(_) | Self::MaybeBeforeWatch(_) => {
+                return None;
+            }
         })
     }
 }
@@ -72,13 +146,19 @@ pub(crate) fn report_is_partial(causes: &[Cause], unproven_end: bool) -> bool {
 }
 
 /// The one sentence about calls made before the hooks were set, a line for
-/// each of its two cases. `None` when nothing of the kind is known.
+/// each of its cases. `None` when nothing of the kind is known.
 pub(crate) fn early_calls_sentence(causes: &[Cause]) -> Option<String> {
     let lines: Vec<String> = causes
         .iter()
         .filter_map(|cause| match cause {
             Cause::MappedBeforeWatch(libraries) => names(libraries).map(|names| {
                 format!("Mapped before the watch started, earlier calls are not counted: {names}.")
+            }),
+            Cause::MaybeBeforeWatch(libraries) => names(libraries).map(|names| {
+                format!(
+                    "Programs that ran before the watch started may have used this library then, \
+                     such calls are not counted: {names}."
+                )
             }),
             Cause::UsedBeforeHooks(libraries) => names(libraries).map(|names| {
                 format!(

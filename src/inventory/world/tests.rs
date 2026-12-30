@@ -755,6 +755,151 @@ fn a_doubted_program_costs_no_other_program_its_row() {
     assert_eq!(kinds(words), []);
 }
 
+/// The fifteen courses for one file change: three program shapes times five
+/// moments. `setup` comes first (the scene), `change` is the event.
+fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
+    const PUBLISH: &str = "p11scope has published";
+    fn shape(shape: &str) -> (&str, &str, &str, &str) {
+        match shape {
+            "one" => (
+                "A starts\nA loads x",
+                "A calls x 3 times",
+                "A calls x 2 times",
+                "A ends",
+            ),
+            "two" => (
+                "A starts\nA loads x\nB starts\nB loads x",
+                "A calls x 3 times\nB calls x 3 times",
+                "A calls x 2 times\nB calls x 2 times",
+                "A ends\nB ends",
+            ),
+            _ => (
+                "A starts\nA loads x\nA loads y",
+                "A calls x 3 times\nA calls y 3 times",
+                "A calls x 2 times\nA calls y 2 times",
+                "A ends",
+            ),
+        }
+    }
+    let mut courses = Vec::new();
+    for shape in ["one", "two", "second-lib"] {
+        let (starts, calls1, calls2, ends) = shape(shape);
+        let line = |words: &[&str]| words.join("\n");
+        courses.push((
+            format!("{shape}-before-first"),
+            line(&[
+                &setup.join("\n"),
+                change,
+                starts,
+                PUBLISH,
+                calls1,
+                PUBLISH,
+                PUBLISH,
+                calls2,
+                PUBLISH,
+                PUBLISH,
+                ends,
+            ]),
+        ));
+        courses.push((
+            format!("{shape}-between"),
+            line(&[
+                &setup.join("\n"),
+                starts,
+                PUBLISH,
+                calls1,
+                PUBLISH,
+                PUBLISH,
+                change,
+                PUBLISH,
+                calls2,
+                PUBLISH,
+                PUBLISH,
+                ends,
+            ]),
+        ));
+        courses.push((
+            format!("{shape}-same-refused"),
+            line(&[
+                &setup.join("\n"),
+                starts,
+                PUBLISH,
+                calls1,
+                PUBLISH,
+                PUBLISH,
+                change,
+                "the next look refuses x",
+                PUBLISH,
+                calls2,
+                PUBLISH,
+                PUBLISH,
+                ends,
+            ]),
+        ));
+        courses.push((
+            format!("{shape}-same-missed"),
+            line(&[
+                &setup.join("\n"),
+                starts,
+                PUBLISH,
+                calls1,
+                PUBLISH,
+                PUBLISH,
+                change,
+                "the next look misses A",
+                PUBLISH,
+                calls2,
+                PUBLISH,
+                PUBLISH,
+                ends,
+            ]),
+        ));
+        courses.push((
+            format!("{shape}-after-last"),
+            line(&[
+                &setup.join("\n"),
+                starts,
+                PUBLISH,
+                calls1,
+                PUBLISH,
+                PUBLISH,
+                calls2,
+                PUBLISH,
+                change,
+                "the user stops p11scope",
+            ]),
+        ));
+    }
+    courses
+}
+
+/// Plays file-change courses and says which are red, with their faults.
+fn red_courses(courses: &[(String, String)]) -> Vec<(String, Vec<Kind>)> {
+    let mut red = Vec::new();
+    for (name, words) in courses {
+        let kinds = kinds(words);
+        println!("{name}: {kinds:?}");
+        if !kinds.is_empty() {
+            red.push((name.clone(), kinds));
+        }
+    }
+    red
+}
+
+/// The same file reported under a second device number: the R69 scene. The
+/// kernel says the two views are one file.
+#[test]
+fn second_device_number_courses() {
+    use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    let courses = change_courses(&["x is on an overlay"], "x gets a second device number");
+    let red = red_courses(&courses);
+    assert!(
+        red.is_empty(),
+        "R69: a second device number costs rows: {red:?}"
+    );
+}
+
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {

@@ -717,9 +717,22 @@ def trace_judge(report_text, expected, *, cell=None, workload_children=()):
         and ("pid_descendant_gaps" in causes) == (type(gaps) is int and gaps > 0)
         and evidence.get("modules_skipped") == []
         and type(admitted) is int and admitted == 0)
+    # Setup-call arm (0.8.4): one-file-identity only. The watched
+    # programs finish their setup calls before the observer exists, and
+    # a wide scope prints `capturing:` before its arming finishes, so
+    # the observer sometimes names that pre-attach use
+    # (used_before_hooks) and sometimes proves exact for the same
+    # complete stream. Admit exactly that one cause; the caller's
+    # per-pid per-function ledger tally is the backstop (it fails the
+    # cell when any watched call is missing), and every hard check
+    # below (drain, loss identity, aggregates, LOST) runs unchanged.
+    ok_setup_use = (
+        cell == "one-file-identity"
+        and observation.get("status") == "lossy"
+        and causes == ["used_before_hooks"])
     fork_signature = trace_fork_signature(evidence, cell, expected, workload_children)
     ok_trace_fork = fork_signature is not None
-    require(ok_exact or ok_ambient or ok_trace_fork,
+    require(ok_exact or ok_ambient or ok_trace_fork or ok_setup_use,
             "trace lossy or unknown observation gap class")
     require(evidence.get("drain_proven") is True, "trace drain unproven")
     require(evidence.get("final_drain") is True, "trace final drain unproven")
@@ -730,6 +743,9 @@ def trace_judge(report_text, expected, *, cell=None, workload_children=()):
     elif ok_ambient and not ok_exact:
         require(terminal == ("PARTIAL", "concrete_gap"),
                 "trace ambient terminal is not PARTIAL/concrete_gap: %r" % (terminal,))
+    elif ok_setup_use and not ok_exact:
+        require(terminal == ("PARTIAL", "concrete_gap"),
+                "trace setup-use terminal is not PARTIAL/concrete_gap: %r" % (terminal,))
     else:
         require(terminal in {("COMPLETE", "clean_proven"), ("PARTIAL", "attribution_only")},
                 "trace terminal is not exact (COMPLETE/clean or PARTIAL/attribution-only): %r" % (terminal,))
@@ -2174,7 +2190,11 @@ def one_file_identity_judge(celldir):
              for name in NAMES}
     trace_judge(trace_text, total, cell="one-file-identity")
     per_pid = {}
+    setup_use = False
     for line in trace_text.splitlines():
+        if line.startswith("EVIDENCE "):
+            obs = json.loads(line[len("EVIDENCE "):]).get("gap_classes", {}).get("observation", {})
+            setup_use = obs.get("causes") == ["used_before_hooks"]
         prefix = TRACE["CALL_PREFIX_RE"].match(line)
         if prefix is None:
             continue
@@ -2191,7 +2211,7 @@ def one_file_identity_judge(celldir):
             require(per_pid.get((pid, name), 0) == attempts[name],
                     f"trace pid {pid}: {name} want {attempts[name]}, "
                     f"got {per_pid.get((pid, name), 0)}")
-    detail.append("trace exact per pid")
+    detail.append("trace exact per pid" + (" (pre-attach setup use admitted)" if setup_use else ""))
     # Inventory watches all shapes at once: exact per caller.
     inventory = parse(read(top / "inventory.json"))
     by_id = {row["id"]: row["pid"] for row in inventory["callers"]}

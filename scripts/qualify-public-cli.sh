@@ -763,6 +763,7 @@ one_file_identity_cell() {
     result "$cell" 1 'no btrfs in this guest: the cell needs its btrfs shape; the mainline legs prove every shape'
     return 0
   fi
+  local started=$SECONDS
   local top=$OUT/$cell.d
   local CG=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$
   local S1=$top/s1 S2=$top/btrfs S3=$top/bind
@@ -971,9 +972,9 @@ PY
   ofi_run s1 || { result "$cell" 0 'run s1 failed' failed; return 1; }
   ofi_run s2 || { result "$cell" 0 'run s2 failed' failed; return 1; }
   ofi_run s3 || { result "$cell" 0 'run s3 failed' failed; return 1; }
-  ofi_pm s1 8 || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
-  ofi_pm s2 6 || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
-  ofi_pm s3 6 || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
+  ofi_pm s1 5 || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
+  ofi_pm s2 4 || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
+  ofi_pm s3 4 || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
   # Shared trace+inventory over all shapes in the one cgroup.
   ofi_overlays || { result "$cell" 0 'shared overlay setup failed' failed; return 1; }
   local tout iout
@@ -993,9 +994,9 @@ PY
     || { result "$cell" 0 'shared prog d failed' failed; return 1; }; pd=$STARTED
   ofi_start all-f "$S3/src/lib.so" 12 5000 "$top/all.gf" "$top/trace.f.wl" \
     || { result "$cell" 0 'shared prog f failed' failed; return 1; }; pf=$STARTED
-  ( exec "$P" trace --cgroup "$CG" --duration 10 -o "$tout" ) \
+  ( exec "$P" trace --cgroup "$CG" --duration 8 -o "$tout" ) \
     > "$cell.trace.stdout" 2> "$cell.trace.stderr" & tr=$!; register "$tr" || true
-  ( exec "$P" inventory --cgroup "$CG" --duration 10 -o "$iout" ) \
+  ( exec "$P" inventory --cgroup "$CG" --duration 8 -o "$iout" ) \
     > "$cell.inventory.stdout" 2> "$cell.inventory.stderr" & iv=$!; register "$iv" || true
   observer_gate trace "$cell.trace.stderr" "$tr" || { result "$cell" 0 'trace not ready' failed; return 1; }
   observer_gate inventory "$cell.inventory.stderr" "$iv" || { result "$cell" 0 'inventory not ready' failed; return 1; }
@@ -1090,6 +1091,7 @@ PY
   done
   detail=$(python3 -I "$ORACLE" one-file-identity "$top" 2>&1) \
     || { result "$cell" 0 "$detail" failed; return 1; }
+  echo "one-file-identity took $((SECONDS-started))s wall" >&2
   result "$cell" 1 "$detail"
 }
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr

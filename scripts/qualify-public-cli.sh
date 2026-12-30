@@ -751,8 +751,12 @@ one_file_cell() {
 # bind mount. run watches each shape's programs alone; profile and metrics
 # watch each shape alone in its cgroup (one paired run per shape); trace
 # and inventory watch all shapes at once in one cgroup and attribute by
-# pid/caller. Every ledgered call must be in the rows. Guest-only: the
-# scene mounts overlays, btrfs and binds, which never happens on a host.
+# pid/caller. The three run shapes run beside each other, then the three
+# paired shapes beside each other, then the shared pair alone; each S1
+# dance gets its own two views over the shared lower file, and the S1
+# programs are released after the fast ones (overlay files arm late).
+# Every ledgered call must be in the rows. Guest-only: the scene mounts
+# overlays, btrfs and binds, which never happens on a host.
 one_file_identity_cell() {
   local cell=one-file-identity
   if [ "${P11SCOPE_VNG_GUEST:-0}" != 1 ]; then
@@ -766,15 +770,20 @@ one_file_identity_cell() {
   local started=$SECONDS phase=$SECONDS
   ofi_mark() { echo "one-file-identity phase $1 took $((SECONDS-phase))s" >&2; phase=$SECONDS; }
   local top=$OUT/$cell.d
-  local CG=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$
+  local CGSH=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$-sh
+  local CG1=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$-1
+  local CG2=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$-2
+  local CG3=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$-3
   local S1=$top/s1 S2=$top/btrfs S3=$top/bind
+  local S1R=$top/s1-run S1P=$top/s1-pm S1S=$top/s1-shared
   local detail=''
   rm -rf -- "$top" || { result "$cell" 0 'setup cleanup failed' failed; return 1; }
   mkdir -p -- "$top" || { result "$cell" 0 'setup mkdir failed' failed; return 1; }
   mount -t tmpfs -o mode=755 tmpfs "$top" || { result "$cell" 0 'tmpfs setup failed' failed; return 1; }
   OVERLAY=$top
-  mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
-  CGROUPS+=("$CG")
+  mkdir "$CGSH" "$CG1" "$CG2" "$CG3" \
+    || { result "$cell" 0 'cgroup mkdir failed' failed; return 1; }
+  CGROUPS+=("$CGSH" "$CG1" "$CG2" "$CG3")
   # Static shapes once: btrfs with two subvolumes, one bind mount.
   truncate -s 256M "$top/btrfs.img" \
     && mkfs.btrfs -f -q -L p11s1 "$top/btrfs.img" \
@@ -812,21 +821,31 @@ PY
     || { result "$cell" 0 'overlay lower setup failed' failed; return 1; }
   # Fresh two views over the one lower file; records the mount options.
   ofi_overlays() {
-    umount -l -- "$S1/ma" 2>/dev/null || true
-    umount -l -- "$S1/mb" 2>/dev/null || true
-    rm -rf -- "$S1/ua" "$S1/wa" "$S1/ub" "$S1/wb"
+    local scene=$1
+    umount -l -- "$scene/ma" 2>/dev/null || true
+    umount -l -- "$scene/mb" 2>/dev/null || true
+    rm -rf -- "$scene/ua" "$scene/wa" "$scene/ub" "$scene/wb"
     # No chmod on the merged files: that would copy them up before the
     # scene starts. The lower file's mode already lets readers in.
-    mkdir -p -- "$S1/ua" "$S1/wa" "$S1/ub" "$S1/wb" "$S1/ma" "$S1/mb" \
-      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$S1/ua,workdir=$S1/wa" overlay "$S1/ma" \
-      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$S1/ub,workdir=$S1/wb" overlay "$S1/mb" || return 1
-    S1_XINO=$(awk -v m="$S1/ma" '$5==m{print $NF}' /proc/self/mountinfo | head -1)
+    mkdir -p -- "$scene/ua" "$scene/wa" "$scene/ub" "$scene/wb" "$scene/ma" "$scene/mb" \
+      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$scene/ua,workdir=$scene/wa" overlay "$scene/ma" \
+      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$scene/ub,workdir=$scene/wb" overlay "$scene/mb" || return 1
+    S1_XINO=$(awk -v m="$scene/ma" '$5==m{print $NF}' /proc/self/mountinfo | head -1)
   }
-  # ofi_start NAME LIB ITERS SLEEP_US GATE WL: in the cgroup, waits at its gate.
+  # ofi_start NAME LIB ITERS SLEEP_US GATE WL CG: in its cgroup, waits at its gate.
   ofi_start() {
     rm -f -- "$6" "$5" || return 1
-    ( echo "$BASHPID" > "$CG/cgroup.procs" && asuser "$GATED" "$2" "$3" "$4" "$5" ) > "$6" 2>&1 & STARTED=$!
+    ( echo "$BASHPID" > "$7/cgroup.procs" && asuser "$GATED" "$2" "$3" "$4" "$5" ) > "$6" 2>&1 & STARTED=$!
     register "$STARTED" && waitfor "$6" "^READY pid=$STARTED$" "$STARTED" "$READY_TICKS"
+  }
+  # ofi_bg NAME CMD...: runs the dance in a subshell that ends its own
+  # programs on the way out; the job's log stays in $top. Reports the
+  # subshell pid in BG_STARTED for the parent to wait for.
+  ofi_bg() {
+    local name=$1; shift
+    ( trap 'for p in "${!CHILDREN[@]}"; do terminate "$p" 2>/dev/null; done' EXIT
+      "$@" ) >"$top/job-$name.log" 2>&1 &
+    BG_STARTED=$!
   }
   # ofi_end: ends started programs after their ledgers, so the next
   # run's observer never sees them. A program that died early already
@@ -857,11 +876,11 @@ PY
         ;;
     esac
     case $shape in
-      s1) ofi_overlays || return 1
+      s1) ofi_overlays "$S1R" || return 1
         rm -f -- "$top/run-s1.ga" "$top/run-s1.gb" || return 1
         printf '%s\n' '#!/bin/sh' \
-          "\"$GATED\" \"\$1/s1/ma/lib.so\" 12 200000 \"\$1/run-s1.ga\" > \"\$1/run-s1.a.wl\" 2>&1 &" \
-          "\"$GATED\" \"\$1/s1/mb/lib.so\" 10 200000 \"\$1/run-s1.gb\" > \"\$1/run-s1.b.wl\" 2>&1 &" \
+          "\"$GATED\" \"\$1/s1-run/ma/lib.so\" 12 200000 \"\$1/run-s1.ga\" > \"\$1/run-s1.a.wl\" 2>&1 &" \
+          "\"$GATED\" \"\$1/s1-run/mb/lib.so\" 10 200000 \"\$1/run-s1.gb\" > \"\$1/run-s1.b.wl\" 2>&1 &" \
           'wait' > "$top/run-s1.sh" || return 1
         SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s1.sh" "$top" \
           > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
@@ -870,7 +889,7 @@ PY
         waitfor "$cell.run-$shape.stderr" 'p11scope: capturing:' "$pp" "$READY_TICKS" || return 1
         touch "$top/run-s1.ga" "$top/run-s1.gb"
         sleep 1
-        cp -- "$S1/v2.so" "$S1/ma/lib.so" || return 1
+        cp -- "$S1/v2.so" "$S1R/ma/lib.so" || return 1
         local pa pb
         pa=$(sed -n 's/^READY pid=//p' "$top/run-s1.a.wl" | head -1)
         pb=$(sed -n 's/^READY pid=//p' "$top/run-s1.b.wl" | head -1)
@@ -925,33 +944,33 @@ PY
     [ "$rc1" = 0 ] || return 1
     publish_output "$cell.run-$shape.json" || return 1
   }
-  # ofi_pm SHAPE DUR: profile and metrics watch one shape in its cgroup.
+  # ofi_pm SHAPE DUR CG: profile and metrics watch one shape in its cgroup.
   ofi_pm() {
-    local shape=$1 dur=$2 prof='' met='' rc1=125 rc2=125
+    local shape=$1 dur=$2 cg=$3 prof='' met='' rc1=125 rc2=125
     local pout mout
     pout=$(product_output "$cell.profile-$shape.json"); mout=$(product_output "$cell.metrics-$shape.json")
     rm -f -- "$pout" "$mout" "$top/pm-$shape."*.wl "$cell.pm-$shape."*.stdout "$cell.pm-$shape."*.stderr
     local pa='' pb=''
     case $shape in
-      s1) ofi_overlays || return 1
-        ofi_start s1a "$S1/ma/lib.so" 12 200000 "$top/pm-s1.ga" "$top/pm-s1.a.wl" || return 1; pa=$STARTED
-        ofi_start s1b "$S1/mb/lib.so" 10 200000 "$top/pm-s1.gb" "$top/pm-s1.b.wl" || return 1; pb=$STARTED
+      s1) ofi_overlays "$S1P" || return 1
+        ofi_start s1a "$S1P/ma/lib.so" 12 200000 "$top/pm-s1.ga" "$top/pm-s1.a.wl" "$cg" || return 1; pa=$STARTED
+        ofi_start s1b "$S1P/mb/lib.so" 10 200000 "$top/pm-s1.gb" "$top/pm-s1.b.wl" "$cg" || return 1; pb=$STARTED
         ;;
-      s2) ofi_start s2c "$S2/s1/lib.so" 12 5000 "$top/pm-s2.gc" "$top/pm-s2.c.wl" || return 1; pa=$STARTED
-        ofi_start s2e "$S2/s2/lib.so" 12 5000 "$top/pm-s2.ge" "$top/pm-s2.e.wl" || return 1; pb=$STARTED
+      s2) ofi_start s2c "$S2/s1/lib.so" 12 5000 "$top/pm-s2.gc" "$top/pm-s2.c.wl" "$cg" || return 1; pa=$STARTED
+        ofi_start s2e "$S2/s2/lib.so" 12 5000 "$top/pm-s2.ge" "$top/pm-s2.e.wl" "$cg" || return 1; pb=$STARTED
         ;;
-      s3) ofi_start s3d "$S3/dst/lib.so" 12 5000 "$top/pm-s3.gd" "$top/pm-s3.d.wl" || return 1; pa=$STARTED
-        ofi_start s3f "$S3/src/lib.so" 12 5000 "$top/pm-s3.gf" "$top/pm-s3.f.wl" || return 1; pb=$STARTED
+      s3) ofi_start s3d "$S3/dst/lib.so" 12 5000 "$top/pm-s3.gd" "$top/pm-s3.d.wl" "$cg" || return 1; pa=$STARTED
+        ofi_start s3f "$S3/src/lib.so" 12 5000 "$top/pm-s3.gf" "$top/pm-s3.f.wl" "$cg" || return 1; pb=$STARTED
         ;;
     esac
-    ( exec "$P" profile --cgroup "$CG" --duration "$dur" -o "$pout" ) \
+    ( exec "$P" profile --cgroup "$cg" --duration "$dur" -o "$pout" ) \
       > "$cell.pm-$shape.profile.stdout" 2> "$cell.pm-$shape.profile.stderr" & prof=$!; register "$prof" || true
-    ( exec "$P" profile --mode metrics --cgroup "$CG" --duration "$dur" -o "$mout" ) \
+    ( exec "$P" profile --mode metrics --cgroup "$cg" --duration "$dur" -o "$mout" ) \
       > "$cell.pm-$shape.metrics.stdout" 2> "$cell.pm-$shape.metrics.stderr" & met=$!; register "$met" || true
     observer_gate profile "$cell.pm-$shape.profile.stderr" "$prof" || return 1
     observer_gate metrics "$cell.pm-$shape.metrics.stderr" "$met" || return 1
     case $shape in
-      s1) touch "$top/pm-s1.ga" "$top/pm-s1.gb"; sleep 1; cp -- "$S1/v2.so" "$S1/ma/lib.so" || return 1
+      s1) sleep 2; touch "$top/pm-s1.ga" "$top/pm-s1.gb"; sleep 1; cp -- "$S1/v2.so" "$S1P/ma/lib.so" || return 1
         waitfor "$top/pm-s1.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
         waitfor "$top/pm-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
         ;;
@@ -971,46 +990,63 @@ PY
     publish_output "$cell.profile-$shape.json" && publish_output "$cell.metrics-$shape.json" || return 1
   }
   ofi_mark setup
-  # The three shapes alone, then all shapes at once.
-  ofi_run s1 || { result "$cell" 0 'run s1 failed' failed; return 1; }
-  ofi_mark run-s1
-  ofi_run s2 || { result "$cell" 0 'run s2 failed' failed; return 1; }
-  ofi_mark run-s2
-  ofi_run s3 || { result "$cell" 0 'run s3 failed' failed; return 1; }
-  ofi_mark run-s3
-  ofi_pm s1 5 || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
-  ofi_mark pm-s1
-  ofi_pm s2 4 || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
-  ofi_mark pm-s2
-  ofi_pm s3 4 || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
-  ofi_mark pm-s3
+  # The three run shapes beside each other, then the three paired
+  # shapes beside each other. Each job owns its files, mounts and
+  # programs; the parent waits for every job before judging any.
+  local j1='' j2='' j3='' r1=125 r2=125 r3=125
+  ofi_bg run-s1 ofi_run s1; j1=$BG_STARTED; register "$j1" || true
+  ofi_bg run-s2 ofi_run s2; j2=$BG_STARTED; register "$j2" || true
+  ofi_bg run-s3 ofi_run s3; j3=$BG_STARTED; register "$j3" || true
+  if wait "$j1"; then r1=0; else r1=$?; fi
+  if wait "$j2"; then r2=0; else r2=$?; fi
+  if wait "$j3"; then r3=0; else r3=$?; fi
+  cat -- "$top/job-run-s1.log" "$top/job-run-s2.log" "$top/job-run-s3.log" >&2 2>/dev/null || true
+  [ "$r1" = 0 ] || { result "$cell" 0 'run s1 failed' failed; return 1; }
+  [ "$r2" = 0 ] || { result "$cell" 0 'run s2 failed' failed; return 1; }
+  [ "$r3" = 0 ] || { result "$cell" 0 'run s3 failed' failed; return 1; }
+  ofi_mark run-shapes
+  ofi_bg pm-s1 ofi_pm s1 6 "$CG1"; j1=$BG_STARTED; register "$j1" || true
+  ofi_bg pm-s2 ofi_pm s2 4 "$CG2"; j2=$BG_STARTED; register "$j2" || true
+  ofi_bg pm-s3 ofi_pm s3 4 "$CG3"; j3=$BG_STARTED; register "$j3" || true
+  if wait "$j1"; then r1=0; else r1=$?; fi
+  if wait "$j2"; then r2=0; else r2=$?; fi
+  if wait "$j3"; then r3=0; else r3=$?; fi
+  cat -- "$top/job-pm-s1.log" "$top/job-pm-s2.log" "$top/job-pm-s3.log" >&2 2>/dev/null || true
+  [ "$r1" = 0 ] || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
+  [ "$r2" = 0 ] || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
+  [ "$r3" = 0 ] || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
+  ofi_mark pm-shapes
   # Shared trace+inventory over all shapes in the one cgroup.
-  ofi_overlays || { result "$cell" 0 'shared overlay setup failed' failed; return 1; }
+  ofi_overlays "$S1S" || { result "$cell" 0 'shared overlay setup failed' failed; return 1; }
   local tout iout
   tout=$(product_output "$cell.trace.txt"); iout=$(product_output "$cell.inventory.json")
   rm -f -- "$tout" "$iout" "$top/trace."*.wl "$top/inventory."*.wl \
     "$cell.trace.stdout" "$cell.trace.stderr" "$cell.inventory.stdout" "$cell.inventory.stderr"
   local pa='' pb='' pc='' pd='' pe='' pf='' tr='' iv='' rc1=125 rc2=125
-  ofi_start all-a "$S1/ma/lib.so" 12 200000 "$top/all.ga" "$top/trace.a.wl" \
+  ofi_start all-a "$S1S/ma/lib.so" 12 200000 "$top/all.ga" "$top/trace.a.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog a failed' failed; return 1; }; pa=$STARTED
-  ofi_start all-b "$S1/mb/lib.so" 10 200000 "$top/all.gb" "$top/trace.b.wl" \
+  ofi_start all-b "$S1S/mb/lib.so" 10 200000 "$top/all.gb" "$top/trace.b.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog b failed' failed; return 1; }; pb=$STARTED
-  ofi_start all-c "$S2/s1/lib.so" 12 5000 "$top/all.gc" "$top/trace.c.wl" \
+  ofi_start all-c "$S2/s1/lib.so" 12 5000 "$top/all.gc" "$top/trace.c.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog c failed' failed; return 1; }; pc=$STARTED
-  ofi_start all-e "$S2/s2/lib.so" 12 5000 "$top/all.ge" "$top/trace.e.wl" \
+  ofi_start all-e "$S2/s2/lib.so" 12 5000 "$top/all.ge" "$top/trace.e.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog e failed' failed; return 1; }; pe=$STARTED
-  ofi_start all-d "$S3/dst/lib.so" 12 5000 "$top/all.gd" "$top/trace.d.wl" \
+  ofi_start all-d "$S3/dst/lib.so" 12 5000 "$top/all.gd" "$top/trace.d.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog d failed' failed; return 1; }; pd=$STARTED
-  ofi_start all-f "$S3/src/lib.so" 12 5000 "$top/all.gf" "$top/trace.f.wl" \
+  ofi_start all-f "$S3/src/lib.so" 12 5000 "$top/all.gf" "$top/trace.f.wl" "$CGSH" \
     || { result "$cell" 0 'shared prog f failed' failed; return 1; }; pf=$STARTED
-  ( exec "$P" trace --cgroup "$CG" --duration 8 -o "$tout" ) \
+  ( exec "$P" trace --cgroup "$CGSH" --duration 8 -o "$tout" ) \
     > "$cell.trace.stdout" 2> "$cell.trace.stderr" & tr=$!; register "$tr" || true
-  ( exec "$P" inventory --cgroup "$CG" --duration 8 -o "$iout" ) \
+  ( exec "$P" inventory --cgroup "$CGSH" --duration 8 -o "$iout" ) \
     > "$cell.inventory.stdout" 2> "$cell.inventory.stderr" & iv=$!; register "$iv" || true
   observer_gate trace "$cell.trace.stderr" "$tr" || { result "$cell" 0 'trace not ready' failed; return 1; }
   observer_gate inventory "$cell.inventory.stderr" "$iv" || { result "$cell" 0 'inventory not ready' failed; return 1; }
-  touch "$top/all.ga" "$top/all.gb" "$top/all.gc" "$top/all.ge" "$top/all.gd" "$top/all.gf"
-  sleep 1; cp -- "$S1/v2.so" "$S1/ma/lib.so" || { result "$cell" 0 'shared copy-up failed' failed; return 1; }
+  # The fast programs first; the S1 pair two seconds later, when the
+  # overlay files have had time to arm.
+  touch "$top/all.gc" "$top/all.ge" "$top/all.gd" "$top/all.gf"
+  sleep 2
+  touch "$top/all.ga" "$top/all.gb"
+  sleep 1; cp -- "$S1/v2.so" "$S1S/ma/lib.so" || { result "$cell" 0 'shared copy-up failed' failed; return 1; }
   waitfor "$top/trace.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 \
     || { result "$cell" 0 'shared ledger a missing' failed; return 1; }
   waitfor "$top/trace.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 \
@@ -1048,7 +1084,7 @@ PY
   done
   cp -- "$OUT/$cell.trace.txt" "$top/trace.txt" && cp -- "$OUT/$cell.inventory.json" "$top/inventory.json" \
     || { result "$cell" 0 'report copy failed' failed; return 1; }
-  S1_MA=$S1/ma/lib.so S1_MB=$S1/mb/lib.so S1_LOW=$S1/low/lib.so S1_XINO=${S1_XINO:-} \
+  S1_MA=$S1S/ma/lib.so S1_MB=$S1S/mb/lib.so S1_LOW=$S1/low/lib.so S1_XINO=${S1_XINO:-} \
     S2_A=$S2/s1/lib.so S2_B=$S2/s2/lib.so S3_SRC=$S3/src/lib.so S3_DST=$S3/dst/lib.so \
     TOP=$top \
     python3 -I - "$top" <<'PY' || { result "$cell" 0 'facts failed' failed; return 1; }
@@ -1094,7 +1130,7 @@ facts = {
 }
 json.dump(facts, open(os.path.join(top, "facts.json"), "w"), indent=1)
 PY
-  rmdir "$CG" 2>/dev/null || true
+  rmdir "$CGSH" "$CG1" "$CG2" "$CG3" 2>/dev/null || true
   # The exit trap unmounts the scene; judged inputs stay in OUT either way.
   for f in "$top"/*.wl "$top"/facts.json; do
     [ -e "$f" ] || continue

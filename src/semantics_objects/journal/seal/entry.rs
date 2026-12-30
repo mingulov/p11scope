@@ -464,7 +464,12 @@ impl JournalAdapter {
         // No handle is told as a key's before a call that no history has, and
         // that can free it, has returned: its return ends this history with
         // everything that still waits (`WaitingCalls::push_back`).
+        // Nor before the histories of a process that lost a call have ended.
         let decision = match decision {
+            SealDecision::Convert { .. } if self.history_end_noted(image) => SealDecision::Wait(
+                SealStageGate::AttributionPending,
+                SealWait::AttributionPending,
+            ),
             SealDecision::Convert { .. } if self.unseen_call_hides_keys(image) => {
                 SealDecision::Wait(SealStageGate::AttributionPending, SealWait::UnseenCallRuns)
             }

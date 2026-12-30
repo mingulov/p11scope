@@ -211,6 +211,16 @@ impl JournalAdapter {
         self.taint.derived_absent.hide_keys_of(image)
     }
 
+    /// Whether this program's process lost a call that its histories have not
+    /// ended at yet. A seal earlier in the same round, of any of its
+    /// libraries, may have dropped that call, so no library sees it any more.
+    pub(in crate::semantics_objects::journal) fn history_end_noted(
+        &self,
+        image: (u64, u64),
+    ) -> bool {
+        self.voids.lost_call_noted(image.0)
+    }
+
     /// This program makes a call, so none of an earlier one of its process
     /// is still running.
     pub(in crate::semantics_objects::journal) fn forget_calls_before_exec(

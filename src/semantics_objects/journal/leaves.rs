@@ -493,6 +493,16 @@ impl<'a> JournalLeaves<'a> {
         Some((key, self.adapter.key_is_live(key)))
     }
 
+    /// [`JournalAdapter::unowned_abandonment_marks`], inside the unit that
+    /// decided the abandonment.
+    pub(in crate::semantics_objects) fn unowned_abandonment_marks(
+        &mut self,
+        image: (u64, u64),
+        capable: bool,
+    ) -> bool {
+        self.adapter.unowned_abandonment_marks(image, capable)
+    }
+
     /// Mark one decided image taint (one unit).
     pub(in crate::semantics_objects) fn taint_unclaimed_image(
         &mut self,

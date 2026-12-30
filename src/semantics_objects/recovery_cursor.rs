@@ -486,7 +486,7 @@ fn preserve(
             }
         };
         recovery.decided = None;
-        if tainted {
+        if tainted && journal.unowned_abandonment_marks(image, capable) {
             recovery.preserve_taint.insert(image);
         }
         if capable {

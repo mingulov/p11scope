@@ -45,6 +45,7 @@ impl JournalAdapter {
         let mut doomed: BTreeMap<JournalDomainKey, bool> = BTreeMap::new();
         let mut taint: BTreeSet<(u64, u64)> = BTreeSet::new();
         let mut neutral_absent: Vec<((u64, u64), JournalNativeKey, u32)> = Vec::new();
+        let mut unowned: Vec<((u64, u64), bool)> = Vec::new();
         let mut bases: BTreeMap<(u64, u64), PreservedBasis> = BTreeMap::new();
         for (key, entry) in self.staged.open().iter() {
             if only_wiped.is_some_and(|wiped| !wiped.contains(key)) {
@@ -76,12 +77,12 @@ impl JournalAdapter {
             }
             let basis = bases.get(&entry.image).expect("completed basis");
             let (keys, tainted) = self.preserve_decision(basis, &shape_of_entry(entry));
-            if tainted {
-                taint.insert(entry.image);
-            }
             // A doom grounded in any capable frame never mints past
             // it; only an exit-grounded doom does.
             let capable = !Self::abandon_proves_frame_dead(staged.abandon.reason());
+            if tainted {
+                unowned.push((entry.image, capable));
+            }
             for key in keys {
                 doomed
                     .entry(key)
@@ -91,6 +92,11 @@ impl JournalAdapter {
         }
         for (image, key, function) in neutral_absent {
             self.note_derived_absence(image, key, function);
+        }
+        for (image, capable) in unowned {
+            if self.unowned_abandonment_marks(image, capable) {
+                taint.insert(image);
+            }
         }
         for image in taint {
             // Unaccounted abandonments evidence unknown continuing

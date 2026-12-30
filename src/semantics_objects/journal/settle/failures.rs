@@ -41,6 +41,21 @@ impl JournalAdapter {
         }
     }
 
+    /// An unbounded abandonment that no key can account for. Returns whether
+    /// its image is to be marked. A thread that is proven ended (`capable` is
+    /// false) does not mark its program: the histories of the process end
+    /// there, and new ones may begin.
+    pub(in crate::semantics_objects::journal) fn unowned_abandonment_marks(
+        &mut self,
+        image: (u64, u64),
+        capable: bool,
+    ) -> bool {
+        if !capable {
+            self.end_histories_of(image.0);
+        }
+        capable
+    }
+
     /// Advance one image's preservation basis by up to `*left` keys:
     /// first touch freezes key-table membership and the scan
     /// extent, then each examined key appends when live. Charges

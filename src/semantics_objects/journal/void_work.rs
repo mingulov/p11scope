@@ -77,6 +77,10 @@ impl VoidWork {
         self.lost_calls.insert(task_cookie);
     }
 
+    pub(super) fn lost_call_noted(&self, task_cookie: u64) -> bool {
+        self.lost_calls.contains(&task_cookie)
+    }
+
     pub(super) fn lost_calls_wait(&self) -> bool {
         !self.lost_calls.is_empty()
     }

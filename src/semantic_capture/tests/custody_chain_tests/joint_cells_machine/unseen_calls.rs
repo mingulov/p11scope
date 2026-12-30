@@ -191,3 +191,145 @@ fn a_thread_that_ends_inside_a_call_does_not_end_the_key_tracking() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// One program that uses several libraries, each with a key of its own.
+impl EarlyCallScene {
+    fn with_libraries(order: &[u32]) -> Self {
+        let files: Vec<u32> = (0..order.len() as u32).collect();
+        let mut machine = MachineScene::with_initial_files_and_functions(
+            files.len(),
+            &files,
+            &[
+                "C_GetFunctionList",
+                "C_OpenSession",
+                "C_CloseSession",
+                "C_CreateObject",
+                "C_DestroyObject",
+                "C_SignInit",
+            ],
+            true,
+        );
+        let coordinator = &mut machine.scene.real.scene.coordinator;
+        coordinator.set_scope_for_test(crate::attach::Scope::System);
+        publish_empty_first_quantum(&mut machine);
+        let now = crate::attach::monotonic_ns().expect("a test clock reads") / 1_000;
+        push_ordinary_payload(&mut machine, std::process::id(), "C_GetFunctionList", now);
+        let mut scene = Self { machine, now };
+        for _ in 0..2 {
+            for &file in order {
+                for name in ["C_OpenSession", "C_CreateObject", "C_SignInit"] {
+                    scene.call_in(file, name);
+                }
+            }
+            scene.publish();
+        }
+        scene
+    }
+
+    fn call_in(&mut self, file: u32, name: &str) {
+        self.now += 1;
+        self.machine
+            .scene
+            .push(std::process::id(), file, name, self.now);
+    }
+
+    /// Another thread begins the call in one of the libraries and ends inside.
+    fn a_thread_ends_inside(&mut self, file: u32, name: &str) {
+        self.now += 1;
+        let pid = std::process::id();
+        let (mut begin, _) = self.machine.scene.encoded(pid, file, name, self.now);
+        let thread = u64::from(pid) + 1_000;
+        begin[8..16].copy_from_slice(&thread.to_le_bytes());
+        begin[24..32].copy_from_slice(&((u64::from(pid) << 32) | thread).to_le_bytes());
+        self.machine
+            .scene
+            .drain
+            .source_mut()
+            .push_record(begin.to_vec());
+        self.it_is_abandoned(
+            &begin,
+            p11scope_ebpf_common::object_journal::JOURNAL_REASON_EXEC_EXIT,
+        );
+    }
+
+    /// Uses told so far, by the key row.
+    fn uses_by_row(&self) -> std::collections::BTreeMap<String, u64> {
+        let registry = self.machine.scene.real.scene.coordinator.registry();
+        let rows = registry.keyuse_for_test().aggregates().iter();
+        rows.map(|(key, row)| (format!("{key:?}"), row.started))
+            .collect()
+    }
+}
+
+/// A thread ends inside a call that may free handles, and the keys are used
+/// behind it in the same batch: no library of the program tells a use of an
+/// old key, whichever of them is looked at first.
+#[test]
+fn a_thread_that_ends_inside_one_library_ends_the_histories_of_all_first() {
+    let mut wrong = Vec::new();
+    for order in [&[0u32, 1][..], &[1, 0], &[0, 1, 2], &[2, 1, 0]] {
+        for &library in order {
+            let mut scene = EarlyCallScene::with_libraries(order);
+            let before = scene.uses_by_row();
+            scene.a_thread_ends_inside(library, "C_DestroyObject");
+            for _ in 0..3 {
+                for &file in order {
+                    scene.call_in(file, "C_SignInit");
+                }
+            }
+            scene.publish();
+            for _ in 0..3 {
+                for &file in order {
+                    scene.call_in(file, "C_SignInit");
+                }
+                scene.publish();
+            }
+            let after = scene.uses_by_row();
+            if before.len() != 2 * order.len()
+                || before.iter().any(|(key, uses)| after.get(key) != Some(uses))
+            {
+                wrong.push(format!("{order:?} {library}: {before:?} then {after:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Threads of one program end inside calls, one batch after another. That does
+/// not refuse the program: a new key history begins.
+#[test]
+fn a_second_thread_that_ends_inside_a_call_does_not_end_the_key_tracking() {
+    let mut wrong = Vec::new();
+    for order in [&[0u32][..], &[0, 1], &[0, 1, 2]] {
+        for second in ["C_DestroyObject", "C_SignInit", "C_CreateObject"] {
+            for apart in [0, 1, 2] {
+                let mut scene = EarlyCallScene::with_libraries(order);
+                scene.a_thread_ends_inside(0, "C_CloseSession");
+                for batch in 0..3 {
+                    if batch == apart {
+                        scene.a_thread_ends_inside(order.len().min(2) as u32 - 1, second);
+                    }
+                    for &file in order {
+                        scene.call_in(file, "C_SignInit");
+                    }
+                    scene.publish();
+                }
+                let before: u64 = scene.uses_by_row().values().sum();
+                for _ in 0..8 {
+                    for &file in order {
+                        scene.call_in(file, "C_SignInit");
+                    }
+                    scene.publish();
+                }
+                let told = scene.uses_by_row().values().sum::<u64>() - before;
+                if told < 4 * order.len() as u64 {
+                    wrong.push(format!(
+                        "{order:?} {second} {apart}: {told} uses told {:?}",
+                        scene.gaps()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

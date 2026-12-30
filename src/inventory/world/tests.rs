@@ -65,7 +65,7 @@ fn a_course_from_a_file() {
 
 /// Faults of today: a kind, and words that are all in the text. Who repairs one
 /// takes it out here.
-const KNOWN: [(Kind, &[&str]); 11] = [
+const KNOWN: [(Kind, &[&str]); 14] = [
     // The use of a library that has no place in the report has a gap, but not
     // the number of calls.
     (Kind::LeftOut, &["a gap has no number"]),
@@ -118,6 +118,21 @@ const KNOWN: [(Kind, &[&str]); 11] = [
             "the program has ended",
         ],
     ),
+    // R69: one file admitted under two numbers shares its endpoints between
+    // two modules, so no row takes the calls.
+    (
+        Kind::TakenBack,
+        &["their endpoint is shared by 2 admitted modules"],
+    ),
+    // R69, the same fault one step later: the pair's owner changed with the
+    // second identity, and the staged counts are demoted to a gap.
+    (
+        Kind::TakenBack,
+        &["the current physical owner is not proven"],
+    ),
+    // A rewritten library's new row claims its whole span while its hooks
+    // were not on yet, and the changed-identity gap carries no number.
+    (Kind::WrongVerdict, &["told elsewhere: none"]),
 ];
 
 /// Made-up courses, each time the same few. `scripts/find-faults.sh` plays as

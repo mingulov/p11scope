@@ -60,6 +60,7 @@ PRODUCER_CONSTANTS = (
     "MANIFEST_OBJECT_UNAVAILABLE",
     "MAPPINGS_KEPT_CHANGING",
     "LOADER_HOOK_UNSET_REASON",
+    "LOADER_ON_OVERLAY_REASON",
     "PREARM_OBJECT_UNAVAILABLE",
     "DISCOVERY_TRANSPORT_UNAVAILABLE",
     # Gap-noise folds: mid-flight exits, scan-budget stops and
@@ -249,6 +250,7 @@ def producer_reasons():
         const["MANIFEST_OBJECT_UNAVAILABLE"],
         const["MAPPINGS_KEPT_CHANGING"],
         const["LOADER_HOOK_UNSET_REASON"],
+        const["LOADER_ON_OVERLAY_REASON"],
         const["PREARM_OBJECT_UNAVAILABLE"],
         const["DISCOVERY_TRANSPORT_UNAVAILABLE"],
         const["MID_FLIGHT_REASON"],
@@ -321,7 +323,7 @@ def producer_reasons():
     assert (
         len(entry) == 2
         and len(refusals) == 5
-        and len(discovery) == 30
+        and len(discovery) == 31
         and len(run_tree) == 3
         and len(learned) == 24
         and len(metrics) == 1

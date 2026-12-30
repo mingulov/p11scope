@@ -38,9 +38,11 @@ versioned separately and are opaque, exact dispatch keys.
   end of the recording. The calls after that were missing without a word.
 - A call that only asks for the size of an interface list (NSS asks once at
   every start) no longer reads as a list the hooks never saw: the kernel
-  reports the size question, and every command counts seen lists, seen size
-  questions and refused calls against the calls of the getter. Anything above
-  that still says that calls may be missing.
+  reports the size question, and every command but `inventory` counts seen
+  lists, seen size questions and refused calls against the calls of the getter.
+  Anything above that still says that calls may be missing. `run` of a program
+  that uses NSS can still say partial, for another reason: a hook on
+  `C_GetInterface` that saw no call is not proved to have missed none.
 - `profile --pid` could say nothing about the child programs of the process,
   where `trace` and `inventory` said that they are not in the report. A child
   that ends before the process does is now noticed too. One that lives for

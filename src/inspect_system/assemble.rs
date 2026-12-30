@@ -1,6 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/inspect_system.rs
+//! size-reason: one assembler: catalog records and the assembly from pins and scans.
 
 use super::*;
 

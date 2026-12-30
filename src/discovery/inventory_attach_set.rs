@@ -205,7 +205,13 @@ impl InventoryAttachSet {
 
 fn module_key(pins: &PinnedObjects, object: PinnedObjectId) -> Option<AttachModuleKey> {
     let summary = pins.summary(object)?;
-    (!summary.sha256.is_empty()).then(|| AttachModuleKey {
+    // As before the identity: only an object a scan reported under a
+    // rendering files a key. Pins no scan mapped file nothing, so the
+    // set's budget, verdicts and membership keep their old members.
+    if pins.reported_key(object).is_none() || summary.sha256.is_empty() {
+        return None;
+    }
+    Some(AttachModuleKey {
         identity: summary.identity,
         sha256: summary.sha256.to_string(),
         reported: pins.was_reported(object),

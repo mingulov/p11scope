@@ -489,6 +489,13 @@ impl World {
         self.0.borrow().files[lib].clone()
     }
 
+    /// The version the pins open for `loaded`: itself while it is kept, the
+    /// live one once its bytes were written over. Against the live state: a
+    /// change may land between the maps and the pins of one pass.
+    pub(super) fn pinned_version(&self, lib: usize, loaded: u32) -> u32 {
+        self.0.borrow().pinned_version(lib, loaded)
+    }
+
     /// How many programs p11scope has room for, where the course says it.
     pub(super) fn room(&self) -> Option<usize> {
         self.0.borrow().room
@@ -739,9 +746,11 @@ impl Machine {
             }
             Event::LosesFirstName(lib) => {
                 let file = &mut self.files[usize::from(lib.0)];
-                if file.alias && !file.first_gone {
-                    file.first_gone = true;
+                if !file.alias {
+                    file.alias_version = Some(file.current());
+                    file.alias = true;
                 }
+                file.first_gone = true;
             }
             Event::OnOverlay(lib) => {
                 let file = &mut self.files[usize::from(lib.0)];

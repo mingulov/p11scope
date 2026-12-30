@@ -426,10 +426,13 @@ fn catalog(
     pairs.dedup();
     let mut pins = PinnedObjects::empty();
     let mut paths: Vec<PathBuf> = Vec::new();
-    for (lib, version) in &pairs {
+    for (lib, loaded) in &pairs {
+        // Against the live files: a change may have landed between the maps
+        // this sight read and the pins opened now.
+        let version = world.pinned_version(*lib, *loaded);
         let file = world.lib_file(*lib);
-        let path = version_path(files, &file, *lib, *version);
-        let sha = hex_sha256(file.bytes(*version));
+        let path = version_path(files, &file, *lib, version);
+        let sha = hex_sha256(file.bytes(version));
         let (key, mount) = match file.view() {
             None => (None, 1),
             Some((minor, mount)) => {

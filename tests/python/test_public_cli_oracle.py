@@ -1211,6 +1211,85 @@ class RunnerNoiseTests(unittest.TestCase):
         with self.assertRaisesRegex(oracle["EvidenceError"], "trace drain unproven"):
             oracle["trace_judge"](stream, {"C_Digest": 2}, cell="mt-system-trace")
 
+    # Setup-call arm (0.8.4): one-file-identity admits pre-attach
+    # setup use (used_before_hooks) and starved first scans (one or
+    # two discovery unavailable skips) with exact counts; the
+    # caller's ledger tally is the backstop. Killing tests both
+    # ways: the observed shapes pass, and every other cell, cause,
+    # skip, or terminal still fails.
+    @staticmethod
+    def trace_setup_stream(*, causes, skipped=(), terminal=("PARTIAL", "concrete_gap")):
+        return RunnerNoiseTests.trace_ambient_stream(
+            causes=causes, gaps=0, skipped=list(skipped), terminal=terminal)
+
+    def test_trace_judge_one_file_identity_admits_setup_use(self):
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_setup_stream(causes=["used_before_hooks"])
+        oracle["trace_judge"](stream, {"C_Digest": 2}, cell="one-file-identity")
+
+    def test_trace_judge_one_file_identity_admits_starved_scans(self):
+        oracle = runpy.run_path(str(ORACLE))
+        starved = {"name": "discovery subject", "reason": "discovery unavailable"}
+        for count in (1, 2):
+            with self.subTest(count=count):
+                stream = self.trace_setup_stream(causes=["skipped"],
+                                                 skipped=[starved] * count)
+                oracle["trace_judge"](stream, {"C_Digest": 2}, cell="one-file-identity")
+
+    def test_trace_judge_other_cells_refuse_setup_use(self):
+        oracle = runpy.run_path(str(ORACLE))
+        stream = self.trace_setup_stream(causes=["used_before_hooks"])
+        for cell in ("trace-cgroup", "mt-system-trace", None):
+            with self.subTest(cell=cell):
+                with self.assertRaisesRegex(oracle["EvidenceError"],
+                                            "trace lossy or unknown observation gap class"):
+                    if cell is None:
+                        oracle["trace_judge"](stream, {"C_Digest": 2})
+                    else:
+                        oracle["trace_judge"](stream, {"C_Digest": 2}, cell=cell)
+
+    def test_trace_judge_one_file_identity_refuses_another_cause(self):
+        oracle = runpy.run_path(str(ORACLE))
+        shapes = [
+            {"causes": ["used_before_hooks", "skipped"]},
+            {"causes": ["skipped", "pid_descendant_gaps"]},
+            {"causes": ["multi_rebuild_gaps"]},
+            {"causes": []},
+        ]
+        for shape in shapes:
+            with self.subTest(shape=shape):
+                with self.assertRaisesRegex(oracle["EvidenceError"],
+                                            "trace lossy or unknown observation gap class"):
+                    oracle["trace_judge"](self.trace_setup_stream(**shape),
+                                          {"C_Digest": 2}, cell="one-file-identity")
+
+    def test_trace_judge_one_file_identity_refuses_a_foreign_skip(self):
+        oracle = runpy.run_path(str(ORACLE))
+        starved = {"name": "discovery subject", "reason": "discovery unavailable"}
+        shapes = [
+            [dict(starved, reason="process exited mid-flight")],
+            [starved, dict(starved, reason="process exited mid-flight")],
+            [],
+            "",
+        ]
+        for skipped in shapes:
+            with self.subTest(skipped=skipped):
+                with self.assertRaisesRegex(oracle["EvidenceError"],
+                                            "trace lossy or unknown observation gap class"):
+                    oracle["trace_judge"](self.trace_setup_stream(causes=["skipped"],
+                                                                  skipped=skipped),
+                                          {"C_Digest": 2}, cell="one-file-identity")
+
+    def test_trace_judge_one_file_identity_refuses_a_non_setup_terminal(self):
+        oracle = runpy.run_path(str(ORACLE))
+        for terminal in (("COMPLETE", "clean_proven"), ("PARTIAL", "attribution_only")):
+            with self.subTest(terminal=terminal):
+                stream = self.trace_setup_stream(causes=["used_before_hooks"],
+                                                 terminal=terminal)
+                with self.assertRaisesRegex(oracle["EvidenceError"],
+                                            "trace setup-use terminal is not PARTIAL/concrete_gap"):
+                    oracle["trace_judge"](stream, {"C_Digest": 2}, cell="one-file-identity")
+
     @staticmethod
     def trace_mt_stream(evidence_update, *, calls):
         # A trace stream whose per-function lines match the synthetic

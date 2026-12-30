@@ -71,6 +71,24 @@ pub(crate) enum WatchdogLauncher {
     TestHarness,
 }
 
+/// Why the watchdog did not start. A refusal to execute is almost always the
+/// mode of p11scope's own file: `run` has dropped the right that lets root
+/// execute a file others may not, and the watchdog is that file again.
+fn start_refused(error: &std::io::Error) -> String {
+    let mut text = format!("starting the member-stop watchdog: {error}");
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        let program = std::env::current_exe().map_or_else(
+            |_| "the p11scope program file".into(),
+            |path| path.display().to_string(),
+        );
+        text.push_str(&format!(
+            "; calls of programs the run starts may be missed. p11scope must be able to \
+             execute its own file again: chmod 755 {program}"
+        ));
+    }
+    text
+}
+
 /// The observer's handle on a running watchdog.
 pub(crate) struct Watchdog {
     child: std::process::Child,
@@ -147,9 +165,7 @@ impl Watchdog {
                 Ok(())
             });
         }
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("starting the member-stop watchdog: {error}"))?;
+        let mut child = command.spawn().map_err(|error| start_refused(&error))?;
         let alive = child.stdin.take();
         let stdout = child.stdout.take();
         let ready = stdout

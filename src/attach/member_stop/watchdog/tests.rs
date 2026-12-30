@@ -27,6 +27,22 @@ fn watchdog_harness_entry() {
     ));
 }
 
+/// A file that may not be executed: the message says what to change.
+#[test]
+fn a_refused_watchdog_start_says_how_to_put_it_right() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let holder = tempfile::tempdir().expect("folder");
+    let file = holder.path().join("program");
+    std::fs::write(&file, "#!/bin/sh\n").expect("file");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o660)).expect("mode");
+    let refused = crate::process::child::command(&file)
+        .spawn()
+        .expect_err("not executable");
+    assert!(start_refused(&refused).contains("chmod 755 "), "{refused}");
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    assert!(!start_refused(&missing).contains("chmod"));
+}
+
 /// `hidepid` (any value but `off`, as `ProtectProc=` mounts it) on
 /// the `/proc` mount hides other users' processes from a watchdog
 /// without the ptrace capability.

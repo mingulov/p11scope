@@ -780,16 +780,24 @@ one_file_identity_cell() {
     || { result "$cell" 0 'btrfs setup failed' failed; return 1; }
   python3 -I - "$S2" <<'PY' || { result "$cell" 0 'btrfs subvolumes failed' failed; return 1; }
 import fcntl, os, struct, sys
-nr = (1 << 30) | (4048 << 16) | (0x94 << 8) | 14
+# BTRFS_IOC_SUBVOL_CREATE over struct btrfs_ioctl_vol_args (4k: an s64
+# fd plus a 4088-byte name).
+nr = (1 << 30) | (4096 << 16) | (0x94 << 8) | 14
 fd = os.open(sys.argv[1], os.O_DIRECTORY)
 try:
     for name in (b"s1", b"s2"):
-        fcntl.ioctl(fd, nr, struct.pack("q4040s", 0, name))
+        fcntl.ioctl(fd, nr, bytearray(struct.pack("q4088s", 0, name)))
 finally:
     os.close(fd)
 PY
-  cp -- "$MODULE" "$S2/s1/lib.so" && cp -- "$MODULE" "$S2/s2/lib.so" \
-    && chmod 755 "$S2/s1/lib.so" "$S2/s2/lib.so" \
+  # A filler first: the two libraries must have different inode numbers.
+  # Same-numbered twins across subvolumes are two files the learn path
+  # honestly refuses (ambiguous note key, never silent); the unit table
+  # proves the owner tells them apart, and the live shape proves the
+  # stat/maps split with countable files.
+  cp -- "$MODULE" "$S2/s1/filler.so" \
+    && cp -- "$MODULE" "$S2/s1/lib.so" && cp -- "$MODULE" "$S2/s2/lib.so" \
+    && chmod 755 "$S2/s1/filler.so" "$S2/s1/lib.so" "$S2/s2/lib.so" \
     || { result "$cell" 0 'btrfs library setup failed' failed; return 1; }
   mkdir -p "$S3/src" "$S3/dst" && cp -- "$MODULE" "$S3/src/lib.so" \
     && chmod 755 "$S3/src/lib.so" && mount --bind "$S3/src" "$S3/dst" \
@@ -827,7 +835,8 @@ PY
       if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid"; fi
     done
   }
-  # ofi_run SHAPE: run watches the shape's programs alone (gate '-' runs free).
+  # ofi_run SHAPE: run watches the shape's programs alone. The loops are
+  # milliseconds long, so the programs wait at gates until run captures.
   ofi_run() {
     local shape=$1 out pp rc1=125
     out=$(product_output "$cell.run-$shape.json")
@@ -868,19 +877,45 @@ PY
         waitfor "$top/run-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
         terminate "$pa" && terminate "$pb" || return 1
         ;;
-      s2) printf '%s\n' '#!/bin/sh' \
-          "\"$GATED\" \"$S2/s1/lib.so\" 12 5000 - > \"$top/run-s2.c.wl\" 2>&1 &" \
-          "\"$GATED\" \"$S2/s2/lib.so\" 12 5000 - > \"$top/run-s2.e.wl\" 2>&1 &" \
+      s2) rm -f -- "$top/run-s2.gc" "$top/run-s2.ge" || return 1
+        printf '%s\n' '#!/bin/sh' \
+          "\"$GATED\" \"$S2/s1/lib.so\" 12 5000 \"\$1/run-s2.gc\" > \"\$1/run-s2.c.wl\" 2>&1 &" \
+          "\"$GATED\" \"$S2/s2/lib.so\" 12 5000 \"\$1/run-s2.ge\" > \"\$1/run-s2.e.wl\" 2>&1 &" \
           'wait' > "$top/run-s2.sh" || return 1
-        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s2.sh" \
+        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s2.sh" "$top" \
           > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
+        waitfor "$top/run-s2.c.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$top/run-s2.e.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$cell.run-$shape.stderr" 'p11scope: capturing:' "$pp" "$READY_TICKS" || return 1
+        touch "$top/run-s2.gc" "$top/run-s2.ge"
+        local pc pe
+        pc=$(sed -n 's/^READY pid=//p' "$top/run-s2.c.wl" | head -1)
+        pe=$(sed -n 's/^READY pid=//p' "$top/run-s2.e.wl" | head -1)
+        [ -n "$pc" ] && [ -n "$pe" ] || return 1
+        register "$pc" && register "$pe" || return 1
+        waitfor "$top/run-s2.c.wl" '^LEDGER ' "$pc" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/run-s2.e.wl" '^LEDGER ' "$pe" "$LEDGER_TICKS" 1 || return 1
+        terminate "$pc" && terminate "$pe" || return 1
         ;;
-      s3) printf '%s\n' '#!/bin/sh' \
-          "\"$GATED\" \"$S3/dst/lib.so\" 12 5000 - > \"$top/run-s3.d.wl\" 2>&1 &" \
-          "\"$GATED\" \"$S3/src/lib.so\" 12 5000 - > \"$top/run-s3.f.wl\" 2>&1 &" \
+      s3) rm -f -- "$top/run-s3.gd" "$top/run-s3.gf" || return 1
+        printf '%s\n' '#!/bin/sh' \
+          "\"$GATED\" \"$S3/dst/lib.so\" 12 5000 \"\$1/run-s3.gd\" > \"\$1/run-s3.d.wl\" 2>&1 &" \
+          "\"$GATED\" \"$S3/src/lib.so\" 12 5000 \"\$1/run-s3.gf\" > \"\$1/run-s3.f.wl\" 2>&1 &" \
           'wait' > "$top/run-s3.sh" || return 1
-        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s3.sh" \
+        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s3.sh" "$top" \
           > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
+        waitfor "$top/run-s3.d.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$top/run-s3.f.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$cell.run-$shape.stderr" 'p11scope: capturing:' "$pp" "$READY_TICKS" || return 1
+        touch "$top/run-s3.gd" "$top/run-s3.gf"
+        local pd pf
+        pd=$(sed -n 's/^READY pid=//p' "$top/run-s3.d.wl" | head -1)
+        pf=$(sed -n 's/^READY pid=//p' "$top/run-s3.f.wl" | head -1)
+        [ -n "$pd" ] && [ -n "$pf" ] || return 1
+        register "$pd" && register "$pf" || return 1
+        waitfor "$top/run-s3.d.wl" '^LEDGER ' "$pd" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/run-s3.f.wl" '^LEDGER ' "$pf" "$LEDGER_TICKS" 1 || return 1
+        terminate "$pd" && terminate "$pf" || return 1
         ;;
     esac
     if finish "$pp" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
@@ -978,9 +1013,11 @@ PY
     || { result "$cell" 0 'shared ledger d missing' failed; return 1; }
   waitfor "$top/trace.f.wl" '^LEDGER ' "$pf" "$LEDGER_TICKS" 1 \
     || { result "$cell" 0 'shared ledger f missing' failed; return 1; }
-  ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf"
+  # The programs stay alive until the observers finish: inventory
+  # confirms one program per pass and must find them all living.
   if finish "$tr" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
   if finish "$iv" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
+  ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf"
   [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || { result "$cell" 0 "shared observers rc=$rc1/$rc2" failed; return 1; }
   publish_output "$cell.trace.txt" && publish_output "$cell.inventory.json" || { result "$cell" 0 'shared output copy failed' failed; return 1; }
   # Both paired observers watched the same calls: each report judges the same logs.
@@ -1046,6 +1083,11 @@ facts = {
 json.dump(facts, open(os.path.join(top, "facts.json"), "w"), indent=1)
 PY
   rmdir "$CG" 2>/dev/null || true
+  # The exit trap unmounts the scene; judged inputs stay in OUT either way.
+  for f in "$top"/*.wl "$top"/facts.json; do
+    [ -e "$f" ] || continue
+    cp -- "$f" "$OUT/$cell.${f##*/}" || { result "$cell" 0 'evidence copy failed' failed; return 1; }
+  done
   detail=$(python3 -I "$ORACLE" one-file-identity "$top" 2>&1) \
     || { result "$cell" 0 "$detail" failed; return 1; }
   result "$cell" 1 "$detail"

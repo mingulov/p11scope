@@ -2227,12 +2227,12 @@ def one_file_identity_judge(celldir):
         rows.append("xino_off_same_numbers")
     else:
         detail.append(f"s1 xino facts: {xino or 'not shown'} (no xino row claimed)")
-    if facts["s2_ino_equal"]:
-        rows.append("btrfs_same_ino_two_subvols")
+    require(not facts["s2_ino_equal"],
+            "btrfs shape needs different inode numbers (twins are refused, honestly)")
     if facts["s2_stat_maps_differ"]:
         rows.append("btrfs_stat_maps_split")
-    if not facts["s2_ino_equal"] and not facts["s2_stat_maps_differ"]:
-        detail.append("s2: inos differ and stat agrees with maps (no stat/maps row claimed)")
+    else:
+        detail.append("s2: stat agrees with maps (no stat/maps row claimed)")
     require(facts["s3_same_file"], "bind shape is not one file under two mounts")
     require(facts["s3_ids_differ"], "bind shape mounts share one mount id")
     rows.append("bind_mount_two_mount_ids")

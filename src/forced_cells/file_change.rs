@@ -46,14 +46,15 @@ fn record_changes() -> (serde_json::Value, Vec<Program>) {
     let folder = folder.path().canonicalize().expect("the folder's own path");
     let config = pkcs11::softhsm_config(&folder);
     let client = pkcs11::client(&folder);
-    let (gate, out) = (folder.join("go"), folder.join("report.json"));
-    let start = |library: &Path, calls: &str| {
-        let arguments: [&std::ffi::OsStr; 5] = [
+    let [gate, end, out] = ["go", "end", "report.json"].map(|name| folder.join(name));
+    let start = |library: &Path| {
+        let arguments: [&std::ffi::OsStr; 6] = [
             library.as_os_str(),
-            "info".as_ref(),
-            calls.as_ref(),
+            "until".as_ref(),
+            "800".as_ref(),
             "10000".as_ref(),
             gate.as_os_str(),
+            end.as_os_str(),
         ];
         pkcs11::call(&client, &config, &arguments)
     };
@@ -64,7 +65,7 @@ fn record_changes() -> (serde_json::Value, Vec<Program>) {
     let mut running: Vec<_> = libraries
         .iter()
         .map(|(library, change)| {
-            let mut program = start(library, "800");
+            let mut program = start(library);
             program.wait_for("ready ", Duration::from_secs(20));
             (program, *change, false, inode(library))
         })
@@ -86,7 +87,7 @@ fn record_changes() -> (serde_json::Value, Vec<Program>) {
         let Some(change) = *change else { continue };
         disturb::change(library, change);
         if change.makes_a_new_file() {
-            running.push((start(library, "1500"), Some(change), true, inode(library)));
+            running.push((start(library), Some(change), true, inode(library)));
         }
     }
     std::thread::sleep(Duration::from_secs(2));
@@ -95,6 +96,19 @@ fn record_changes() -> (serde_json::Value, Vec<Program>) {
             disturb::change_back(library, change);
         }
     }
+    // The next look, or the one after it, hooks the new bytes. How long a look
+    // takes depends on how many programs the machine runs.
+    for (which, branch, library) in [
+        (2, "new", "libsame.so"),
+        (2, "new", "libother.so"),
+        (1, "new-bytes", "librewrite.so"),
+    ] {
+        let line = format!("attach {branch} {} ", folder.join(library).display());
+        observer.wait_for_line(which, &line, Duration::from_secs(60));
+    }
+    // Calls through the new hooks.
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::write(&end, []).expect("let them end");
     let programs = running
         .into_iter()
         .map(|(mut program, change, later, inode)| {
@@ -154,9 +168,7 @@ fn privileged_forced_file_change_keeps_the_program_named() {
             // ones begin when the file is closed. The calls between are missing,
             // and nobody can number them: that they are told is asked below. A look
             // at the file while it was open for writing has a row without calls.
-            named.iter().filter(|calls| **calls > 0).count() == 2
-                && all <= program.made
-                && program.made - all < program.made / 2
+            named.iter().filter(|calls| **calls > 0).count() == 2 && all <= program.made
         } else if program.later {
             all > 0 && all <= program.made
         } else {

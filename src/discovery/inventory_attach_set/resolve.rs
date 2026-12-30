@@ -191,6 +191,18 @@ impl InventoryAttachSet {
         });
     }
 
+    /// No pass comes any more: ends the files that were found changed, or lost their
+    /// hooks to a writer, since the last one.
+    pub(crate) fn end_changed_files(&mut self) -> Vec<AttachGap> {
+        let mut gaps = Vec::new();
+        for number in 0..self.objects.len() {
+            if self.objects[number].hooks() == Hooks::Stopped {
+                self.end_old_bytes(AttachObjectId(number as u32), &mut gaps);
+            }
+        }
+        gaps
+    }
+
     /// Drops one member from a raw key's routing list, removing the key
     /// once no member names it.
     fn drop_raw_member(&mut self, key: &ObjectKey, object: AttachObjectId) {

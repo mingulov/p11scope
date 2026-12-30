@@ -579,8 +579,10 @@ fn every_internal_skip_publishes_a_documented_reason() {
         NULL_POINTER_REASON,
     );
 
+    // The run files these itself, as they are.
     let mut published: std::collections::BTreeSet<String> = crate::run::HANDOFF_REASONS
         .iter()
+        .chain([&LIST_NOT_SEEN_REASON])
         .map(|reason| (*reason).to_owned())
         .collect();
     for (subject, reason, public) in rows {

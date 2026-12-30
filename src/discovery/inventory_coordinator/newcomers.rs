@@ -361,10 +361,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.note_unseen_at_stop(&live, lost)
     }
 
-    /// Names the programs that nobody read, `live_at_stop` being who is still
-    /// listed. Silent when no pass completed (another row says so), and the
+    /// Names what no pass will say any more: the files that were changed, and the
+    /// programs that nobody read, `live_at_stop` being who is still
+    /// listed. Silent about them when no pass completed (another row says so), and the
     /// second time. True when it filed a row.
     pub(crate) fn note_unseen_at_stop(&mut self, live_at_stop: &[u32], stop_lost: usize) -> bool {
+        let changed = self.attach_set.end_changed_files();
+        let is_changed = !changed.is_empty();
+        for gap in changed {
+            self.note_scope_gap(gap.subject, gap.reason);
+        }
+        self.note_unread_at_stop(live_at_stop, stop_lost) || is_changed
+    }
+
+    fn note_unread_at_stop(&mut self, live_at_stop: &[u32], stop_lost: usize) -> bool {
         if !self.engine.unseen.has_list() || self.engine.unseen.is_finished() {
             return false;
         }

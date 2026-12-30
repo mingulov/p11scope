@@ -940,7 +940,7 @@ impl RingAccountingEvidence {
     }
 }
 
-pub(super) const DISCOVERY_SUBJECT: &str = "discovery subject";
+pub(crate) const DISCOVERY_SUBJECT: &str = "discovery subject";
 /// Run-tree scope gaps file under this subject with finite reasons
 /// (schema v3): the survivor count rides in
 /// `evidence.run_tree_handed_back`, never in the reason.

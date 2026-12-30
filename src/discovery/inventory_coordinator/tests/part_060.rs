@@ -222,7 +222,12 @@ fn calls_before_a_change_of_the_library_file_stay_with_their_program() {
 /// The same with `--cgroup`, which hooks on a way of its own: a real program and
 /// a real library, only the kernel's counts are made up. Here the calls wait
 /// because the pass comes right after the reading that brought them.
-fn calls_around_in_a_cgroup(change: FileChange) -> (u64, Vec<String>) {
+///
+/// Without `is_looked_at_again` the capture ends before the next pass.
+fn calls_around_in_a_cgroup(
+    change: FileChange,
+    is_looked_at_again: bool,
+) -> (u64, Vec<String>) {
     use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
     if matches!(change, FileChange::TouchedCopy) {
         let all = std::env::temp_dir().canonicalize().unwrap();
@@ -262,6 +267,13 @@ fn calls_around_in_a_cgroup(change: FileChange) -> (u64, Vec<String>) {
 
     let old = coordinator.attach_set.target(hooks.endpoints[0].object).unwrap().share();
     change.make(&library, &old);
+    if !is_looked_at_again {
+        for _ in 0..2 {
+            coordinator.note_unseen_at_stop(&[pid], 0);
+        }
+        coordinator.commit_batch(false).unwrap();
+        return calls_and_gaps(coordinator);
+    }
     scene.pass();
     let coordinator = &mut scene.coordinator;
     let new = coordinator.take_target_delta();
@@ -276,7 +288,14 @@ fn calls_around_in_a_cgroup(change: FileChange) -> (u64, Vec<String>) {
     ] {
         stage(coordinator, batch);
     }
+    coordinator.note_unseen_at_stop(&[pid], 0);
+    coordinator.commit_batch(false).unwrap();
     calls_and_gaps(coordinator)
+}
+
+fn say_changed(gaps: &[String]) -> usize {
+    let changed = crate::discovery::inventory_attach_set::CHANGED_SUBJECT;
+    gaps.iter().filter(|gap| *gap == changed).count()
 }
 
 #[test]
@@ -286,7 +305,17 @@ fn calls_before_a_change_stay_with_their_program_in_a_cgroup() {
         FileChange::TouchedCopy,
         FileChange::OtherBytes,
     ] {
-        let (calls, gaps) = calls_around_in_a_cgroup(change);
-        assert_eq!(calls, 65, "{change:?}: {gaps:?}");
+        let (calls, gaps) = calls_around_in_a_cgroup(change, true);
+        assert_eq!((calls, say_changed(&gaps)), (65, 1), "{change:?}: {gaps:?}");
+    }
+}
+
+/// The hooks left the file, so its later calls are missing. No pass comes that
+/// could say it.
+#[test]
+fn a_library_changed_after_the_last_look_is_told_at_the_end() {
+    for change in [FileChange::Restored, FileChange::OtherBytes] {
+        let (_, gaps) = calls_around_in_a_cgroup(change, false);
+        assert_eq!(say_changed(&gaps), 1, "{change:?}: {gaps:?}");
     }
 }

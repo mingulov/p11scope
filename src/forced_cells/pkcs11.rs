@@ -80,12 +80,25 @@ impl Lines {
 
     /// The rest of the first line that holds `text`.
     pub(super) fn wait_for(&mut self, text: &str, within: Duration) -> String {
+        self.wait_for_line(1, text, within)
+    }
+
+    /// The same of the line that is number `which` of those.
+    pub(super) fn wait_for_line(
+        &mut self,
+        mut which: usize,
+        text: &str,
+        within: Duration,
+    ) -> String {
         let deadline = Instant::now() + within;
         let mut next = 0;
         loop {
             while next < self.seen.len() {
                 if let Some((_, rest)) = self.seen[next].split_once(text) {
-                    return rest.trim().to_string();
+                    which -= 1;
+                    if which == 0 {
+                        return rest.trim().to_string();
+                    }
                 }
                 next += 1;
             }

@@ -54,7 +54,7 @@ use crate::discovery::identity::{
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
 use p11scope_providers::{
-    FileAnswer, FileChoice, FoundBy, Held, LookFor, PassFacts, Relation, choose,
+    FileAnswer, FileChoice, FoundBy, Held, Hooks, LookFor, PassFacts, Relation, choose,
 };
 use scopekit_elf::ElfAbi;
 use scopekit_procfs::maps::ObjectKey;

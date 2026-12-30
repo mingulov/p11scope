@@ -4,6 +4,7 @@
  *
  *   client MODULE info|sign CALLS PERIOD_US GATE [MOVE_MS]
  *   client MODULE ending CALLS PERIOD_US GATE BURST [STAY]
+ *   client MODULE until CALLS PERIOD_US GATE END
  *
  * Loads MODULE, initializes it, prints "ready", waits until the file GATE
  * exists ("-": no wait), then CALLS times C_GetInfo, or C_SignInit and
@@ -11,7 +12,8 @@
  * it called after "ready". With MOVE_MS it keeps moving a mapping of MODULE
  * that long, from before MODULE is loaded. "ending" calls C_GetInfo like
  * "info", then BURST more times without a pause, and ends; with STAY only
- * when that file exists. */
+ * when that file exists. "until" calls like "info", CALLS times at least and
+ * then until END exists. */
 #define _GNU_SOURCE
 #include "move-mapping.h"
 #include <dlfcn.h>
@@ -26,7 +28,7 @@ int main(int argc, char **argv)
 {
     struct move_mapping mover;
     if (argc < 6 || argc > 8) {
-        fprintf(stderr, "usage: client MODULE info|sign|ending CALLS PERIOD_US GATE [MOVE_MS|BURST [STAY]]\n");
+        fprintf(stderr, "usage: client MODULE info|sign|ending|until CALLS PERIOD_US GATE [MOVE_MS|BURST [STAY]|END]\n");
         return 2;
     }
     const char *module = argv[1], *gate = argv[5];
@@ -34,7 +36,8 @@ int main(int argc, char **argv)
     long calls = atol(argv[3]), period = atol(argv[4]);
     int ending = strcmp(argv[2], "ending") == 0;
     long burst = ending && argc >= 7 ? atol(argv[6]) : 0;
-    int moving = !ending && argc >= 7;
+    const char *end = strcmp(argv[2], "until") == 0 && argc == 7 ? argv[6] : 0;
+    int moving = !ending && !end && argc >= 7;
     if (moving)
         move_mapping_start(&mover, module, atol(argv[6]));
     void *handle = dlopen(module, RTLD_NOW | RTLD_LOCAL);
@@ -60,7 +63,7 @@ int main(int argc, char **argv)
     unsigned long made = 0, failed = 0;
     CK_MECHANISM mechanism = {0x251 /* CKM_SHA256_HMAC */, 0, 0};
     unsigned char data[32] = {0}, out[256];
-    for (long i = 0; i < calls; i++) {
+    for (long i = 0; i < calls || (end && access(end, F_OK) != 0); i++) {
         if (sign) {
             CK_ULONG length = sizeof out;
             failed += ((CK_RV (*)(CK_ULONG, CK_MECHANISM *, CK_ULONG))f[42])(session, &mechanism, 1) != 0;

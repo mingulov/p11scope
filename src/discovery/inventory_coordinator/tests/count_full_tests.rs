@@ -295,13 +295,16 @@ fn ended_processes_leave_no_row_ends() {
         native.answer(pid, 500, u64::from(pid));
         native.scene.source.spawn(pid, 500);
         let adapter = &mut native.scene.coordinator.adapter;
-        adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        let caller = adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        // Ended before a look: a running process would get a row from its calls.
+        let registry = &mut native.scene.coordinator.registry;
+        registry.retire_caller(caller, "exited".into(), 60);
         let mut row = native.row(u64::from(pid), 1, pid, 100, 0);
         row.entry_count = 3;
         rows.push(row);
     }
-    // No scan found the provider in them, and none comes: their first counts
-    // are refused.
+    // No scan found the provider in them before they ended, and none comes:
+    // their first counts are refused.
     native.witness(rows);
     native.scene.coordinator.registry.expect_no_more_looks();
     native.scene.coordinator.commit_batch(false).unwrap();

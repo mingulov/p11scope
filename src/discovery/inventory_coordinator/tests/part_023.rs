@@ -94,15 +94,18 @@ fn an_exec_hook_with_a_stale_staging_clock_mints_no_successor() {
 }
 
 #[test]
-fn a_bound_caller_without_a_mapping_edge_stays_module_level() {
+fn an_ended_bound_caller_without_a_mapping_edge_stays_module_level() {
     let (mut native, _) = NativeScene::new();
     native.scene.source.spawn(8, 600);
-    native
+    let caller = native
         .scene
         .coordinator
         .adapter
         .admit(8, ImageAuthority::ScanPinned, 70)
         .unwrap();
+    // Ended before a look: a running process would get a row from its call.
+    let registry = &mut native.scene.coordinator.registry;
+    registry.retire_caller(caller, "exited".into(), 80);
     native.answer(8, 600, 55);
     let row = native.row(55, 1, 8, 100, 0);
     native.witness(vec![row]);

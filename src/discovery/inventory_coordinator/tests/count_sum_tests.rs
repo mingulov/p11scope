@@ -9,17 +9,20 @@ use super::*;
 #[test]
 fn rows_and_gaps_add_up_to_the_kernels_count() {
     use Step::*;
-    let cases: [(&[Step], (u64, u64)); 7] = [
+    let cases: [(&[Step], (u64, u64)); 8] = [
         // A full row.
         (&[Mapped, Row(3), Count(10), Count(25)], (25, 0)),
-        // No row: the scan never found the provider in the process.
-        (&[Row(25)], (0, 25)),
-        (&[Row(3), Count(10), Count(25)], (0, 25)),
+        // The scan never found the provider in a process that still runs: its
+        // own calls make the row.
+        (&[Row(25)], (25, 0)),
+        (&[Row(3), Count(10), Count(25)], (25, 0)),
+        // The same in a process that has ended: no row, the calls are in a gap.
+        (&[RowOnly(3), Count(10), Gone, Count(25)], (0, 25)),
         // The provider is found late: the calls waited for that.
         (&[Row(3), Mapped, Count(10), Count(25)], (25, 0)),
         (&[Row(3), Mapped, Count(10), Row(10), Count(25)], (25, 0)),
         (&[Row(3), Count(10), Mapped, Row(3)], (10, 0)),
-        (&[Row(3), Count(10), Quiet, Count(25)], (0, 25)),
+        (&[RowOnly(3), Count(10), Gone, Quiet, Count(25)], (0, 25)),
     ];
     for (steps, want) in cases {
         let each: Vec<_> = steps.iter().map(std::slice::from_ref).collect();
@@ -94,7 +97,10 @@ fn refused_pairs_keep_one_entry_for_each_row_of_the_kernel() {
         native.answer(pid, 500, u64::from(pid));
         native.scene.source.spawn(pid, 500);
         let adapter = &mut native.scene.coordinator.adapter;
-        adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        let caller = adapter.admit(pid, ImageAuthority::ScanPinned, 50).unwrap();
+        // Ended before a look: a running process would get a row from its calls.
+        let registry = &mut native.scene.coordinator.registry;
+        registry.retire_caller(caller, "exited".into(), 60);
         let mut row = native.row(u64::from(pid), 1, pid, 100, 0);
         row.entry_count = 3;
         rows.push(row);
@@ -533,7 +539,7 @@ fn every_short_order_tells_each_call_once() {
 #[test]
 fn calls_of_a_stale_decision_are_told_once() {
     use Step::*;
-    let cases: [Case<(u64, u64)>; 6] = [
+    let cases: [Case<(u64, u64)>; 8] = [
         (&[&[Mapped], &[RowOnly(3), RowOnly(3)]], (3, 0)),
         (&[&[Mapped], &[RowOnly(3), Count(10), RowOnly(10)]], (10, 0)),
         (&[&[Mapped], &[RowOnly(3), RowOnly(10)]], (10, 0)),
@@ -541,8 +547,11 @@ fn calls_of_a_stale_decision_are_told_once() {
             &[&[Mapped], &[RowOnly(3), RowOnly(3)], &[Count(10)]],
             (10, 0),
         ),
-        (&[&[RowOnly(3), RowOnly(3)]], (0, 3)),
-        (&[&[RowOnly(3), RowOnly(3)], &[Count(10)]], (0, 10)),
+        // A running process gets its row from its calls; an ended one none.
+        (&[&[RowOnly(3), RowOnly(3)]], (3, 0)),
+        (&[&[RowOnly(3), RowOnly(3)], &[Count(10)]], (10, 0)),
+        (&[&[RowOnly(3), RowOnly(3)], &[Gone]], (0, 3)),
+        (&[&[RowOnly(3), RowOnly(3)], &[Gone], &[Count(10)]], (0, 10)),
     ];
     for (groups, want) in cases {
         assert_eq!(told(groups), want, "{groups:?}");
@@ -637,5 +646,26 @@ fn calls_of_a_file_that_left_its_provider_are_named() {
     ];
     for (groups, want) in cases {
         assert_eq!(told(groups), want, "{groups:?}");
+    }
+}
+
+/// A program that is gone before its first count is bound to a caller has no
+/// row and no refused-count gap. Its calls stand at the library, as those of
+/// an unidentified program, with their number.
+#[test]
+fn calls_of_a_program_gone_before_it_was_bound_stand_at_the_library() {
+    use Step::*;
+    let cases: [&[&[Step]]; 3] = [
+        &[&[RowOnly(25)], &[Gone]],
+        &[&[RowOnly(25), Gone]],
+        &[&[Ends], &[RowOnly(25)]],
+    ];
+    for groups in cases {
+        let told = report(groups, Some(Stop::Published));
+        assert_eq!(
+            (told.rows, told.gaps, told.unidentified),
+            (0, 0, 25),
+            "{groups:?}"
+        );
     }
 }

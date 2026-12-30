@@ -72,6 +72,8 @@ pub(super) type Case<Told> = (&'static [&'static [Step]], Told);
 pub(super) struct Told {
     pub(super) rows: u64,
     pub(super) gaps: u64,
+    /// Calls at a library for a program that no row and no gap can name.
+    pub(super) unidentified: u64,
     /// Its row went into the sum of the ended processes.
     pub(super) folded: bool,
     /// The only row with calls: how many, and through when it is complete.
@@ -405,6 +407,11 @@ pub(super) fn report(groups: &[&[Step]], end: Option<Stop>) -> Told {
                 assert_eq!(gap.pid, Some(8), "the gap names the process");
                 gap.units.expect("a refused count has its number") * repeats
             })
+            .sum(),
+        unidentified: registry
+            .modules()
+            .filter_map(|module| module.unbound_use.as_ref())
+            .map(|unbound| unbound.entries)
             .sum(),
         folded: coordinator.retired_callers() > 0,
         row: match with_calls[..] {

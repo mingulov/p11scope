@@ -843,7 +843,10 @@ PY
   # subshell pid in BG_STARTED for the parent to wait for.
   ofi_bg() {
     local name=$1; shift
-    ( trap 'for p in "${!CHILDREN[@]}"; do terminate "$p" 2>/dev/null; done' EXIT
+    # The subshell starts with no owned children: without this its
+    # exit trap would end jobs it inherited but never started.
+    ( CHILDREN=()
+      trap 'for p in "${!CHILDREN[@]}"; do terminate "$p" 2>/dev/null; done' EXIT
       "$@" ) >"$top/job-$name.log" 2>&1 &
     BG_STARTED=$!
   }

@@ -232,6 +232,10 @@ fn a_listed_file_that_appears_later_is_hooked() {
 /// every pass: when the writer closes, its table is hooked (R24).
 #[test]
 fn a_listed_file_whose_writer_closes_is_hooked() {
+    const TEST: &str = "discovery::engine::module_only::library_gap_tests::a_listed_file_whose_writer_closes_is_hooked";
+    if !crate::test_support::isolation::enter(TEST, "writer-closes-is-hooked") {
+        return;
+    }
     p11scope_providers::guard::set_up(true, |_| {});
     let dir = tempfile::tempdir().unwrap();
     let busy = dir.path().join("busy.so");

@@ -137,12 +137,18 @@ impl SelectionState {
         }
     }
 
-    /// The libraries of which the answers of `library` cannot be told apart.
+    /// The libraries of which the seen lists and size questions of `library`
+    /// cannot be told apart.
     fn told_together(&self, symbol: u32, library: ModuleId) -> BTreeSet<ModuleId> {
         let mut together = BTreeSet::from([library]);
         loop {
             let before = together.len();
-            for (_, libraries) in self.answers.keys().filter(|(it, _)| *it == symbol) {
+            for (_, libraries) in self
+                .answers
+                .keys()
+                .chain(self.size_questions.keys())
+                .filter(|(it, _)| *it == symbol)
+            {
                 if !libraries.is_disjoint(&together) {
                     together.extend(libraries);
                 }
@@ -233,9 +239,11 @@ impl Engine {
     }
 
     /// Compares the counted calls of the getters with the answers that were
-    /// seen, the same way for every command. Only for a library that p11scope
-    /// looked at in a program: one that it knows from its file alone has no hook
-    /// on a getter that could have seen anything.
+    /// seen, the same way for every command. A getter's calls are its seen
+    /// lists, its seen size questions and its refused calls: nothing is
+    /// missing then, and anything above that may be missing. Only for a
+    /// library that p11scope looked at in a program: one that it knows from
+    /// its file alone has no hook on a getter that could have seen anything.
     pub(crate) fn unseen_answers(&self, counted: &[SlotReport]) -> UnseenAnswers {
         let looked_at = self.libraries_with_hooked_getters();
         let mut unseen = UnseenAnswers::default();
@@ -290,37 +298,45 @@ impl Engine {
             && getters.into_iter().all(|getter| match getter.1 {
                 HookAbi::Interface => handed_out(row) > self.seen_at_bindings(row),
                 HookAbi::FunctionList | HookAbi::InterfaceList => {
-                    let (calls, seen) = self.lists_of(row.module, getter, counted);
-                    // A call that only asks for the size counts too and is not
-                    // told apart. A program makes one before each list, so more
-                    // than one is a list that was not seen. Where a copy of a
-                    // process ran, it can be any.
-                    let asks_size = getter.1 == HookAbi::InterfaceList
-                        && !self.unseen.copies_were_held()
-                        && calls <= seen.saturating_mul(2);
-                    calls > seen && !asks_size
+                    let (calls, seen, asked) = self.lists_of(row.module, getter, counted);
+                    // `calls` already leaves out what the library refused; a
+                    // size question hands out no list either.
+                    calls > seen.saturating_add(asked)
                 }
             })
     }
 
-    /// The counted calls of a getter and the lists that its hooks saw, in the
-    /// library and in those that are not told apart from it.
+    /// The counted calls of a getter beside what its hooks saw of them: the
+    /// lists handed out and the size questions asked, in the library and in
+    /// those that are not told apart from it.
     fn lists_of(
         &self,
         library: Option<ModuleId>,
         getter: (u32, HookAbi),
         counted: &[&SlotReport],
-    ) -> (u64, u64) {
+    ) -> (u64, u64, u64) {
         let together = library.map(|it| self.selection.told_together(getter.0, it));
         let is_in = |it: &ModuleId| together.as_ref().is_none_or(|all| all.contains(it));
         let calls = (counted.iter())
             .filter(|row| row.module.as_ref().is_none_or(is_in))
             .filter(|row| self.getters_of(row).contains(&getter))
             .map(|row| handed_out(row));
-        let seen = (self.selection.answers.iter())
-            .filter(|((symbol, all), _)| *symbol == getter.0 && all.iter().any(is_in))
-            .map(|(_, seen)| *seen);
-        (calls.sum(), seen.sum())
+        let seen = Self::counted_for(&self.selection.answers, getter.0, is_in);
+        let asked = Self::counted_for(&self.selection.size_questions, getter.0, is_in);
+        (calls.sum(), seen, asked)
+    }
+
+    /// How many of one store of hook counts belong to `symbol` and touch the
+    /// libraries that are not told apart.
+    fn counted_for(
+        counts: &BTreeMap<(u32, BTreeSet<ModuleId>), u64>,
+        symbol: u32,
+        is_in: impl Fn(&ModuleId) -> bool,
+    ) -> u64 {
+        (counts.iter())
+            .filter(|((seen, all), _)| *seen == symbol && all.iter().any(&is_in))
+            .map(|(_, count)| *count)
+            .sum()
     }
 
     fn seen_at_bindings(&self, row: &SlotReport) -> u64 {

@@ -124,6 +124,17 @@ fn answer_at(engine: &mut Engine, name: &str, kind: u8, elements: u8, at: u64) {
     }
 }
 
+fn size_question(engine: &mut Engine) {
+    let symbol_id = engine.inputs.hooks().id("C_GetInterfaceList").unwrap();
+    let pid = engine.view_table.views()[0].pid();
+    let record = DiscoveryRecord {
+        kind: DISCOVERY_KIND_INTERFACE_LIST_SIZE,
+        symbol_id,
+        ..observed_exec_record(pid, CALLED)
+    };
+    engine.note_size_question(&record, &ScriptedSession::default());
+}
+
 #[test]
 fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
     use SelectionCoverageVerdict::{AbsentCovered, AbsentUncovered, Observed, ObservedUncovered};
@@ -310,7 +321,10 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
             "one asks for the size first",
             "C_GetInterfaceList",
             2,
-            |engine, _| see_elements(engine),
+            |engine, _| {
+                size_question(engine);
+                see_elements(engine);
+            },
             AbsentCovered,
         ),
         (
@@ -357,13 +371,14 @@ fn a_counted_getter_call_without_a_seen_answer_uncovers_its_library() {
 /// list, so no call can go through an unseen one.
 #[test]
 fn size_only_once() {
-    let (engine, library, place) = covered_library();
+    let (mut engine, library, place) = covered_library();
     let rows = [row(
         "C_GetInterfaceList",
         Some(library),
         place_of("C_GetInterfaceList", place),
         1,
     )];
+    size_question(&mut engine);
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(
         engine.selection_coverage(library, &unseen),
@@ -382,6 +397,8 @@ fn size_twice_then_the_list() {
         place_of("C_GetInterfaceList", place),
         3,
     )];
+    size_question(&mut engine);
+    size_question(&mut engine);
     see_elements(&mut engine);
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(
@@ -400,6 +417,7 @@ fn size_then_list() {
         place_of("C_GetInterfaceList", place),
         2,
     )];
+    size_question(&mut engine);
     see_elements(&mut engine);
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(

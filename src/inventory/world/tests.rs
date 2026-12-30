@@ -983,6 +983,43 @@ fn first_name_gone_courses() {
     );
 }
 
+/// The R74 shape: the proof goes missing while the new file's proof still
+/// pends — one refused look, one missed look, after the new program maps it.
+#[test]
+fn proof_missing_during_new_file_proof() {
+    const AFTER: &str = "A starts
+                 A loads x
+                 p11scope has published
+                 A calls x 3 times
+                 p11scope has published
+                 p11scope has published
+                 x is replaced
+                 p11scope has published
+                 B starts
+                 B loads x
+                 B calls x 3 times
+                 p11scope has published";
+    const THEN: &str = "A calls x 2 times
+                 B calls x 2 times
+                 p11scope has published
+                 p11scope has published";
+    let courses = [
+        (
+            "late-refused".to_string(),
+            format!("{AFTER}\nthe next look refuses x\np11scope has published\n{THEN}"),
+        ),
+        (
+            "late-missed".to_string(),
+            format!("{AFTER}\nthe next look misses B\np11scope has published\n{THEN}"),
+        ),
+    ];
+    let red = red_courses(&courses);
+    assert!(
+        red.is_empty(),
+        "R74: a missing proof during the new file's proof costs rows: {red:?}"
+    );
+}
+
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {

@@ -96,6 +96,8 @@ use count_eligibility::{
 
 #[path = "inventory_coordinator/leader_exit.rs"]
 mod leader_exit;
+#[path = "inventory_coordinator/list_not_read.rs"]
+mod list_not_read;
 #[path = "inventory_coordinator/looked_rows.rs"]
 mod looked_rows;
 #[path = "inventory_coordinator/metadata.rs"]

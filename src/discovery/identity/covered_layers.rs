@@ -11,8 +11,10 @@
 //! one that passes nothing on, and what the overlay lies on is seen to be private as
 //! well. In doubt the layer stays out of reach.
 //!
-//! This looks once, at the start: it takes a right that a capture gives up when its
-//! hooks are set. An overlay that is put on its own layer later is out of reach.
+//! This looks once: at the start where links are unsafe, when the first library on
+//! an overlay is met anywhere else, which can be in the middle of a capture. It takes
+//! a right that a capture gives up when its hooks are set. An overlay that is put on
+//! its own layer later is out of reach.
 
 use super::*;
 use scopekit_procfs::fdinfo::fdinfo_mnt_id_text;

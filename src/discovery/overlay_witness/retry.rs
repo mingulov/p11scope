@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn the_sweep_fate_keeps_transient_failures_and_buries_final_ones() {
-        use super::WitnessDiagnosis;
+        use super::super::WitnessDiagnosis;
         use WitnessFailure::*;
         use WitnessStage::*;
         use WitnessVerdict::*;

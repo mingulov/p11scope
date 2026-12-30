@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 mod answers;
 pub(crate) use answers::{Answers, FileSeen};
 mod retry;
-pub(crate) use retry::{counts_for_rotation, retry_next_pass, sweep_fate};
+pub(crate) use retry::{counts_for_rotation, sweep_fate};
 
 /// Witness queries per deep scan. A provider group normally carries one
 /// or two caller ranges; eight covers double loads plus margin while

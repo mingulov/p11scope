@@ -149,6 +149,12 @@ pub(in crate::discovery::scan) fn prove_lower_candidates(
             WitnessVerdict::Failed(WitnessFailure::Unavailable) => skips.push(LowerSkip {
                 stage: LowerSkipStage::Unavailable(outcome.diagnosis),
             }),
+            // The sweep maps final failures to the dead verdict; the deep
+            // scan asks one shot per candidate, so it skips to the next
+            // candidate like for an unanswered question.
+            WitnessVerdict::Failed(WitnessFailure::Dead) => skips.push(LowerSkip {
+                stage: LowerSkipStage::Unavailable(outcome.diagnosis),
+            }),
             WitnessVerdict::Failed(WitnessFailure::AnchorBindingFailed) => skips.push(LowerSkip {
                 stage: LowerSkipStage::AnchorBindingFailed,
             }),

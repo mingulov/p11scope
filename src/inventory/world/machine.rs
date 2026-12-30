@@ -404,7 +404,10 @@ impl World {
             }
             Event::Replaced(_) => {
                 let away = current - 1;
-                self.1.link(&here, &self.1.old_path(lib, away));
+                // The old bytes are where the names left them: the plain path
+                // is gone when the first name went before the replace.
+                let from = if at.exists() { &at } else { &alias };
+                self.1.link(from, &self.1.old_path(lib, away));
                 let bytes = file.bytes(current).to_vec();
                 let fresh = self.1.staging_path(lib);
                 self.1.write_bytes(&fresh, &bytes);

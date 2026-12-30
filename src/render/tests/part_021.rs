@@ -447,6 +447,7 @@ fn every_internal_skip_publishes_a_documented_reason() {
         ),
         (LOADER_HOOK_UNSET_REASON, LOADER_HOOK_UNSET_REASON),
         (LOADER_ON_OVERLAY_REASON, LOADER_ON_OVERLAY_REASON),
+        (LIST_NOT_SEEN_REASON, LIST_NOT_SEEN_REASON),
         (crate::discovery::scan::MAPPING_CHANGED_REASON, DISCOVERY_UNAVAILABLE),
         (
             "manifest object unavailable: cannot open the file now (os error 13)",
@@ -579,10 +580,8 @@ fn every_internal_skip_publishes_a_documented_reason() {
         NULL_POINTER_REASON,
     );
 
-    // The run files these itself, as they are.
     let mut published: std::collections::BTreeSet<String> = crate::run::HANDOFF_REASONS
         .iter()
-        .chain([&LIST_NOT_SEEN_REASON])
         .map(|reason| (*reason).to_owned())
         .collect();
     for (subject, reason, public) in rows {

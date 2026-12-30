@@ -360,6 +360,8 @@ pub fn capture_skipped_out(s: &Skipped) -> SkippedOut {
         LOADER_ON_OVERLAY_REASON
     } else if s.reason.starts_with(LOADER_HOOK_UNSET_REASON) {
         LOADER_HOOK_UNSET_REASON
+    } else if s.reason == LIST_NOT_SEEN_REASON {
+        LIST_NOT_SEEN_REASON
     } else if s.reason == crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON {
         MAPPINGS_KEPT_CHANGING
     } else if s.reason.starts_with("manifest object unavailable") {

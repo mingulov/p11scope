@@ -116,8 +116,12 @@ In 0.8.4 such a call no longer costs the program its rows. What stays:
   already have given the number of a removed key to another one. Keys used until
   shortly after the return can be missing. The same holds when the thread ends
   inside the call.
-  A session or key that was known before and is used again then has two rows:
-  one marked lost, one for the time after.
+  Each such loss adds one more row for a session or key that is used again,
+  and the totals count every row. JSON marks the earlier ones.
+- If a program gets a new key while another of its threads still removes a key in
+  the same session, and both have the same number, uses of that number have no
+  key until the number is given out or removed again, or the session closes. The
+  report counts them among the operations without a known key.
 - A program that is never without a running call, as a server with many busy
   threads, still gets no key and no session row while that lasts, and rows from
   that time can be missing for good. The key history goes on only at a moment

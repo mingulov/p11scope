@@ -265,7 +265,8 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         }
     }
     render_key_operation_lines(&mut out, presentation, verbose);
-    if !partial {
+    // One look promises nothing about what came later.
+    if !partial && presentation.passes > 1 {
         let _ = writeln!(
             out,
             "Libraries are looked for about once a second: one that came and went between two \

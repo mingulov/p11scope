@@ -244,6 +244,15 @@ fn coverage_line_uses_lowercase_verdict_and_omits_zero_counts() {
         snapshot.lines().nth(1).unwrap().to_string()
     };
     assert_eq!(coverage_of(0, 0, 0), "coverage: complete");
+    // Two looks and a whole report: it says what lies between looks.
+    for (passes, refused, told) in [(1, 0, false), (2, 0, true), (2, 1, false)] {
+        let mut presentation =
+            Presentation::capture(harness.coordinator(), "workload", passes, 2, 1);
+        presentation.gaps.clear();
+        presentation.budgets.endpoints_refused = refused;
+        let snapshot = render_snapshot(&presentation);
+        assert_eq!(snapshot.contains("between two looks"), told, "{snapshot}");
+    }
     assert_eq!(coverage_of(2, 0, 0), "coverage: partial - 2 gaps");
     assert_eq!(coverage_of(1, 1, 0), "coverage: partial - 1 gap, 1 refused");
     assert_eq!(coverage_of(0, 0, 3), "coverage: partial - 3 more not shown");

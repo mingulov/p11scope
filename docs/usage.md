@@ -3443,8 +3443,8 @@ other commands can know:
 - a look at the programs failed (`one look at the programs failed`).
 
 A library or a program that came and went between two looks leaves no trace
-there. A `complete` report of `inventory` says so in one line; `profile` and
-`run` see such libraries.
+there. A `complete` report of `inventory` that looked more than once says so in
+one line; `profile` and `run` see such libraries.
 
 Discovery normally scans the target's mapped memory. An optional `--manifest`
 is explicit operator attestation of exact accepted function-name/offset claims,

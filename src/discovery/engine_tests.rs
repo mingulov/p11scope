@@ -132,6 +132,7 @@ pub(crate) mod detailed_proof_driver {
     include!("engine_tests/part_083.rs");
 }
 include!("engine_tests/part_084.rs");
+include!("engine_tests/part_180.rs");
 include!("engine_tests/part_085.rs");
 include!("engine_tests/part_086.rs");
 include!("engine_tests/part_087.rs");

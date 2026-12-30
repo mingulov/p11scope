@@ -847,6 +847,28 @@ PY
       "$@" ) >"$top/job-$name.log" 2>&1 &
     BG_STARTED=$!
   }
+  # ofi_ledger WL PID PROG: waits for the program's ledger; on timeout
+  # says where the program is stuck before failing.
+  ofi_ledger() {
+    waitfor "$1" '^LEDGER ' "$2" "$LEDGER_TICKS" 1 && return 0
+    local state wchan
+    state=$(awk '{print $3}' "/proc/$2/stat" 2>/dev/null) || state=exited
+    [ -n "$state" ] || state=exited
+    wchan=$(cat "/proc/$2/wchan" 2>/dev/null || echo gone)
+    echo "LEDGER timeout for $3 (pid $2): state $state wchan $wchan" >&2
+    sed -n '1,6p' "/proc/$2/stack" 2>/dev/null >&2 || true
+    return 1
+  }
+  # ofi_keep: copies workload logs to OUT after each block, so a later
+  # failure keeps the earlier evidence. Best effort; the final copy
+  # still fails loud.
+  ofi_keep() {
+    local f
+    for f in "$top"/*.wl; do
+      [ -e "$f" ] || continue
+      cp -- "$f" "$OUT/$cell.${f##*/}" 2>/dev/null || true
+    done
+  }
   # ofi_end: ends started programs after their ledgers, so the next
   # run's observer never sees them. A program that died early already
   # failed its ledger wait above.
@@ -895,8 +917,8 @@ PY
         pb=$(sed -n 's/^READY pid=//p' "$top/run-s1.b.wl" | head -1)
         [ -n "$pa" ] && [ -n "$pb" ] || return 1
         register "$pa" && register "$pb" || return 1
-        waitfor "$top/run-s1.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/run-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/run-s1.a.wl" "$pa" run-s1.a || return 1
+        ofi_ledger "$top/run-s1.b.wl" "$pb" run-s1.b || return 1
         terminate "$pa" && terminate "$pb" || return 1
         ;;
       s2) rm -f -- "$top/run-s2.gc" "$top/run-s2.ge" || return 1
@@ -915,8 +937,8 @@ PY
         pe=$(sed -n 's/^READY pid=//p' "$top/run-s2.e.wl" | head -1)
         [ -n "$pc" ] && [ -n "$pe" ] || return 1
         register "$pc" && register "$pe" || return 1
-        waitfor "$top/run-s2.c.wl" '^LEDGER ' "$pc" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/run-s2.e.wl" '^LEDGER ' "$pe" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/run-s2.c.wl" "$pc" run-s2.c || return 1
+        ofi_ledger "$top/run-s2.e.wl" "$pe" run-s2.e || return 1
         terminate "$pc" && terminate "$pe" || return 1
         ;;
       s3) rm -f -- "$top/run-s3.gd" "$top/run-s3.gf" || return 1
@@ -935,8 +957,8 @@ PY
         pf=$(sed -n 's/^READY pid=//p' "$top/run-s3.f.wl" | head -1)
         [ -n "$pd" ] && [ -n "$pf" ] || return 1
         register "$pd" && register "$pf" || return 1
-        waitfor "$top/run-s3.d.wl" '^LEDGER ' "$pd" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/run-s3.f.wl" '^LEDGER ' "$pf" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/run-s3.d.wl" "$pd" run-s3.d || return 1
+        ofi_ledger "$top/run-s3.f.wl" "$pf" run-s3.f || return 1
         terminate "$pd" && terminate "$pf" || return 1
         ;;
     esac
@@ -971,16 +993,16 @@ PY
     observer_gate metrics "$cell.pm-$shape.metrics.stderr" "$met" || return 1
     case $shape in
       s1) sleep 2; touch "$top/pm-s1.ga" "$top/pm-s1.gb"; sleep 1; cp -- "$S1/v2.so" "$S1P/ma/lib.so" || return 1
-        waitfor "$top/pm-s1.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/pm-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/pm-s1.a.wl" "$pa" pm-s1.a || return 1
+        ofi_ledger "$top/pm-s1.b.wl" "$pb" pm-s1.b || return 1
         ;;
       s2) touch "$top/pm-s2.gc" "$top/pm-s2.ge"
-        waitfor "$top/pm-s2.c.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/pm-s2.e.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/pm-s2.c.wl" "$pa" pm-s2.c || return 1
+        ofi_ledger "$top/pm-s2.e.wl" "$pb" pm-s2.e || return 1
         ;;
       s3) touch "$top/pm-s3.gd" "$top/pm-s3.gf"
-        waitfor "$top/pm-s3.d.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
-        waitfor "$top/pm-s3.f.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ofi_ledger "$top/pm-s3.d.wl" "$pa" pm-s3.d || return 1
+        ofi_ledger "$top/pm-s3.f.wl" "$pb" pm-s3.f || return 1
         ;;
     esac
     ofi_end "$pa" ${pb:+$pb} || return 1
@@ -1001,6 +1023,7 @@ PY
   if wait "$j2"; then r2=0; else r2=$?; fi
   if wait "$j3"; then r3=0; else r3=$?; fi
   cat -- "$top/job-run-s1.log" "$top/job-run-s2.log" "$top/job-run-s3.log" >&2 2>/dev/null || true
+  ofi_keep
   [ "$r1" = 0 ] || { result "$cell" 0 'run s1 failed' failed; return 1; }
   [ "$r2" = 0 ] || { result "$cell" 0 'run s2 failed' failed; return 1; }
   [ "$r3" = 0 ] || { result "$cell" 0 'run s3 failed' failed; return 1; }
@@ -1012,6 +1035,7 @@ PY
   if wait "$j2"; then r2=0; else r2=$?; fi
   if wait "$j3"; then r3=0; else r3=$?; fi
   cat -- "$top/job-pm-s1.log" "$top/job-pm-s2.log" "$top/job-pm-s3.log" >&2 2>/dev/null || true
+  ofi_keep
   [ "$r1" = 0 ] || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
   [ "$r2" = 0 ] || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
   [ "$r3" = 0 ] || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
@@ -1047,17 +1071,17 @@ PY
   sleep 2
   touch "$top/all.ga" "$top/all.gb"
   sleep 1; cp -- "$S1/v2.so" "$S1S/ma/lib.so" || { result "$cell" 0 'shared copy-up failed' failed; return 1; }
-  waitfor "$top/trace.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.a.wl" "$pa" shared.a \
     || { result "$cell" 0 'shared ledger a missing' failed; return 1; }
-  waitfor "$top/trace.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.b.wl" "$pb" shared.b \
     || { result "$cell" 0 'shared ledger b missing' failed; return 1; }
-  waitfor "$top/trace.c.wl" '^LEDGER ' "$pc" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.c.wl" "$pc" shared.c \
     || { result "$cell" 0 'shared ledger c missing' failed; return 1; }
-  waitfor "$top/trace.e.wl" '^LEDGER ' "$pe" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.e.wl" "$pe" shared.e \
     || { result "$cell" 0 'shared ledger e missing' failed; return 1; }
-  waitfor "$top/trace.d.wl" '^LEDGER ' "$pd" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.d.wl" "$pd" shared.d \
     || { result "$cell" 0 'shared ledger d missing' failed; return 1; }
-  waitfor "$top/trace.f.wl" '^LEDGER ' "$pf" "$LEDGER_TICKS" 1 \
+  ofi_ledger "$top/trace.f.wl" "$pf" shared.f \
     || { result "$cell" 0 'shared ledger f missing' failed; return 1; }
   # The programs stay alive until the observers finish: inventory
   # confirms one program per pass and must find them all living.

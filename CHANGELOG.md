@@ -37,6 +37,9 @@ versioned separately and are opaque, exact dispatch keys.
   the scan. Name and place are now compared.
 - `inventory` did not say when a manifest and the scan disagreed, or when
   nothing confirmed it. It now says so, as the other commands do.
+- `run` with a p11scope file that others may not execute (mode 770) lost
+  calls of the programs the run started, and said only "Permission denied". It
+  now says which file and how to change its mode.
 
 ### Changed
 

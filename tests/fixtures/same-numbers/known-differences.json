@@ -1,5 +1,21 @@
 {"schema": "p11scope/known-differences/v1",
  "rows": [
+  {"provider": "softhsm", "scene": "plain", "command": "inventory-pid", "issue": "R9",
+   "reason": "the program ends under the watch; without loader hooks a library loaded after the last look is not excluded",
+   "numbers": {
+   "complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "late", "command": "inventory-pid", "issue": "R9",
+   "reason": "the program ends under the watch; without loader hooks a library loaded after the last look is not excluded",
+   "numbers": {
+   "complete": "PARTIAL"}},
+  {"provider": "nss", "scene": "plain", "command": "inventory-pid", "issue": "R9",
+   "reason": "the program ends under the watch; without loader hooks a library loaded after the last look is not excluded",
+   "numbers": {
+   "complete": "PARTIAL"}},
+  {"provider": "softhsm", "scene": "plain", "command": "inventory-cgroup", "issue": "R3",
+   "reason": "the report names losses of key rows, so it is partial although every call is counted",
+   "numbers": {
+   "complete": "PARTIAL"}},
   {"provider": "softhsm", "scene": "plain", "command": "inventory-pid", "issue": "R4",
    "reason": "inventory calls a session closed by C_CloseAllSessions lost, not closed",
    "numbers": {

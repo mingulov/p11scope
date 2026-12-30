@@ -52,6 +52,9 @@ TRACE_HEADERS = (
     "Calls on unverified functions are not decoded (names only).",
     "note: child programs of ", "note: 1 child program of ",
 )
+# The same for a library that was mapped before the recording began.
+TRACE_MAPPED_BEFORE = re.compile(
+    r"Mapped before the watch started, earlier calls are not counted: (.+)\.")
 # trace's own words for a library that a program could use before its hooks
 # were set. The other commands carry the same in their JSON, as a
 # late_discovery window of the library.
@@ -218,6 +221,7 @@ def trace_numbers(path, meta, _state, folder):
     evidence = counts = summary = None
     in_reasons = False
     early = []
+    mapped_before = []
     lines = path.read_text(encoding="utf-8").splitlines()
     for line in lines:
         match = TRACE_CALL.fullmatch(line)
@@ -230,6 +234,8 @@ def trace_numbers(path, meta, _state, folder):
                 errors[(name, code(rv))] += 1
         elif TRACE_EARLY_CALLS.fullmatch(line):
             early += TRACE_EARLY_CALLS.fullmatch(line)[1].split(", ")
+        elif TRACE_MAPPED_BEFORE.fullmatch(line):
+            mapped_before += TRACE_MAPPED_BEFORE.fullmatch(line)[1].split(", ")
         elif total:
             summary = tuple(map(int, total.groups()))
         elif line == "CALLER ERROR REASONS:":
@@ -248,14 +254,16 @@ def trace_numbers(path, meta, _state, folder):
             raise Damaged(f"trace line not understood: {line[:120]}")
     if evidence is None or counts is None or summary is None:
         raise Damaged("the trace has no evidence lines")
-    # The sentence names a gap of a library; it excuses no number below.
-    with_gap = {row["path"] for row in evidence.get("discovery", [])
-                if any(window["reason"] == "late_discovery"
-                       for window in row.get("unobserved_windows") or [])}
-    for library in early:
-        if library not in with_gap:
-            raise Damaged(
-                f"early calls named without a window: {library[:120]}")
+    # The sentences name a gap of a library; they excuse no number below.
+    for paths, reason in ((early, "late_discovery"),
+                          (mapped_before, "pre_attach")):
+        with_gap = {row["path"] for row in evidence.get("discovery", [])
+                    if any(window["reason"] == reason
+                           for window in row.get("unobserved_windows") or [])}
+        for library in paths:
+            if library not in with_gap:
+                raise Damaged(
+                    f"early calls named without a window: {library[:120]}")
     numbers = call_numbers(calls, errors)
     numbers["in flight"] = summary[2]
     numbers["complete"] = word(lines)

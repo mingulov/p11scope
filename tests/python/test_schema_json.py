@@ -980,7 +980,8 @@ class SchemaOracleAgreement(unittest.TestCase):
                "pin_omission_notes", "discovery_mode",
                "module_unresolved_counted_slots", "slot_sizing",
                "counted_until_ns", "kept_hooks",
-               "calls_behind_doubts", "child_programs_not_included"}
+               "child_programs_not_included", "calls_before_hooks",
+               "calls_behind_doubts"}
             | set(CHECKER["EXIT_RESCAN_KEYS"])
         )
         self.assertEqual(set(evidence_schema()["properties"]), wanted)

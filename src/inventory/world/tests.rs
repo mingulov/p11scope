@@ -113,8 +113,8 @@ const KNOWN: [(Kind, &[&str]); 11] = [
     // Calls made while the counting ends are in a gap with their number, and
     // the row ends a moment too late for them.
     (Kind::WrongVerdict, &["told elsewhere: some"]),
-    // The program became another one, or unloaded the library, before a look
-    // showed the library in it again. The gap has the calls and the process.
+    // The program became another one, or ended, before a look showed the
+    // library in it. The gap has the calls and the process.
     (
         Kind::TakenBack,
         &[
@@ -216,6 +216,35 @@ fn a_program_that_starts_another_one_after_its_call_keeps_the_call() {
                  C starts itself anew
                  C loads x
                  C calls x 1 times";
+    assert_eq!(kinds(words), []);
+}
+
+/// The library is unloaded before a look shows it in the program, which lives
+/// on: the program has the row, not only a gap.
+#[test]
+fn a_program_that_unloads_the_library_before_a_look_keeps_its_calls() {
+    let words = "C starts
+                 C loads x
+                 p11scope has set its hooks
+                 C calls x 5 times
+                 C unloads x
+                 p11scope has published
+                 p11scope has published
+                 p11scope has published";
+    assert_eq!(kinds(words), []);
+    // The hooks are there because another program holds the library.
+    let words = "A starts
+                 A loads x
+                 p11scope has set its hooks
+                 p11scope has published
+                 p11scope has published
+                 C starts
+                 C loads x
+                 C calls x 5 times
+                 C unloads x
+                 p11scope has published
+                 p11scope has published
+                 p11scope has published";
     assert_eq!(kinds(words), []);
 }
 

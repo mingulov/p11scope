@@ -130,6 +130,50 @@ impl CallerRegistry {
         self.push_gap(gap);
     }
 
+    /// The row of a running program whose library no look showed: the
+    /// program loaded, used and unloaded it between two looks. The count
+    /// names the program and the file the hook is on, and a call runs only
+    /// where the file is mapped, so the row is made from it. Whether it is
+    /// still mapped is not known. A retired caller gets no new row, and a
+    /// use that is not told for one admitted module stays as it is.
+    pub(super) fn admit_called_edge(
+        &mut self,
+        caller: CallerId,
+        modules: &[ModuleKey],
+        first_ns: u64,
+    ) {
+        let RowPlacement::NoMapping { key } = self.place_bound_row(caller, modules) else {
+            return;
+        };
+        if self.retired.contains(caller) {
+            return;
+        }
+        let Some(id) = self.records.module_id(&key).filter(|id| {
+            self.records
+                .module(*id)
+                .is_some_and(|record| record.admission == AdmissionState::Admitted)
+        }) else {
+            return;
+        };
+        // At a limit the use stays in the gaps, as without this row.
+        if self.records.admit_caller(caller).is_err()
+            || self
+                .records
+                .admit_edge(caller, id, MappingEvidence::CountedCall, first_ns)
+                .is_err()
+        {
+            return;
+        }
+        if let Some(edge) = self.records.edge_mut(caller, id) {
+            edge.mapping = MappingState::Uncertain;
+            edge.mapping_reason = Some(
+                "no look showed this library in the program; its calls through the hooks did"
+                    .into(),
+            );
+        }
+        self.note_edge_mapping_insert(id, MappingState::Uncertain);
+    }
+
     /// One bound row's publication-time placement (P3): the caller
     /// edge its witness and count take together, from the same committed
     /// state — exactly one edged module, or the rejection the witness
@@ -167,6 +211,7 @@ impl CallerRegistry {
         modules: &[ModuleKey],
         first_ns: u64,
     ) {
+        self.admit_called_edge(caller, modules, first_ns);
         match self.place_bound_row(caller, modules) {
             RowPlacement::Edge { id, .. } => {
                 let edge = self.records.edge_mut(caller, id).expect("edged");
@@ -235,6 +280,9 @@ impl CallerRegistry {
     ) {
         let placed_before = self.witness.placed_before.remove(&pending_id);
         let (mut in_row, mut row) = placed_before.unwrap_or((0, None));
+        if count > 0 {
+            self.admit_called_edge(caller, modules, first_ns);
+        }
         let outcome = match self.place_bound_row(caller, modules) {
             RowPlacement::Edge { key, .. } => {
                 let admitted = self

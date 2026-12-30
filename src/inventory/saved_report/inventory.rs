@@ -470,6 +470,10 @@ fn parse_departed_use(o: &Object<'_>) -> Result<Option<(DepartedUse, DepartedSou
             uncertain: mapping_state.uint("uncertain")?,
             deep_scan: mapping_evidence.uint("deep_scan")?,
             maps_match: mapping_evidence.uint("maps_match")?,
+            counted_call: (mapping_evidence.fields.contains_key("counted_call"))
+                .then(|| mapping_evidence.uint("counted_call"))
+                .transpose()?
+                .unwrap_or(0),
             interruptions: mapping.uint("interruptions")?,
             reasons: mapping.u64_map("reasons")?,
             reasons_overflow: mapping.uint("reasons_overflow")?,
@@ -526,7 +530,7 @@ fn parse_edge(o: &Object<'_>, caller: usize, module: usize) -> Result<Edge> {
         module,
         mapping: Mapping {
             state: m.label("state", &["mapped", "ended", "uncertain"])?,
-            evidence: m.label("evidence", &["deep_scan", "maps_match"])?,
+            evidence: m.label("evidence", &["deep_scan", "maps_match", "counted_call"])?,
             reason: m.text_null("reason")?,
             first_seen_ns: m.uint("first_seen_ns")?,
             last_seen_ns: m.uint("last_seen_ns")?,

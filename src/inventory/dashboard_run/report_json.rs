@@ -214,6 +214,21 @@ pub(in crate::inventory) fn module_json(
     value
 }
 
+/// How the folded rows' mappings were established. `counted_call` is written
+/// only when a row had it.
+fn departed_evidence(
+    departed: &crate::discovery::caller_registry::DepartedUse,
+) -> serde_json::Value {
+    let mut evidence = serde_json::json!({
+        "deep_scan": departed.mapping_deep_scan,
+        "maps_match": departed.mapping_maps_match,
+    });
+    if departed.mapping_counted_call > 0 {
+        evidence["counted_call"] = departed.mapping_counted_call.into();
+    }
+    evidence
+}
+
 /// One module's departed aggregate: per-module truth (one caller's
 /// edges at several modules fold into each, so caller counts may
 /// name one caller twice; budgets count each caller once). Counts
@@ -304,10 +319,7 @@ pub(crate) fn departed_use_json(
                 "ended": departed.mapping_ended,
                 "uncertain": departed.mapping_uncertain,
             },
-            "evidence": {
-                "deep_scan": departed.mapping_deep_scan,
-                "maps_match": departed.mapping_maps_match,
-            },
+            "evidence": departed_evidence(departed),
             "interruptions": departed.mapping_interruptions,
             "first_min_ns": departed.mapping_first_min_ns,
             "last_max_ns": departed.mapping_last_max_ns,

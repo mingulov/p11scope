@@ -146,6 +146,9 @@ pub(crate) enum MappingEvidence {
     /// C1b: the caller's confirmed maps show the pinned object by exact
     /// `(device, inode)`; the caller itself was not decoded.
     MapsMatch,
+    /// No look showed the library in the caller: a counted call of the
+    /// caller's program ran through a hook on the file, so it was mapped then.
+    CountedCall,
     /// A deep scan too, but the kernel has not said yet that the caller maps
     /// this file and not another one with its number.
     Unproven,
@@ -156,6 +159,7 @@ impl MappingEvidence {
         match self {
             Self::DeepScan | Self::Unproven => "deep_scan",
             Self::MapsMatch => "maps_match",
+            Self::CountedCall => "counted_call",
         }
     }
 }

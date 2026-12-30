@@ -223,6 +223,9 @@ impl CallerRegistry {
             MappingEvidence::MapsMatch => {
                 departed.mapping_maps_match = departed.mapping_maps_match.saturating_add(1);
             }
+            MappingEvidence::CountedCall => {
+                departed.mapping_counted_call = departed.mapping_counted_call.saturating_add(1);
+            }
         }
         departed.mapping_interruptions = departed
             .mapping_interruptions

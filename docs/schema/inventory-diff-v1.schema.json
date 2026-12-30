@@ -999,7 +999,8 @@
                       "evidence": {
                         "enum": [
                           "deep_scan",
-                          "maps_match"
+                          "maps_match",
+                          "counted_call"
                         ]
                       },
                       "first_seen_ns": {
@@ -1377,6 +1378,9 @@
                           "mapping": {
                             "type": "object",
                             "properties": {
+                              "counted_call": {
+                                "type": "integer"
+                              },
                               "deep_scan": {
                                 "type": "integer"
                               },
@@ -2930,7 +2934,8 @@
                       "evidence": {
                         "enum": [
                           "deep_scan",
-                          "maps_match"
+                          "maps_match",
+                          "counted_call"
                         ]
                       },
                       "first_seen_ns": {
@@ -3308,6 +3313,9 @@
                           "mapping": {
                             "type": "object",
                             "properties": {
+                              "counted_call": {
+                                "type": "integer"
+                              },
                               "deep_scan": {
                                 "type": "integer"
                               },

@@ -150,6 +150,7 @@ fn departed_nulls(
         mapping_uncertain: 0,
         mapping_deep_scan: 0,
         mapping_maps_match: 1,
+        mapping_counted_call: 0,
         mapping_interruptions: 0,
         mapping_first_min_ns: None,
         mapping_last_max_ns: None,

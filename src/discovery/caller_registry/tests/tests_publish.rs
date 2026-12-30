@@ -320,3 +320,73 @@ pub(super) fn capacity_exhaustion_drops_with_a_gap_never_an_eviction() {
     let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
     assert!(registry.module_id_for(&key).is_some());
 }
+
+/// A program that loads, uses and unloads a library between two looks has no
+/// mapping in any look: its counted calls make the row, and the row says so.
+#[test]
+pub(super) fn a_count_makes_the_row_of_a_library_that_no_look_showed() {
+    let mut registry = registry();
+    let lib = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let other = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let key = lib.key.clone();
+    // Another program holds the library, which is how it got its hooks.
+    registry.note_mapping(CallerId(0), 50, lib, 100);
+    registry.note_mapping(CallerId(1), 51, other, 100);
+    registry.publish();
+
+    registry.note_bound_witness(CallerId(1), vec![key.clone()], 120);
+    registry.note_pending_count(
+        None,
+        7,
+        (CallerId(1), Some(51)),
+        vec![key.clone()],
+        5,
+        120,
+        130,
+        120,
+        0,
+    );
+    registry.publish();
+
+    let id = registry.module_id_for(&key).unwrap();
+    let edge = registry
+        .edge(CallerId(1), id)
+        .expect("the row of its calls");
+    assert_eq!(edge.entry_count, 5);
+    assert_eq!(edge.mapping, MappingState::Uncertain);
+    assert_eq!(edge.mapping_evidence, MappingEvidence::CountedCall);
+    assert!(registry.module(id).unwrap().unbound_use.is_none());
+    assert!(
+        registry.gaps().iter().all(|gap| gap.units.is_none()),
+        "no call is told as refused: {:?}",
+        registry.gaps()
+    );
+}
+
+/// A retired caller gets no new row: its calls stay told in a gap.
+#[test]
+pub(super) fn a_count_makes_no_row_for_a_retired_caller() {
+    let mut registry = registry();
+    let lib = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = lib.key.clone();
+    registry.note_mapping(CallerId(0), 50, lib, 100);
+    registry.retire_caller(CallerId(1), "caller retired".into(), 110);
+    registry.publish();
+
+    registry.note_pending_count(
+        None,
+        7,
+        (CallerId(1), Some(51)),
+        vec![key.clone()],
+        5,
+        105,
+        108,
+        105,
+        0,
+    );
+    registry.publish();
+
+    let id = registry.module_id_for(&key).unwrap();
+    assert!(registry.edge(CallerId(1), id).is_none());
+    assert!(registry.gaps().iter().any(|gap| gap.units == Some(5)));
+}

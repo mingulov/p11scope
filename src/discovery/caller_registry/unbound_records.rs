@@ -375,6 +375,7 @@ pub(crate) struct DepartedUse {
     pub mapping_uncertain: u64,
     pub mapping_deep_scan: u64,
     pub mapping_maps_match: u64,
+    pub mapping_counted_call: u64,
     pub mapping_interruptions: u64,
     pub mapping_first_min_ns: Option<u64>,
     pub mapping_last_max_ns: Option<u64>,

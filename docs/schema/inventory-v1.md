@@ -574,7 +574,11 @@ and never proves an app identity. See the app identity rows of
   `uncertain`, with first/last seen and an interruption count of
   observed mapped→absent→mapped transitions). `mapping.evidence` says
   how the latest mapping observation was established: `deep_scan` (a
-  deep scan of the caller decoded it) or `maps_match` (the caller itself
+  deep scan of the caller decoded it), `counted_call` (no look showed
+  the object in the caller, which had loaded, used and unloaded it
+  between two looks; the row comes from calls its program made through
+  the hooks on the file, its `state` is `uncertain`, and a later look
+  that sees the mapping replaces both) or `maps_match` (the caller itself
   was not decoded: its maps, re-read under a pidfd/start-time pin with
   its exe identity unchanged across the read, show an executable mapping
   of the object's `(device, inode)`, and — because a maps key is not one

@@ -224,6 +224,9 @@ pub(crate) struct DepartedEntries {
     pub pid_exit: u64,
     pub unknown: BTreeMap<String, u64>,
 }
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct DepartedMapping {
     pub mapped: u64,
@@ -231,6 +234,8 @@ pub(crate) struct DepartedMapping {
     pub uncertain: u64,
     pub deep_scan: u64,
     pub maps_match: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub counted_call: u64,
     pub interruptions: u64,
     pub reasons: BTreeMap<String, u64>,
     pub reasons_overflow: u64,

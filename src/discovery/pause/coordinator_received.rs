@@ -1,6 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
-//! split-from: src/discovery/pause/coordinator_service.rs
+//! split-from: src/discovery/pause.rs
 //!
 //! Pause coordinator: the handling of one received record.
 

@@ -73,9 +73,13 @@ pub(super) const LIST_NOT_READ: &str = "calls may be missing: its function list 
 /// the other commands, and a shorter one is not a second list.
 fn list_not_read(object: &crate::inspect_system::CatalogObject) -> bool {
     let mut places: BTreeMap<_, (usize, bool)> = BTreeMap::new();
-    let tables = object.observations.iter().flat_map(|seen| &seen.tables);
-    for table in tables {
-        let read = crate::manifest_input::walk_read_the_table(table.walk);
+    let tables = object.observations.iter().flat_map(|seen| {
+        let judged = |(index, table)| (table, seen.walks.get(index).copied());
+        seen.tables.iter().enumerate().map(judged)
+    });
+    for (table, judged) in tables {
+        let walk = judged.unwrap_or(table.walk);
+        let read = crate::manifest_input::walk_read_the_table(walk);
         let at = (table.version, table.file_offset);
         let best = places.entry(at).or_insert((table.entries.len(), read));
         if table.entries.len() > best.0 {

@@ -140,6 +140,7 @@ pub(super) fn capture_catalog(
                     path: summary.path.to_string(),
                     exports: Vec::new(),
                     tables: Vec::new(),
+                    walks: Vec::new(),
                     interfaces: Vec::new(),
                     double_loaded: false,
                     evidence: crate::inspect_system::ObservationEvidence::DeepScan,

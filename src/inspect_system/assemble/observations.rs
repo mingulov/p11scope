@@ -3,6 +3,7 @@
 //! split-from: src/inspect_system/assemble.rs
 
 use super::*;
+use crate::discovery::scan::published_walk;
 
 pub(in crate::inspect_system) fn observation_of(pid: u32, scanned: &ScannedModule) -> Observation {
     Observation {
@@ -10,9 +11,32 @@ pub(in crate::inspect_system) fn observation_of(pid: u32, scanned: &ScannedModul
         path: scanned.path.clone(),
         exports: scanned.exports.clone(),
         tables: scanned.tables.clone(),
+        walks: Vec::new(),
         interfaces: scanned.interfaces.clone(),
         double_loaded: scanned.double_loaded,
         evidence: ObservationEvidence::DeepScan,
+    }
+}
+
+/// [`observation_of`] with each walk judged by the module's own exports, as
+/// the plan of the hooks judges it.
+pub(in crate::inspect_system) fn judged_observation(
+    pid: u32,
+    module: &ReconciledModule,
+) -> Observation {
+    let scanned = &module.scanned;
+    let exports = crate::discovery::scan::ObjectExports {
+        object: scanned.key,
+        symbols: &module.exports,
+        getter_present: module.getter_present,
+        witness_fault: module.witness_fault,
+    };
+    let walks = (0..scanned.tables.len())
+        .map(|index| published_walk(index, &scanned.tables, &scanned.interfaces, &exports))
+        .collect();
+    Observation {
+        walks,
+        ..observation_of(pid, scanned)
     }
 }
 
@@ -26,6 +50,7 @@ pub(in crate::inspect_system) fn matched_observation(
         path: matched.path.clone(),
         exports: Vec::new(),
         tables: Vec::new(),
+        walks: Vec::new(),
         interfaces: Vec::new(),
         double_loaded: matched.double_loaded,
         evidence: ObservationEvidence::MapsMatch,

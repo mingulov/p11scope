@@ -45,6 +45,7 @@ mod c1b {
             exports: Vec::new(),
             tables: Vec::new(),
             interfaces: Vec::new(),
+            walks: Vec::new(),
             double_loaded: false,
             evidence,
         }

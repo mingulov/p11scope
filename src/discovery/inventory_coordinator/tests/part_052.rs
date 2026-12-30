@@ -438,3 +438,34 @@ fn a_program_that_began_in_an_old_process_after_the_probes_misses_nothing() {
         );
     }
 }
+
+/// SoftHSM labels its 68 functions 3.2. Where the module's exports prove they
+/// are all there is, as the plan of the hooks judges it, no list was missed.
+#[test]
+fn a_list_proven_whole_by_the_exports_is_not_reported_as_not_read() {
+    for (judged, told) in [(Vec::new(), true), (vec!["full"], false)] {
+        let (mut scene, _) = early_calls_scene(STARTED_BEFORE);
+        let mut catalog = capture_catalog(&scene.pins, &[&scene.path], 7, None);
+        let seen = &mut catalog.objects[0].observations[0];
+        seen.tables = vec![crate::discovery::scan::ScannedTable {
+            version: (3, 2),
+            walk: "known_prefix",
+            entries: Vec::new(),
+            null_entries: Vec::new(),
+            unpinned: Vec::new(),
+            address: 0x7000,
+            file_offset: Some(0),
+            live_return: false,
+            manifest_supported: false,
+            extension_impossible: true,
+        }];
+        seen.walks = judged;
+        scene
+            .coordinator
+            .project_catalog(&catalog, &scene.verdicts, 50);
+        scene.coordinator.registry.publish();
+        let gaps = scene.coordinator.registry.gaps();
+        let listed = gaps.iter().any(|gap| gap.reason.contains("function list"));
+        assert_eq!(listed, told, "{gaps:?}");
+    }
+}

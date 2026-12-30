@@ -381,6 +381,7 @@ fn one_object_under_two_paths_is_an_alias() {
         path: "/opt/b.so".into(),
         exports: vec!["C_GetFunctionList".into()],
         tables: vec![table((2, 40), 2)],
+        walks: Vec::new(),
         double_loaded: false,
         interfaces: Vec::new(),
         evidence: ObservationEvidence::DeepScan,

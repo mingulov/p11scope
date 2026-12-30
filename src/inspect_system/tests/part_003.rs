@@ -697,6 +697,7 @@ fn object(
             path: path.into(),
             exports: vec!["C_GetFunctionList".into()],
             tables: vec![table((2, 40), 2)],
+            walks: Vec::new(),
             double_loaded: false,
             evidence: ObservationEvidence::DeepScan,
             interfaces: vec![ScannedInterface {

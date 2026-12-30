@@ -81,6 +81,8 @@ impl CaptureScene {
                 exe: record.exe.clone(),
             });
         let catalog = capture_catalog(&self.pins, paths, pid, generation);
+        // As `apply_catalog` does before it projects.
+        self.coordinator.note_look(now_ns);
         self.coordinator
             .project_catalog(&catalog, &self.verdicts, now_ns);
     }

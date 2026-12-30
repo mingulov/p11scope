@@ -559,6 +559,7 @@ impl Scene {
                         } else {
                             Vec::new()
                         },
+                        walks: Vec::new(),
                         interfaces: if is_joiner && self.joiner_interfaces {
                             vec![Self::provider_interface_for_test()]
                         } else {

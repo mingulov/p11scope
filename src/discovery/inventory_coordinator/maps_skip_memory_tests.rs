@@ -773,6 +773,7 @@ fn seen(pid: u32, table: bool) -> crate::inspect_system::Observation {
         } else {
             Vec::new()
         },
+        walks: Vec::new(),
         interfaces: Vec::new(),
         double_loaded: false,
         evidence: crate::inspect_system::ObservationEvidence::DeepScan,

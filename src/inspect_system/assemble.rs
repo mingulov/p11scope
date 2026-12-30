@@ -17,8 +17,8 @@ pub(in crate::inspect_system) use count_manifests::{
     prepare_count_manifests, reserve_count_manifest_rows,
 };
 pub(in crate::inspect_system) use observations::{
-    build_relationships, empty_explanation, kernel_thread_absence_note, matched_observation,
-    observation_of, split_gaps,
+    build_relationships, empty_explanation, judged_observation, kernel_thread_absence_note,
+    matched_observation, observation_of, split_gaps,
 };
 #[cfg(test)]
 pub(in crate::inspect_system) use sweep::retain_refused_to_unselected;
@@ -128,6 +128,9 @@ pub(crate) struct Observation {
     pub path: String,
     pub exports: Vec<String>,
     pub tables: Vec<crate::discovery::scan::ScannedTable>,
+    /// The walk of each table as the plan of the hooks judges it. Empty when
+    /// nothing proved more than the table itself says.
+    pub walks: Vec<&'static str>,
     pub interfaces: Vec<crate::discovery::scan::ScannedInterface>,
     /// Scan evidence (F7b): this member's mappings of the object show
     /// duplicate executable file-offset coverage (a same-file
@@ -527,7 +530,7 @@ pub(super) fn assemble(
                     note: None,
                     pre_copy_up: false,
                     mappings: vec![(pid, Some(view))],
-                    observations: vec![observation_of(pid, &inputs[index].scanned)],
+                    observations: vec![judged_observation(pid, &inputs[index])],
                     admission: AdmissionRecord::Unresolved {
                         reasons: vec![
                             "pinned identity retired during aggregation; it was not attached"
@@ -574,7 +577,7 @@ pub(super) fn assemble(
             .collect();
         let mut observations: Vec<Observation> = members
             .iter()
-            .map(|&index| observation_of(owners[index].0, &inputs[index].scanned))
+            .map(|&index| judged_observation(owners[index].0, &inputs[index]))
             .collect();
         for (pid, object) in matched.get(&object).into_iter().flatten() {
             mappings.push((*pid, None));

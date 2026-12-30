@@ -532,6 +532,11 @@ impl<'a> Judge<'a> {
             } else {
                 "no look showed the library after the calls"
             };
+            let still = if pair.running {
+                "the program still runs"
+            } else {
+                "the program has ended"
+            };
             let after = if pair.replaced {
                 "the process ran another program after"
             } else {
@@ -543,7 +548,8 @@ impl<'a> Judge<'a> {
                 "the process number was used once"
             };
             let text = format!(
-                "{whose}: made {read} calls, {says}; {looked}, {after}, {number}; {instead}"
+                "{whose}: made {read} calls, {says}; {looked}, {still}, {after}, {number}; \
+                 {instead}"
             );
             faults.push((kind, text));
         }

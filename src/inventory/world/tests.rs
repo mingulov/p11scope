@@ -114,12 +114,14 @@ const KNOWN: [(Kind, &[&str]); 11] = [
     // the row ends a moment too late for them.
     (Kind::WrongVerdict, &["told elsewhere: some"]),
     // The program became another one, or ended, before a look showed the
-    // library in it. The gap has the calls and the process.
+    // library in it. The gap has the calls and the process. A program that
+    // still runs has the row of its calls, also when it unloaded the library.
     (
         Kind::TakenBack,
         &[
             "no look showed the library after the calls",
             "no mapping ties the caller to this module",
+            "the program has ended",
         ],
     ),
 ];

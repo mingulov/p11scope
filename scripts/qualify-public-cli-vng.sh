@@ -30,6 +30,8 @@
 # MODULE, when set, is forwarded to the guest (a provider path under /home or /usr).
 # Rocky legs set P11SCOPE_ALLOW_ROCKY_F1_GAP=1 for the guest qualify run
 # (the F1 carve-out allowance); mainline legs never set it.
+# Every guest qualify run sets P11SCOPE_VNG_GUEST=1: guest-only cells
+# (mounts change in guests, never on hosts) run only with the marker.
 # Exit codes: the guest's qualify exit (0 qualifies, 1 fails, 2 is the
 # documented nonqualifying smoke); 1 when vng itself fails, when the results
 # are missing, or when the minimal-setcap, the nested-call or the shared-image leg fails (such a
@@ -138,7 +140,7 @@ mkdir -p /tmp/qual && chmod 755 /tmp/qual
 # Rocky F1 carve-out (controller ruling fix1): the rocky leg alone
 # files the typed rocky-f1 record for the exact F1 fanotify shape on
 # system/mt-system. Mainline legs (inner.sh below) never set this.
-P11SCOPE_ALLOW_ROCKY_F1_GAP=1 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells 2>&1 | tee \$MNT/qual.log
+P11SCOPE_ALLOW_ROCKY_F1_GAP=1 P11SCOPE_VNG_GUEST=1 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells 2>&1 | tee \$MNT/qual.log
 qual_exit=\${PIPESTATUS[0]}
 echo "qual_exit=\$qual_exit" | tee -a \$MNT/qual.log
 cp -r /tmp/qual/cells \$MNT/cells
@@ -179,7 +181,7 @@ uname -r > $OUT/uname.txt
 # host user and remaps ownership, which p11scope's -o trust and private temp-file
 # identity checks rightly refuse for a root observer. Evidence is copied out after.
 mkdir -p /tmp/qual && chmod 755 /tmp/qual
-${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells > $OUT/qual.log 2>&1
+P11SCOPE_VNG_GUEST=1 ${MODULE:+MODULE=$MODULE }${P11SCOPE_STARTUP_BOUND_S:+P11SCOPE_STARTUP_BOUND_S=$P11SCOPE_STARTUP_BOUND_S }THREADS=4 $REPO/scripts/qualify-public-cli.sh $BIN /tmp/qual/cells > $OUT/qual.log 2>&1
 echo "qual_exit=\$?" >> $OUT/qual.log
 cp -r /tmp/qual/cells $OUT/cells
 # The guest's /usr is an overlay on its own layer, with one more on /usr/lib, and there a

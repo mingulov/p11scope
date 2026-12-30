@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin libnss3 libsofthsm2 opensc p11-kit-modules procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y btrfs-progs gcc jq libcap2-bin libnss3 libsofthsm2 opensc p11-kit-modules procps python3 softhsm2 util-linux
       - name: Enable KVM and install pinned virtme-ng
         if: matrix.kernel != 'host'
         shell: bash
@@ -176,7 +176,7 @@ jobs:
               --require counter-counts-pid --require counter-timestamps-pid \
               --require counter-latency-pid \
               --require counter-prearm-overlay \
-              --require one-file-stays --require one-file-ended \
+              --require one-file-stays --require one-file-ended --require one-file-identity \
               --intermittent-failure counter-counts-system=task/v072-c16 \
               --intermittent-failure counter-timestamps-system=task/v072-c16 \
               --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -320,7 +320,7 @@ jobs:
             python3 -I scripts/ci/judge-rocky-public-cli.py "$out/cells"
           fi
           # Closed-set qualification and proof check uniformly over every
-          # host and guest public CLI run before the full 44-cell gate.
+          # host and guest public CLI run before the full 47-cell gate.
           # Mainline-only declaration (the rocky leg ran the same gate
           # with its declaration inside the rocky judge above).
           if [ "${{ matrix.rocky }}" != true ]; then
@@ -343,7 +343,7 @@ jobs:
             --require counter-counts-pid --require counter-timestamps-pid \
             --require counter-latency-pid \
             --require counter-prearm-overlay \
-            --require one-file-stays --require one-file-ended \
+            --require one-file-stays --require one-file-ended --require one-file-identity \
             --intermittent-failure counter-counts-system=task/v072-c16 \
             --intermittent-failure counter-timestamps-system=task/v072-c16 \
             --intermittent-failure counter-latency-system=task/v072-c16 \
@@ -373,7 +373,7 @@ jobs:
                   "fifo-refused", "inventory-event-stdout",
                   "profile-cgroup", "metrics-cgroup", "trace-cgroup", "inventory-cgroup",
                   "counter-counts-pid", "counter-timestamps-pid", "counter-latency-pid",
-                  "counter-prearm-overlay", "one-file-stays", "one-file-ended",
+                  "counter-prearm-overlay", "one-file-stays", "one-file-ended", "one-file-identity",
                   "counter-counts-system", "counter-timestamps-system", "counter-latency-system",
                   "select-endpoint-pid", "select-endpoint-system",
                   "profile-pid-ia32", "run-ia32", "startup-to-capturing"}

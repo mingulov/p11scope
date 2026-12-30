@@ -2113,6 +2113,132 @@ def keeps_hooked_file(btf):
     return False
 
 
+def one_file_identity_ledger(text, tag):
+    """The one complete ledger of a workload log: (pid, {function: attempts})."""
+    rows = [parse(line[7:]) for line in text.splitlines() if line.startswith("LEDGER ")]
+    require(len(rows) == 1 and rows[0].get("complete") is True, tag + ": no complete ledger")
+    ledger = rows[0]
+    return ledger["pid"], {name: row["attempts"] for name, row in
+                           zip(NAMES, ledger["functions"])}
+
+
+def one_file_identity_function_rows(report):
+    """Per-function loop calls of a profile/run/metrics report."""
+    got = dict.fromkeys(NAMES, 0)
+    for row in report["functions"]:
+        for name in set(row["names"]) & set(NAMES):
+            got[name] += row["calls"]
+    return got
+
+
+def one_file_identity_judge(celldir):
+    """One file under several names and numbers, watched by every command.
+
+    Three shapes share one scene: two overlays over one lower file with a
+    copy-up of new bytes between two programs (the R69 scene), one library
+    in each of two btrfs subvolumes, one library under a bind mount. run,
+    profile and metrics watch each shape alone in its cgroup; trace and
+    inventory watch all shapes at once in one cgroup and attribute by
+    pid/caller. Every ledgered call of the six loop functions must be in
+    the rows. Before Linux 6.8 inventory cannot read the file from before
+    the change any more (KI-63): there it may leave out the pre-change
+    program's calls iff its report names every one it leaves out. Returns
+    what was counted and which rows of the one-file table each shape proves.
+    """
+    top = Path(celldir)
+    facts = parse(read(top / "facts.json"))
+    release = facts["kernel"]
+    old_kernel = tuple(map(int, re.findall(r"\d+", release)[:2])) < (6, 8)
+    detail = []
+    # run, profile and metrics watch one shape each: exact per shape.
+    # Workload logs are `<command>-<shape>.<prog>.wl`, reports `<command>-<shape>.json`.
+    for command in ("run", "profile", "metrics"):
+        for shape in ("s1", "s2", "s3"):
+            want = dict.fromkeys(NAMES, 0)
+            for wl in sorted(top.glob(f"{command}-{shape}.*.wl")):
+                _, attempts = one_file_identity_ledger(read(wl), wl.name)
+                for name in NAMES:
+                    want[name] += attempts[name]
+            require(any(want.values()), f"{command}-{shape}: no ledgered calls")
+            report = parse(read(top / f"{command}-{shape}.json"))
+            got = one_file_identity_function_rows(report)
+            require(got == want, f"{command} {shape}: want {want}, got {got}")
+        detail.append(f"{command} exact on s1/s2/s3")
+    # Trace watches all shapes at once: exact per pid.
+    trace_text = read(top / "trace.txt")
+    trace_ledgers = {}
+    for wl in sorted(top.glob("trace.*.wl")):
+        pid, attempts = one_file_identity_ledger(read(wl), wl.name)
+        trace_ledgers[pid] = attempts
+    total = {name: sum(attempts[name] for attempts in trace_ledgers.values())
+             for name in NAMES}
+    trace_judge(trace_text, total, cell="one-file-identity")
+    per_pid = {}
+    for line in trace_text.splitlines():
+        prefix = TRACE["CALL_PREFIX_RE"].match(line)
+        if prefix is None:
+            continue
+        pid = re.search(r"(?:pid |PID )(\d+)", prefix.group(0))
+        require(pid is not None, f"trace line without a pid: {line[:80]}")
+        call = TRACE["CALL_LINE_RE"].match(prefix.group("body"))
+        if call is None:
+            continue
+        if call.group(1) in NAMES:
+            key = (int(pid.group(1)), call.group(1))
+            per_pid[key] = per_pid.get(key, 0) + 1
+    for pid, attempts in sorted(trace_ledgers.items()):
+        for name in NAMES:
+            require(per_pid.get((pid, name), 0) == attempts[name],
+                    f"trace pid {pid}: {name} want {attempts[name]}, "
+                    f"got {per_pid.get((pid, name), 0)}")
+    detail.append("trace exact per pid")
+    # Inventory watches all shapes at once: exact per caller.
+    inventory = parse(read(top / "inventory.json"))
+    by_id = {row["id"]: row["pid"] for row in inventory["callers"]}
+    seen = {}
+    for edge in inventory["edges"]:
+        pid = by_id[edge["caller"]]
+        seen[pid] = seen.get(pid, 0) + ((edge.get("entries") or {}).get("count") or 0)
+    note = ""
+    for wl in sorted(top.glob("inventory.*.wl")):
+        pid, attempts = one_file_identity_ledger(read(wl), wl.name)
+        loop = sum(attempts.values())
+        count = seen.get(pid, 0)
+        if old_kernel and wl.name == "inventory.a.wl" and count != loop:
+            left_out = sum(int(left) for gap in inventory["gaps"] for left in
+                           re.findall(r"; up to (\d+) calls made after that",
+                                      gap["reason"]))
+            require(left_out > 0 and count + left_out == loop,
+                    f"inventory pid {pid}: want {loop}, got {count}, "
+                    f"gaps name {left_out}")
+            note = (f"; {count} for the pre-change program: up to Linux 6.7 inventory "
+                    f"cannot read that file after the change (KI-63), and its report "
+                    f"names the {left_out} calls it left out")
+        else:
+            require(loop == count, f"inventory pid {pid}: want {loop}, got {count}")
+    detail.append("inventory exact per caller" + note)
+    # Which table rows each shape proves, from the recorded facts.
+    rows = ["two_overlays_one_lower", "copy_up_of_first"]
+    rows.append("overlay_pre68" if old_kernel else "overlay_post68_agree")
+    xino = facts.get("s1_xino", "")
+    if "xino=on" in xino:
+        rows.append("xino_on_composed_numbers")
+    elif "xino=off" in xino:
+        rows.append("xino_off_same_numbers")
+    else:
+        detail.append(f"s1 xino facts: {xino or 'not shown'} (no xino row claimed)")
+    if facts["s2_ino_equal"]:
+        rows.append("btrfs_same_ino_two_subvols")
+    if facts["s2_stat_maps_differ"]:
+        rows.append("btrfs_stat_maps_split")
+    if not facts["s2_ino_equal"] and not facts["s2_stat_maps_differ"]:
+        detail.append("s2: inos differ and stat agrees with maps (no stat/maps row claimed)")
+    require(facts["s3_same_file"], "bind shape is not one file under two mounts")
+    require(facts["s3_ids_differ"], "bind shape mounts share one mount id")
+    rows.append("bind_mount_two_mount_ids")
+    return "; ".join(detail) + "; proves " + ", ".join(rows)
+
+
 def one_file_judge(scene, profile, inventory, old, new, release):
     """A container touched its library while both commands watched. Returns what
     they counted; every call of the loops must be in both reports. Before Linux
@@ -2167,6 +2293,14 @@ def main(argv=None):
         try:
             print(one_file_judge(scene, parse(read(Path(profile))), parse(read(Path(inventory))),
                                  read(Path(old)), read(Path(new)), os.uname().release))
+        except (EvidenceError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
+            print(f"{type(error).__name__}: {error}")
+            return 1
+        return 0
+    if argv is None and sys.argv[1:2] == ["one-file-identity"]:
+        (celldir,) = sys.argv[2:]
+        try:
+            print(one_file_identity_judge(celldir))
         except (EvidenceError, OSError, ValueError, TypeError, KeyError, IndexError) as error:
             print(f"{type(error).__name__}: {error}")
             return 1

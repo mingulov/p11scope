@@ -40,7 +40,7 @@ RECORDS=$HERE/qualify_records.py
 [ -f "$HERE/runner_inputs.py" ] && [ -r "$HERE/runner_inputs.py" ] || { echo "qualify-public-cli.sh: required input missing: $HERE/runner_inputs.py" >&2; exit 64; }
 python3 -I "$HERE/runner_inputs.py" check "$HERE/.." scripts/qualify-public-cli.sh run || exit 64
 if [ "${1:-}" = "--list-cells" ] && [ $# = 1 ]; then
-  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+  printf '%s\n' doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended one-file-identity counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
   exit 0
 fi
 CONTROL=0
@@ -63,8 +63,8 @@ fi
 # shellcheck disable=SC2086
 for _cell in ${P11SCOPE_PUBLIC_CLI_CELLS:-}; do
   case $_cell in
-    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-prearm-overlay|one-file-stays|one-file-ended|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
-    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-prearm-overlay one-file-stays one-file-ended counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
+    profile-pid|metrics-pid|trace-pid|mt-exact|system|mt-metrics|mt-errors|mt-shared|mt-churn|mt-trace|mt-system|mt-system-metrics|mt-system-trace|metrics-shortlived-scope|counter-prearm-overlay|one-file-stays|one-file-ended|one-file-identity|counter-latency-mt|inventory-mt-pid|inventory-mt-system|inventory-provider-info-pid) ;;
+    *) echo "unsupported subset cell: $_cell (supported: profile-pid metrics-pid trace-pid mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace mt-system mt-system-metrics mt-system-trace metrics-shortlived-scope counter-prearm-overlay one-file-stays one-file-ended one-file-identity counter-latency-mt inventory-mt-pid inventory-mt-system inventory-provider-info-pid)" >&2; exit 64 ;;
   esac
 done
 unset _cell
@@ -744,6 +744,312 @@ one_file_cell() {
     || { result "$cell" 0 "$detail$note" failed; return 1; }
   result "$cell" 1 "$detail$note"
 }
+# one_file_identity_cell: one file under several names and numbers, watched
+# by every command. Three shapes share one scene: two overlays over one
+# lower file with a copy-up of new bytes between two programs (the R69
+# scene), one library in each of two btrfs subvolumes, one library under a
+# bind mount. run watches each shape's programs alone; profile and metrics
+# watch each shape alone in its cgroup (one paired run per shape); trace
+# and inventory watch all shapes at once in one cgroup and attribute by
+# pid/caller. Every ledgered call must be in the rows. Guest-only: the
+# scene mounts overlays, btrfs and binds, which never happens on a host.
+one_file_identity_cell() {
+  local cell=one-file-identity
+  if [ "${P11SCOPE_VNG_GUEST:-0}" != 1 ]; then
+    result "$cell" 1 'guest-only: no mounts changed on hosts; the guest legs prove it'
+    return 0
+  fi
+  if ! command -v mkfs.btrfs >/dev/null 2>&1; then
+    result "$cell" 1 'no btrfs in this guest: the cell needs its btrfs shape; the mainline legs prove every shape'
+    return 0
+  fi
+  local top=$OUT/$cell.d
+  local CG=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$
+  local S1=$top/s1 S2=$top/btrfs S3=$top/bind
+  local detail=''
+  rm -rf -- "$top" || { result "$cell" 0 'setup cleanup failed' failed; return 1; }
+  mkdir -p -- "$top" || { result "$cell" 0 'setup mkdir failed' failed; return 1; }
+  mount -t tmpfs -o mode=755 tmpfs "$top" || { result "$cell" 0 'tmpfs setup failed' failed; return 1; }
+  OVERLAY=$top
+  mkdir "$CG" || { result "$cell" 0 "cgroup mkdir failed $CG" failed; return 1; }
+  CGROUPS+=("$CG")
+  # Static shapes once: btrfs with two subvolumes, one bind mount.
+  truncate -s 256M "$top/btrfs.img" \
+    && mkfs.btrfs -f -q -L p11s1 "$top/btrfs.img" \
+    && mkdir "$S2" && mount -o loop "$top/btrfs.img" "$S2" \
+    || { result "$cell" 0 'btrfs setup failed' failed; return 1; }
+  python3 -I - "$S2" <<'PY' || { result "$cell" 0 'btrfs subvolumes failed' failed; return 1; }
+import fcntl, os, struct, sys
+nr = (1 << 30) | (4048 << 16) | (0x94 << 8) | 14
+fd = os.open(sys.argv[1], os.O_DIRECTORY)
+try:
+    for name in (b"s1", b"s2"):
+        fcntl.ioctl(fd, nr, struct.pack("q4040s", 0, name))
+finally:
+    os.close(fd)
+PY
+  cp -- "$MODULE" "$S2/s1/lib.so" && cp -- "$MODULE" "$S2/s2/lib.so" \
+    && chmod 755 "$S2/s1/lib.so" "$S2/s2/lib.so" \
+    || { result "$cell" 0 'btrfs library setup failed' failed; return 1; }
+  mkdir -p "$S3/src" "$S3/dst" && cp -- "$MODULE" "$S3/src/lib.so" \
+    && chmod 755 "$S3/src/lib.so" && mount --bind "$S3/src" "$S3/dst" \
+    || { result "$cell" 0 'bind setup failed' failed; return 1; }
+  # The changed bytes for the copy-up: the same library with one added
+  # byte, so its digest differs while its tables still parse.
+  mkdir -p "$S1/low" && cp -- "$MODULE" "$S1/low/lib.so" \
+    && cp -- "$MODULE" "$S1/v2.so" && printf '\n' >> "$S1/v2.so" \
+    && chmod 755 "$S1/low/lib.so" \
+    || { result "$cell" 0 'overlay lower setup failed' failed; return 1; }
+  # Fresh two views over the one lower file; records the mount options.
+  ofi_overlays() {
+    umount -l -- "$S1/ma" 2>/dev/null || true
+    umount -l -- "$S1/mb" 2>/dev/null || true
+    rm -rf -- "$S1/ua" "$S1/wa" "$S1/ub" "$S1/wb"
+    # No chmod on the merged files: that would copy them up before the
+    # scene starts. The lower file's mode already lets readers in.
+    mkdir -p -- "$S1/ua" "$S1/wa" "$S1/ub" "$S1/wb" "$S1/ma" "$S1/mb" \
+      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$S1/ua,workdir=$S1/wa" overlay "$S1/ma" \
+      && mount -t overlay -o "lowerdir=$S1/low,upperdir=$S1/ub,workdir=$S1/wb" overlay "$S1/mb" || return 1
+    S1_XINO=$(awk -v m="$S1/ma" '$5==m{print $NF}' /proc/self/mountinfo | head -1)
+  }
+  # ofi_start NAME LIB ITERS SLEEP_US GATE WL: in the cgroup, waits at its gate.
+  ofi_start() {
+    rm -f -- "$6" "$5" || return 1
+    ( echo "$BASHPID" > "$CG/cgroup.procs" && asuser "$GATED" "$2" "$3" "$4" "$5" ) > "$6" 2>&1 & STARTED=$!
+    register "$STARTED" && waitfor "$6" "^READY pid=$STARTED$" "$STARTED" "$READY_TICKS"
+  }
+  # ofi_end: ends started programs after their ledgers, so the next
+  # run's observer never sees them. A program that died early already
+  # failed its ledger wait above.
+  ofi_end() {
+    local pid
+    for pid in "$@"; do
+      if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid"; fi
+    done
+  }
+  # ofi_run SHAPE: run watches the shape's programs alone (gate '-' runs free).
+  ofi_run() {
+    local shape=$1 out pp rc1=125
+    out=$(product_output "$cell.run-$shape.json")
+    rm -f -- "$out" "$top/run-$shape."*.wl "$cell.run-$shape.stdout" "$cell.run-$shape.stderr"
+    # The children write their own logs (whatever user they run as).
+    case $shape in
+      s1) : > "$top/run-s1.a.wl"; : > "$top/run-s1.b.wl"
+        chmod 666 "$top/run-s1.a.wl" "$top/run-s1.b.wl" || return 1
+        ;;
+      s2) : > "$top/run-s2.c.wl"; : > "$top/run-s2.e.wl"
+        chmod 666 "$top/run-s2.c.wl" "$top/run-s2.e.wl" || return 1
+        ;;
+      s3) : > "$top/run-s3.d.wl"; : > "$top/run-s3.f.wl"
+        chmod 666 "$top/run-s3.d.wl" "$top/run-s3.f.wl" || return 1
+        ;;
+    esac
+    case $shape in
+      s1) ofi_overlays || return 1
+        rm -f -- "$top/run-s1.ga" "$top/run-s1.gb" || return 1
+        printf '%s\n' '#!/bin/sh' \
+          "\"$GATED\" \"\$1/s1/ma/lib.so\" 12 200000 \"\$1/run-s1.ga\" > \"\$1/run-s1.a.wl\" 2>&1 &" \
+          "\"$GATED\" \"\$1/s1/mb/lib.so\" 10 200000 \"\$1/run-s1.gb\" > \"\$1/run-s1.b.wl\" 2>&1 &" \
+          'wait' > "$top/run-s1.sh" || return 1
+        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s1.sh" "$top" \
+          > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
+        waitfor "$top/run-s1.a.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$top/run-s1.b.wl" '^READY ' "$pp" "$READY_TICKS" || return 1
+        waitfor "$cell.run-$shape.stderr" 'p11scope: capturing:' "$pp" "$READY_TICKS" || return 1
+        touch "$top/run-s1.ga" "$top/run-s1.gb"
+        sleep 1
+        cp -- "$S1/v2.so" "$S1/ma/lib.so" || return 1
+        local pa pb
+        pa=$(sed -n 's/^READY pid=//p' "$top/run-s1.a.wl" | head -1)
+        pb=$(sed -n 's/^READY pid=//p' "$top/run-s1.b.wl" | head -1)
+        [ -n "$pa" ] && [ -n "$pb" ] || return 1
+        register "$pa" && register "$pb" || return 1
+        waitfor "$top/run-s1.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/run-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        terminate "$pa" && terminate "$pb" || return 1
+        ;;
+      s2) printf '%s\n' '#!/bin/sh' \
+          "\"$GATED\" \"$S2/s1/lib.so\" 12 5000 - > \"$top/run-s2.c.wl\" 2>&1 &" \
+          "\"$GATED\" \"$S2/s2/lib.so\" 12 5000 - > \"$top/run-s2.e.wl\" 2>&1 &" \
+          'wait' > "$top/run-s2.sh" || return 1
+        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s2.sh" \
+          > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
+        ;;
+      s3) printf '%s\n' '#!/bin/sh' \
+          "\"$GATED\" \"$S3/dst/lib.so\" 12 5000 - > \"$top/run-s3.d.wl\" 2>&1 &" \
+          "\"$GATED\" \"$S3/src/lib.so\" 12 5000 - > \"$top/run-s3.f.wl\" 2>&1 &" \
+          'wait' > "$top/run-s3.sh" || return 1
+        SUDO_UID=$RUNUID SUDO_GID=$RUNGID "$P" run -o "$out" -- sh "$top/run-s3.sh" \
+          > "$cell.run-$shape.stdout" 2> "$cell.run-$shape.stderr" & pp=$!; register "$pp" || true
+        ;;
+    esac
+    if finish "$pp" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
+    [ "$rc1" = 0 ] || return 1
+    publish_output "$cell.run-$shape.json" || return 1
+  }
+  # ofi_pm SHAPE DUR: profile and metrics watch one shape in its cgroup.
+  ofi_pm() {
+    local shape=$1 dur=$2 prof='' met='' rc1=125 rc2=125
+    local pout mout
+    pout=$(product_output "$cell.profile-$shape.json"); mout=$(product_output "$cell.metrics-$shape.json")
+    rm -f -- "$pout" "$mout" "$top/pm-$shape."*.wl "$cell.pm-$shape."*.stdout "$cell.pm-$shape."*.stderr
+    local pa='' pb=''
+    case $shape in
+      s1) ofi_overlays || return 1
+        ofi_start s1a "$S1/ma/lib.so" 12 200000 "$top/pm-s1.ga" "$top/pm-s1.a.wl" || return 1; pa=$STARTED
+        ofi_start s1b "$S1/mb/lib.so" 10 200000 "$top/pm-s1.gb" "$top/pm-s1.b.wl" || return 1; pb=$STARTED
+        ;;
+      s2) ofi_start s2c "$S2/s1/lib.so" 12 5000 "$top/pm-s2.gc" "$top/pm-s2.c.wl" || return 1; pa=$STARTED
+        ofi_start s2e "$S2/s2/lib.so" 12 5000 "$top/pm-s2.ge" "$top/pm-s2.e.wl" || return 1; pb=$STARTED
+        ;;
+      s3) ofi_start s3d "$S3/dst/lib.so" 12 5000 "$top/pm-s3.gd" "$top/pm-s3.d.wl" || return 1; pa=$STARTED
+        ofi_start s3f "$S3/src/lib.so" 12 5000 "$top/pm-s3.gf" "$top/pm-s3.f.wl" || return 1; pb=$STARTED
+        ;;
+    esac
+    ( exec "$P" profile --cgroup "$CG" --duration "$dur" -o "$pout" ) \
+      > "$cell.pm-$shape.profile.stdout" 2> "$cell.pm-$shape.profile.stderr" & prof=$!; register "$prof" || true
+    ( exec "$P" profile --mode metrics --cgroup "$CG" --duration "$dur" -o "$mout" ) \
+      > "$cell.pm-$shape.metrics.stdout" 2> "$cell.pm-$shape.metrics.stderr" & met=$!; register "$met" || true
+    observer_gate profile "$cell.pm-$shape.profile.stderr" "$prof" || return 1
+    observer_gate metrics "$cell.pm-$shape.metrics.stderr" "$met" || return 1
+    case $shape in
+      s1) touch "$top/pm-s1.ga" "$top/pm-s1.gb"; sleep 1; cp -- "$S1/v2.so" "$S1/ma/lib.so" || return 1
+        waitfor "$top/pm-s1.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/pm-s1.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ;;
+      s2) touch "$top/pm-s2.gc" "$top/pm-s2.ge"
+        waitfor "$top/pm-s2.c.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/pm-s2.e.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ;;
+      s3) touch "$top/pm-s3.gd" "$top/pm-s3.gf"
+        waitfor "$top/pm-s3.d.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 || return 1
+        waitfor "$top/pm-s3.f.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
+        ;;
+    esac
+    ofi_end "$pa" ${pb:+$pb}
+    if finish "$prof" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
+    if finish "$met" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
+    [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || return 1
+    publish_output "$cell.profile-$shape.json" && publish_output "$cell.metrics-$shape.json" || return 1
+  }
+  # The three shapes alone, then all shapes at once.
+  ofi_run s1 || { result "$cell" 0 'run s1 failed' failed; return 1; }
+  ofi_run s2 || { result "$cell" 0 'run s2 failed' failed; return 1; }
+  ofi_run s3 || { result "$cell" 0 'run s3 failed' failed; return 1; }
+  ofi_pm s1 8 || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
+  ofi_pm s2 6 || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
+  ofi_pm s3 6 || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
+  # Shared trace+inventory over all shapes in the one cgroup.
+  ofi_overlays || { result "$cell" 0 'shared overlay setup failed' failed; return 1; }
+  local tout iout
+  tout=$(product_output "$cell.trace.txt"); iout=$(product_output "$cell.inventory.json")
+  rm -f -- "$tout" "$iout" "$top/trace."*.wl "$top/inventory."*.wl \
+    "$cell.trace.stdout" "$cell.trace.stderr" "$cell.inventory.stdout" "$cell.inventory.stderr"
+  local pa='' pb='' pc='' pd='' pe='' pf='' tr='' iv='' rc1=125 rc2=125
+  ofi_start all-a "$S1/ma/lib.so" 12 200000 "$top/all.ga" "$top/trace.a.wl" \
+    || { result "$cell" 0 'shared prog a failed' failed; return 1; }; pa=$STARTED
+  ofi_start all-b "$S1/mb/lib.so" 10 200000 "$top/all.gb" "$top/trace.b.wl" \
+    || { result "$cell" 0 'shared prog b failed' failed; return 1; }; pb=$STARTED
+  ofi_start all-c "$S2/s1/lib.so" 12 5000 "$top/all.gc" "$top/trace.c.wl" \
+    || { result "$cell" 0 'shared prog c failed' failed; return 1; }; pc=$STARTED
+  ofi_start all-e "$S2/s2/lib.so" 12 5000 "$top/all.ge" "$top/trace.e.wl" \
+    || { result "$cell" 0 'shared prog e failed' failed; return 1; }; pe=$STARTED
+  ofi_start all-d "$S3/dst/lib.so" 12 5000 "$top/all.gd" "$top/trace.d.wl" \
+    || { result "$cell" 0 'shared prog d failed' failed; return 1; }; pd=$STARTED
+  ofi_start all-f "$S3/src/lib.so" 12 5000 "$top/all.gf" "$top/trace.f.wl" \
+    || { result "$cell" 0 'shared prog f failed' failed; return 1; }; pf=$STARTED
+  ( exec "$P" trace --cgroup "$CG" --duration 10 -o "$tout" ) \
+    > "$cell.trace.stdout" 2> "$cell.trace.stderr" & tr=$!; register "$tr" || true
+  ( exec "$P" inventory --cgroup "$CG" --duration 10 -o "$iout" ) \
+    > "$cell.inventory.stdout" 2> "$cell.inventory.stderr" & iv=$!; register "$iv" || true
+  observer_gate trace "$cell.trace.stderr" "$tr" || { result "$cell" 0 'trace not ready' failed; return 1; }
+  observer_gate inventory "$cell.inventory.stderr" "$iv" || { result "$cell" 0 'inventory not ready' failed; return 1; }
+  touch "$top/all.ga" "$top/all.gb" "$top/all.gc" "$top/all.ge" "$top/all.gd" "$top/all.gf"
+  sleep 1; cp -- "$S1/v2.so" "$S1/ma/lib.so" || { result "$cell" 0 'shared copy-up failed' failed; return 1; }
+  waitfor "$top/trace.a.wl" '^LEDGER ' "$pa" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger a missing' failed; return 1; }
+  waitfor "$top/trace.b.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger b missing' failed; return 1; }
+  waitfor "$top/trace.c.wl" '^LEDGER ' "$pc" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger c missing' failed; return 1; }
+  waitfor "$top/trace.e.wl" '^LEDGER ' "$pe" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger e missing' failed; return 1; }
+  waitfor "$top/trace.d.wl" '^LEDGER ' "$pd" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger d missing' failed; return 1; }
+  waitfor "$top/trace.f.wl" '^LEDGER ' "$pf" "$LEDGER_TICKS" 1 \
+    || { result "$cell" 0 'shared ledger f missing' failed; return 1; }
+  ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf"
+  if finish "$tr" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
+  if finish "$iv" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
+  [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || { result "$cell" 0 "shared observers rc=$rc1/$rc2" failed; return 1; }
+  publish_output "$cell.trace.txt" && publish_output "$cell.inventory.json" || { result "$cell" 0 'shared output copy failed' failed; return 1; }
+  # Both paired observers watched the same calls: each report judges the same logs.
+  for shape in s1 s2 s3; do
+    for prog in "$top/pm-$shape."*.wl; do
+      base=${prog##*/pm-}
+      cp -- "$prog" "$top/profile-$base" && cp -- "$prog" "$top/metrics-$base" || { result "$cell" 0 'ledger copy failed' failed; return 1; }
+    done
+  done
+  for prog in a b c e d f; do
+    cp -- "$top/trace.$prog.wl" "$top/inventory.$prog.wl" || { result "$cell" 0 'ledger copy failed' failed; return 1; }
+  done
+  # Judged copies beside the logs, and the recorded scene facts.
+  for report in run-s1 run-s2 run-s3 profile-s1 profile-s2 profile-s3 metrics-s1 metrics-s2 metrics-s3; do
+    cp -- "$OUT/$cell.$report.json" "$top/$report.json" || { result "$cell" 0 'report copy failed' failed; return 1; }
+  done
+  cp -- "$OUT/$cell.trace.txt" "$top/trace.txt" && cp -- "$OUT/$cell.inventory.json" "$top/inventory.json" \
+    || { result "$cell" 0 'report copy failed' failed; return 1; }
+  S1_MA=$S1/ma/lib.so S1_MB=$S1/mb/lib.so S1_LOW=$S1/low/lib.so S1_XINO=${S1_XINO:-} \
+    S2_A=$S2/s1/lib.so S2_B=$S2/s2/lib.so S3_SRC=$S3/src/lib.so S3_DST=$S3/dst/lib.so \
+    TOP=$top \
+    python3 -I - "$top" <<'PY' || { result "$cell" 0 'facts failed' failed; return 1; }
+import json, os, sys
+top = sys.argv[1]
+def stat(path):
+    s = os.stat(path)
+    return {"dev": [os.major(s.st_dev), os.minor(s.st_dev)], "ino": s.st_ino}
+def mounts():
+    out = {}
+    for line in open("/proc/self/mountinfo"):
+        f = line.split()
+        out[f[4]] = {"id": f[0], "dev": f[2], "opts": f[-1]}
+    return out
+def targets(wl):
+    maps = {}
+    for line in open(wl):
+        if line.startswith("TARGET "):
+            row = json.loads(line[7:])
+            maps[row["name"]] = {"dev": row["dev"], "ino": row["ino"]}
+    return maps
+mi = mounts()
+s2a, s2b = stat(os.environ["S2_A"]), stat(os.environ["S2_B"])
+c_maps = targets(os.path.join(top, "trace.c.wl"))
+if not c_maps:
+    sys.exit("no TARGET maps evidence for the btrfs program")
+c_maps_dev = next(iter(c_maps.values()))["dev"]
+s3_src, s3_dst = stat(os.environ["S3_SRC"]), stat(os.environ["S3_DST"])
+s3_src_id = mi.get(os.environ["TOP"], {}).get("id")
+s3_dst_id = mi.get(os.path.dirname(os.environ["S3_DST"]), {}).get("id")
+facts = {
+    "kernel": os.uname().release,
+    "s1_xino": os.environ.get("S1_XINO", ""),
+    "s1_lower": stat(os.environ["S1_LOW"]),
+    "s1_ma": stat(os.environ["S1_MA"]),
+    "s1_mb": stat(os.environ["S1_MB"]),
+    "s2_ino_equal": s2a["ino"] == s2b["ino"],
+    "s2_stat_maps_differ": s2a["dev"] != c_maps_dev,
+    "s2_files": [s2a, s2b],
+    "s3_same_file": s3_src == s3_dst,
+    "s3_ids_differ": s3_src_id is not None and s3_dst_id is not None and s3_src_id != s3_dst_id,
+    "s3_ids": [s3_src_id, s3_dst_id],
+}
+json.dump(facts, open(os.path.join(top, "facts.json"), "w"), indent=1)
+PY
+  rmdir "$CG" 2>/dev/null || true
+  detail=$(python3 -I "$ORACLE" one-file-identity "$top" 2>&1) \
+    || { result "$cell" 0 "$detail" failed; return 1; }
+  result "$cell" 1 "$detail"
+}
 # P11SCOPE_QUALIFY_VERBOSE=1 runs this capture with -v, so system.stderr
 # names why a learned provider file was not examined.
 system_cell() {
@@ -1266,6 +1572,7 @@ if [ -n "${P11SCOPE_PUBLIC_CLI_CELLS:-}" ]; then
       counter-prearm-overlay) counter_prearm_overlay_cell ;;
       one-file-stays) one_file_cell stays ;;
       one-file-ended) one_file_cell ended ;;
+      one-file-identity) one_file_identity_cell ;;
       inventory-mt-pid) MT_MIXED_HOLD=1 gated inventory-mt-pid pid "$MTM" inventory --pid @PID@ --capture native --duration 120 --event-log "$OUT/inventory-mt-pid.eventlog.jsonl" -o "$OUT/inventory-mt-pid.json" ;;
       inventory-mt-system) MT_MIXED_HOLD=1 gated inventory-mt-system system "$MTF" inventory --system --module "$MODULE" --capture native --duration 120 --event-log "$OUT/inventory-mt-system.eventlog.jsonl" -o "$OUT/inventory-mt-system.json" ;;
       inventory-provider-info-pid) gated inventory-provider-info-pid pid "$PINFO" inventory --pid @PID@ --capture native --provider-info --duration 120 --event-log "$OUT/inventory-provider-info-pid.eventlog.jsonl" -o "$OUT/inventory-provider-info-pid.json" ;;
@@ -1394,6 +1701,7 @@ counter_cell counter-latency-pid pid "$GATED" profile --mode metrics --counter-m
 counter_prearm_overlay_cell
 one_file_cell stays
 one_file_cell ended
+one_file_identity_cell
 counter_cell counter-counts-system system "$GATED" profile --mode metrics --counter-mode counts --system --module "$MODULE" --duration 25 -o "$OUT/counter-counts-system.json"
 counter_cell counter-timestamps-system system "$GATED" profile --mode metrics --counter-mode timestamps --system --module "$MODULE" --duration 25 -o "$OUT/counter-timestamps-system.json"
 counter_cell counter-latency-system system "$GATED" profile --mode metrics --counter-mode latency --system --module "$MODULE" --duration 25 -o "$OUT/counter-latency-system.json"
@@ -1459,5 +1767,5 @@ startup_cell() {
   result "$cell" 1 "$detail"
 }
 startup_cell
-summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
+summary doctor profile-pid names-pid verdict-pid metrics-pid trace-pid run-short run-cover run-prearm parent-chain mt-exact system mt-metrics mt-errors mt-shared mt-churn mt-trace counter-latency-mt mt-system mt-system-metrics metrics-shortlived-scope inventory-mt-pid inventory-mt-system inventory-provider-info-pid sigint second-sigint fifo-refused inventory-event-stdout profile-cgroup metrics-cgroup trace-cgroup inventory-cgroup counter-counts-pid counter-timestamps-pid counter-latency-pid counter-prearm-overlay one-file-stays one-file-ended one-file-identity counter-counts-system counter-timestamps-system counter-latency-system select-endpoint-pid select-endpoint-system profile-pid-ia32 run-ia32 startup-to-capturing
 exit $?

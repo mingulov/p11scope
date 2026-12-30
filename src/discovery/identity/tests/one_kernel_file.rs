@@ -784,3 +784,32 @@
         assert_eq!(entry(&one).sameness(&entry(&two)), Sameness::CannotTell);
         assert_eq!(fold_same_kernel_files(&mut PinnedObjects::empty()).1.len(), 1);
     }
+
+    /// Two pin sets see one file through two containers in opposite orders,
+    /// each folded without the other (separate threads, as passes whose
+    /// earlier names did not survive): the file still gets one identity.
+    /// Two identities would file two modules, two records and two rows for
+    /// one file at every join below.
+    #[test]
+    fn two_sets_with_opposite_first_sights_mint_one_identity() {
+        fn fold(order: [ObjectKey; 2]) -> KernelFileIdentity {
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut pinned = two_real_files(&dir, order);
+                    let (folded, rows) = fold_same_kernel_files(&mut pinned);
+                    assert_eq!((folded, rows.len(), pinned.pinned().count()), (1, 0, 1));
+                    pinned.identity(pinned.pinned().next().unwrap().id).unwrap()
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        }
+        let (a, b) = (overlay(102), overlay(104));
+        assert_eq!(
+            fold([a, b]),
+            fold([b, a]),
+            "the order of first sight must not mint two identities"
+        );
+    }

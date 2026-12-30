@@ -742,6 +742,39 @@ fn prearm_used_modules_fails_closed_on_unattributable() {
     assert!(prearm_report_owners(&prearm_test_report(None, 4, 0, 0), &plan, &pins).is_empty());
 }
 
+/// An ownerless report recorded under one pass's identity resolves against
+/// a plan lowered from another pass that saw the same file through two
+/// containers in the opposite order: two identities would leave the use
+/// unattributed and mark every module used.
+#[test]
+fn ownerless_report_resolves_across_opposite_first_sights() {
+    use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
+    use crate::discovery::identity::test_fixture::folded_two_views_in_order;
+    use crate::discovery::inventory_attach_set::tests as fx;
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    let dir = tempfile::tempdir().unwrap();
+    let lib = fx::provider(&dir, "lib.so", "provider-bytes");
+    let budget = crate::capacity::InventoryBudget::new(4096, 4096 * 8).unwrap();
+    let policy = crate::plan::AdmissionPolicy::Inventory(budget);
+    let earlier = folded_two_views_in_order(&lib, [102, 104], "sha-a");
+    let identity = earlier
+        .identity(earlier.pinned().next().unwrap().id)
+        .unwrap();
+    let later = folded_two_views_in_order(&lib, [104, 102], "sha-a");
+    let plan = fx::lower(&[fx::module(&later, &lib, &fx::offsets(2))], &later, policy);
+    let mut report = prearm_test_report(None, 5, 0, 0);
+    report.target_object = Some(crate::plan::TargetObject {
+        dev: (0, 0),
+        ino: 0,
+        identity,
+        sha256: Some("sha-a".into()),
+    });
+    assert_eq!(
+        prearm_report_owners(&report, &plan, &later),
+        BTreeSet::from([plan.modules[0].id]),
+    );
+}
+
 #[test]
 fn prearm_terminal_freezes_watches_at_stop_not_publication() {
     use crate::attach::BackendSelection;

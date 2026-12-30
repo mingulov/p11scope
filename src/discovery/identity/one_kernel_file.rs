@@ -541,16 +541,19 @@ impl Entry {
     }
 }
 
-/// The one identity of one kernel file, fixed from the first sight to the
+/// The one identity of one kernel file, fixed from its first sight to the
 /// end of the recording: the mount-resolved mapping and stat device the
 /// object went by when it was first seen. Every name of the file shares
-/// it. Only which file the first sight names says which file it is —
-/// never its size or ctime, so a touched file keeps its identity and a
-/// changed one is told apart by its digest, not by a new identity. Like device-plus-inode
+/// it. A group of views the kernel joins all at once, with none known
+/// before, mints the least of them, so two sets that saw the same views
+/// in different orders still mint one identity. Only which file the kept
+/// sight names says which file it is — never its size or ctime, so a
+/// touched file keeps its identity and a changed one is told apart by its
+/// digest, not by a new identity. Like device-plus-inode
 /// before it, a number used again for another file after a delete reads
 /// as the same identity; the digest and the pin-change watch tell the
 /// swap apart, exactly as they did for numbers. Only
-/// this module mints it, from the first-seen triple it keeps; the content
+/// this module mints it, from the kept triple it remembers; the content
 /// stays private so no other place can rebuild it from numbers or take it
 /// apart. Numbers render for showing only.
 ///
@@ -565,9 +568,9 @@ impl Entry {
 /// use p11scope::discovery::identity::KernelFileIdentity;
 /// let _ = KernelFileIdentity::from_numbers(0, 35, 45598);
 /// ```
-/// What the identity keeps of the first sight: the mount-resolved device
+/// What the identity keeps of the kept sight: the mount-resolved device
 /// and inode it renders, plus the stat device that tells same-numbered
-/// files on different mounts apart. No mount id (first-sight mount varies
+/// files on different mounts apart. No mount id (the kept mount varies
 /// across sets), no size or ctime (a touched file keeps its identity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct KnownFile {
@@ -974,6 +977,26 @@ impl Seen {
     }
 }
 
+/// The member of `rep`'s group (`first[i] == rep`) with the least own
+/// identity (then pin): the deterministic keeper for a group no known
+/// file belongs to. It compares what the identity keeps — mount-resolved
+/// device and inode plus held device, never the mount id — so the same
+/// views mint the same identity in every order. All members are fresh
+/// here; the fallback is today's keeper.
+fn least_view(files: &[Candidate], first: &[usize], rep: usize, pinned: &PinnedObjects) -> usize {
+    let own = |at: usize| {
+        files[at].new.map(|id| {
+            let entry = &pinned.by_id[&id];
+            let triple = (entry.mapping, entry.fd_dev, entry.pin);
+            (KernelFileIdentity::of(triple), entry.pin)
+        })
+    };
+    (0..files.len())
+        .filter(|at| first[*at] == rep && files[*at].new.is_some())
+        .min_by_key(|at| own(*at))
+        .unwrap_or(rep)
+}
+
 /// Gives every object the names of its file: those that are known by the
 /// opened file, and those that the kernel says are the same.
 fn name_objects(pinned: &mut PinnedObjects) -> Rows {
@@ -1007,14 +1030,27 @@ fn name_objects(pinned: &mut PinnedObjects) -> Rows {
                 continue;
             }
         };
-        for (at, file) in files.iter().enumerate() {
+        for file in files.iter() {
             if let Some(id) = file.new {
                 file.names.add(Name::of(&pinned.by_id[&id]));
             }
-            if first[at] == at {
+        }
+        for (at, file) in files.iter().enumerate() {
+            let rep = first[at];
+            // A known member owns the lowest index of its group, so a fresh
+            // representative means the whole group is fresh: keep the least
+            // view, not the first inserted, so two sets that saw the same
+            // views in different orders mint one identity. A known group
+            // keeps its known names, whatever the order.
+            let kept_at = if files[rep].new.is_some() {
+                least_view(&files, &first, rep, pinned)
+            } else {
+                rep
+            };
+            if kept_at == at {
                 continue;
             }
-            let kept = &files[first[at]].names;
+            let kept = &files[kept_at].names;
             kept.add_all(&file.names);
             kept.0.joined.store(true, Ordering::Relaxed);
             with_seen(|seen| seen.forget(&file.names));

@@ -562,3 +562,40 @@ pub(super) fn reconcile_one_matches_reconcile_inner_across_five_branches() {
         );
     }
 }
+
+/// Two passes note one file seen through two containers in opposite orders,
+/// each folded without the other: the registry still files one module.
+/// Two identities would file two modules and two rows for one file.
+#[test]
+pub(super) fn two_passes_with_opposite_first_sights_note_one_module() {
+    use crate::discovery::identity::test_fixture::folded_two_views_in_order;
+    use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lib.so");
+    std::fs::write(&path, "provider-bytes").unwrap();
+    let mut registry = registry();
+    for minors in [[102, 104], [104, 102]] {
+        let pins = folded_two_views_in_order(&path, minors, "sha-a");
+        let id = pins.pinned().next().unwrap().id;
+        let identity = pins.identity(id).unwrap();
+        registry.note_mapping(
+            CallerId(7),
+            4242,
+            ModuleInfo {
+                path: path.to_str().unwrap().into(),
+                key: ModuleKey::known(identity, Some("sha-a".into())),
+                double_loaded: false,
+                build_id: None,
+                identity_source: Some("mountinfo".into()),
+                admission: AdmissionState::Admitted,
+                admission_class: Some("exact".into()),
+                admission_endpoints: Some(2),
+                admission_reasons: Vec::new(),
+            },
+            5,
+        );
+        registry.publish();
+    }
+    assert_eq!(registry.module_count(), 1, "one file is one module");
+}

@@ -822,6 +822,54 @@ impl PinnedObjects {
     }
 }
 
+/// One real file seen through two container views in `minors` order, folded
+/// on an isolated thread (its own scripted kernel answers, no shared names):
+/// models a pass whose earlier names did not survive. Each view forges its
+/// overlay raw key and mount-resolved mapping (the production two-container
+/// shape: same inode, per-container devices); the kernel joins them into
+/// one object. Returns the folded single-object pins.
+pub(crate) fn folded_two_views_in_order(
+    path: &std::path::Path,
+    minors: [u64; 2],
+    sha256: &str,
+) -> PinnedObjects {
+    let path = path.to_path_buf();
+    let sha256 = sha256.to_string();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let_kernel_say_for_test(ScriptedAnswer::OneFile);
+            let ino = {
+                use std::os::unix::fs::MetadataExt as _;
+                std::fs::metadata(&path).unwrap().ino()
+            };
+            let mut pins = PinnedObjects::empty();
+            for minor in minors.iter() {
+                let key = ObjectKey {
+                    device: Device {
+                        major: 0,
+                        minor: *minor,
+                    },
+                    inode: ino,
+                };
+                // Stable per view, as one mount is: the order must not leak
+                // into the numbers through the mount id.
+                let mut one = real_scan_pin(path.as_path(), Some(key), 100 + *minor, &sha256);
+                for entry in one.by_id.values_mut() {
+                    entry.mapping.device_major = 0;
+                    entry.mapping.device_minor = *minor;
+                    entry.overlay = true;
+                }
+                assert!(pins.absorb(one).is_empty());
+            }
+            let (folded, rows) = fold_same_kernel_files(&mut pins);
+            assert_eq!((folded, rows.len(), pins.pinned().count()), (1, 0, 1));
+            pins
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
 /// The kernel has other numbers for the files than `stat` shows, until the
 /// answer is dropped.
 pub(crate) fn files_named_by_their_own_numbers() -> impl Drop {

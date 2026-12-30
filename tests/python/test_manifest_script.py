@@ -15,7 +15,10 @@ import importlib.util
 import json
 import os
 import re
+import resource
 import shutil
+import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -507,6 +510,249 @@ class GetterTests(Scratch):
             got.setdefault(getter["name"], set()).add(getter["resolution"]["file_offset"])
         self.assertEqual(got, oracle_offsets(binary))
         self.assertEqual(len(got["C_GetFunctionList"]), 2)
+
+
+def elf64(symbols=(), strings=b"\0", code=0x100, segment=None, sections=(), tables=1):
+    """A small ELF64 file with one segment of code and one symbol table.
+
+    `symbols` is [(offset of the name in `strings`, address)], `segment` the
+    file size that the program header claims, `sections` more section headers
+    (name, type, flags, offset, size) and `tables` how often the header of the
+    symbol table stands there."""
+    text = 64 + 56
+    body = bytearray(b"\xc3" * code)
+    table = bytes(24) + b"".join(
+        struct.pack("<IBBHQQ", name, 0x12, 0, 1, address, 1) for name, address in symbols)
+    at_table = text + len(body)
+    at_strings = at_table + len(table)
+    names = b"\0.gnu_debuglink\0"
+    at_names = at_strings + len(strings)
+    at_headers = at_names + len(names)
+    headers = [(0, 0, 0, 0, 0, 0, 0),
+               (0, 2, 0, at_table, len(table), 2, 24),
+               (0, 3, 0, at_strings, len(strings), 0, 0),
+               (0, 3, 0, at_names, len(names), 0, 0)]
+    headers += [(1 if kind == 1 else 0, kind, flags, offset, size, 0, 0)
+                for _, kind, flags, offset, size in sections]
+    headers += [headers[1]] * (tables - 1)
+    head = bytearray(b"\x7fELF\x02\x01\x01" + bytes(9))
+    head += struct.pack("<HHIQQQIHHHHHH", 3, 62, 1, 0, 64, at_headers, 0, 64, 56, 1, 64,
+                        len(headers), 3)
+    size = segment if segment is not None else len(body)
+    program = struct.pack("<IIQQQQQQ", 1, 5, text, text, text, size, size, 1)
+    out = bytes(head) + program + bytes(body) + table + strings + names
+    for name, kind, flags, offset, length, link, entsize in headers:
+        out += struct.pack("<IIQQQQIIQQ", name, kind, flags, 0, offset, length, link, 0, 1,
+                           entsize)
+    return out
+
+
+C_SIGN = b"\0C_Sign\0"
+CODE = 64 + 56  # the address and file offset of the code of `elf64`
+
+
+class HostileTests(Scratch):
+    """A damaged or hostile file costs bounded time and memory, and ends the run
+    with one sentence; no manifest and no traceback."""
+
+    def limited(self, file, *args, memory=1500 << 20):
+        def limit():
+            resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+
+        target = self.out(f"{Path(file).name}.json")
+        return subprocess.run(
+            [sys.executable, "-I", "-S", str(HELPER), str(file), "-o", str(target), *args],
+            capture_output=True, text=True, check=False, timeout=60, preexec_fn=limit), target
+
+    def refused(self, name, data, says, **limits):
+        path = self.out(name)
+        path.write_bytes(data)
+        result, target = self.limited(path, **limits)
+        self.assertEqual(result.returncode, 2, result.stderr[-2000:])
+        self.assertIn(says, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_the_built_file_is_read(self):
+        path = self.out("built.so")
+        path.write_bytes(elf64([(1, CODE)], C_SIGN))
+        result, target = self.limited(path)
+        self.assertEqual(places(self.written(result, target)), {"C_Sign": {CODE}})
+
+    def test_a_file_too_large_to_be_a_library(self):
+        path = self.out("sparse.so")
+        path.write_bytes(elf64([(1, CODE)], C_SIGN))
+        os.truncate(path, 6 << 40)
+        result, target = self.limited(path)
+        self.assertEqual(result.returncode, 2, result.stderr[-2000:])
+        self.assertIn("too large for a library", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_memory_that_runs_out_ends_with_a_sentence(self):
+        path = self.out("big.so")
+        path.write_bytes(elf64([(1, CODE)], C_SIGN))
+        os.truncate(path, 1 << 30)
+        result, target = self.limited(path, memory=400 << 20)
+        self.assertEqual(result.returncode, 2, result.stderr[-2000:])
+        self.assertIn("not enough memory", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_very_long_names_are_passed_over(self):
+        # 20,000 symbols, each with a name of almost 4 MB inside one string.
+        strings = C_SIGN + b"x" * 4_000_000 + b"\0"
+        symbols = [(1, CODE)] + [(len(C_SIGN) + n, CODE + 1) for n in range(20_000)]
+        path = self.out("long.so")
+        path.write_bytes(elf64(symbols, strings))
+        result, target = self.limited(path)
+        self.assertEqual(places(self.written(result, target)), {"C_Sign": {CODE}})
+
+    def test_names_that_add_up_to_too_much(self):
+        strings = C_SIGN + b"y" * 4096 + b"\0"
+        symbols = [(len(C_SIGN) + 3073 + n % 8, CODE) for n in range(300_000)]
+        self.refused("total.so", elf64(symbols, strings), "names of its symbols take more than")
+
+    def test_many_symbol_tables(self):
+        symbols = [(1, CODE)] * 2000
+        self.refused("tables.so", elf64(symbols, C_SIGN, tables=20_000),
+                     "more than one symbol table of a kind")
+
+    def test_too_many_symbols_in_one_table(self):
+        data = bytearray(elf64([(1, CODE)], C_SIGN))
+        # The symbol table now claims the whole of a file of 200 MB.
+        headers = struct.unpack_from("<Q", data, 0x28)[0]
+        offset = struct.unpack_from("<Q", data, headers + 64 + 24)[0]
+        struct.pack_into("<Q", data, headers + 64 + 32, 24 * 8_000_001)
+        path = self.out("symbols.so")
+        path.write_bytes(data)
+        os.truncate(path, offset + 24 * 8_000_001)
+        result, target = self.limited(path)
+        self.assertEqual(result.returncode, 2, result.stderr[-2000:])
+        self.assertIn("symbols in one table", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_a_place_past_the_end_of_the_file(self):
+        self.refused("past.so", elf64([(1, 1 << 30)], C_SIGN, segment=1 << 32),
+                     "ends past the end of the file")
+
+    def test_a_name_at_too_many_places(self):
+        symbols = [(1, CODE + n) for n in range(100)]
+        self.refused("places.so", elf64(symbols, C_SIGN), "more than 64 places")
+
+    def test_notes_without_end(self):
+        # 2,000 note sections, each over the same 4 MB of empty notes.
+        zeros = 4 << 20
+        data = bytearray(elf64([(1, CODE)], C_SIGN, sections=[("", 7, 0, 0, 0)] * 2000))
+        headers, count = struct.unpack_from("<Q", data, 0x28)[0], struct.unpack_from("<H", data, 0x3C)[0]
+        start = len(data)
+        for index in range(4, count):
+            struct.pack_into("<QQ", data, headers + 64 * index + 24, start, zeros)
+        self.refused("notes.so", bytes(data) + bytes(zeros), "notes")
+
+    def test_a_debug_link_larger_than_a_name_and_a_checksum(self):
+        data = elf64([(1, CODE)], C_SIGN, sections=[(".gnu_debuglink", 1, 0, 0, 1 << 12 | 1)])
+        self.refused("link.so", data + bytes(8192), "larger than 4096 bytes")
+
+    def test_a_section_past_the_end_and_a_compressed_one(self):
+        note = elf64([(1, CODE)], C_SIGN, sections=[("", 7, 0, 64, 1 << 62)])
+        self.refused("note-past.so", note, "past the end of the file")
+        packed = elf64([(1, CODE)], C_SIGN, sections=[("", 7, 0x800, 64, 12)])
+        self.refused("note-packed.so", packed, "is compressed")
+        table = bytearray(elf64([(1, CODE)], C_SIGN))
+        headers = struct.unpack_from("<Q", table, 0x28)[0]
+        struct.pack_into("<Q", table, headers + 64 + 8, 0x800)
+        self.refused("table-packed.so", bytes(table), "is compressed")
+
+    def test_header_entries_of_a_wrong_size(self):
+        for at, says in ((0x36, "program headers"), (0x3A, "section headers")):
+            data = bytearray(elf64([(1, CODE)], C_SIGN))
+            struct.pack_into("<H", data, at, 0)
+            self.refused("entries.so", bytes(data), says)
+
+
+class OutputTests(Scratch):
+    def test_force_replaces_only_a_file_or_a_link(self):
+        library = self.library("force.so")
+        folder = self.out("force")
+        folder.mkdir()
+        pipe = folder / "pipe"
+        os.mkfifo(pipe)
+        (folder / "dir").mkdir()
+        for target in (pipe, folder / "dir"):
+            result = run(library, "-o", target, "--force")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("does not replace it", result.stderr)
+        self.assertTrue(pipe.is_fifo())
+        self.assertEqual(sorted(os.listdir(folder)), ["dir", "pipe"])
+
+    def test_nothing_is_left_when_writing_fails(self):
+        library = self.library("full.so")
+        folder = self.out("full")
+        folder.mkdir()
+        (folder / "old.json").write_text("mine")
+
+        def limit():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100))
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+        for target, force in ((folder / "new.json", []), (folder / "old.json", ["--force"])):
+            result = subprocess.run(
+                [sys.executable, "-I", "-S", str(HELPER), str(library), "-o", str(target), *force],
+                capture_output=True, text=True, check=False, preexec_fn=limit)
+            self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(os.listdir(folder), ["old.json"])
+        self.assertEqual((folder / "old.json").read_text(), "mine")
+
+    def test_a_debug_file_that_was_found_and_cannot_be_used_is_left_out(self):
+        for way in ("text", "unreadable"):
+            with self.subTest(way):
+                library = self.library(f"left-{way}.so")
+                debug = self.out(f"left-{way}.debug")
+                subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
+                subprocess.run(["objcopy", f"--add-gnu-debuglink={debug}", library], check=True)
+                if way == "text":
+                    debug.write_text("not an ELF file\n")
+                else:
+                    debug.chmod(0)
+                target = self.out(f"left-{way}.json")
+                result = run(library, "-o", target)
+                self.assertIn(str(debug), result.stderr)
+                self.assertIn("this debug file is not used", result.stderr)
+                self.assertIn("C_GetFunctionList", places(self.written(result, target)))
+
+    def test_a_folder_name_that_is_no_text(self):
+        library = self.library("bytes.so")
+        folder = os.fsencode(self.dir.name) + b"/out-\xff"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(HELPER), str(library), "-d", folder],
+            capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(os.listdir(folder), [b"bytes.so.json"])
+
+    def test_no_control_character_reaches_the_terminal(self):
+        library = self.library("term.so", identity="none")
+        debug = self.out("term.debug")
+        subprocess.run(["objcopy", "--only-keep-debug", library, debug], check=True)
+        # The name of the debug file, which the library itself gives.
+        odd = self.out("term-\x1b[2J.debug")
+        debug.rename(odd)
+        subprocess.run(["objcopy", f"--add-gnu-debuglink={odd}", library], check=True)
+        with open(odd, "ab") as stream:
+            stream.write(b"changed")
+        result = run(library, "-o", self.out("term.json"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("\x1b", result.stderr)
+        self.assertIn(r"term-\x1b[2J.debug is the debug file of another build", result.stderr)
+
+    def test_a_file_name_with_a_colon(self):
+        library = self.library("a:colon.so")
+        target = self.out("colon.json")
+        for entry, path in ((str(library), str(library.resolve())),
+                            (f"{library}:/usr/lib/x.so", "/usr/lib/x.so")):
+            result = run(entry, "-o", target, "--force")
+            self.assertEqual(self.written(result, target)["module_path"], path)
 
 
 if __name__ == "__main__":

@@ -293,6 +293,9 @@ pub(super) fn capture_profile(
                     context
                         .0
                         .owned_tree_watch(crate::attach::monotonic_ns());
+                    // `--pid`: a child that ends before the process does is
+                    // seen only while the process is still there.
+                    context.0.look_for_child_programs();
                     // Fresh every tick: only this tick's backlog pass may
                     // schedule a zero sleep below.
                     consumers.scheduling.clear_discovery_backlog();

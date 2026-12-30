@@ -28,6 +28,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `profile --pid` could say nothing about the child programs of the process,
+  where `trace` and `inventory` said that they are not in the report. A child
+  that ends before the process does is now noticed in all three.
 - `run` could end with exit status 1 when a thread of the program ended while
   p11scope stopped it to add hooks. Such a thread is now left out. When a stop
   fails for another reason, `--pause auto` wakes the program, goes on without

@@ -185,6 +185,9 @@ pub(super) fn capture_trace(
         // their provider files proven by direct scan every few ticks
         // (E1). No-op except on the owned run-tree scope.
         engine.owned_tree_watch(crate::attach::monotonic_ns());
+        // `--pid`: a child that ends before the process does is seen only
+        // while the process is still there.
+        engine.look_for_child_programs();
         // Fresh every tick: only this tick's backlog pass may
         // schedule a zero sleep below.
         scheduling.clear_discovery_backlog();

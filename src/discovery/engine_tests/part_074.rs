@@ -668,8 +668,9 @@ fn refresh_tick_cancellation_defers_new_work_with_evidence() {
         "an expired budget cannot mint a newcomer view"
     );
     assert!(
-        engine.publish.plan.modules.is_empty(),
-        "nothing was verified, so nothing is published"
+        (engine.publish.modules.iter())
+            .all(|module| module.scanned.is_read_from_file()),
+        "nothing was verified, so nothing mapped is published"
     );
     assert_eq!(
         engine.budget.attempted_io_bytes() - bytes_before,

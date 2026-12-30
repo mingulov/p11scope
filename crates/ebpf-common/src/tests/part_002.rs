@@ -432,6 +432,42 @@ fn discovery_failed_interface_read_keeps_prefix_and_name_guards() {
     assert!(!valid_discovery_record(&selected));
 }
 
+/// A size question carries the process, the time and the hook symbol only:
+/// any other payload word — a count, a table address, list content — stays
+/// invalid.
+#[test]
+fn discovery_size_question_carries_only_its_symbol() {
+    let mut asked = discovery_record(DISCOVERY_KIND_INTERFACE_LIST_SIZE);
+    asked.symbol_id = 2;
+    assert!(valid_discovery_record(&asked));
+    asked.symbol_id = 0;
+    assert!(!valid_discovery_record(&asked));
+    asked.symbol_id = 2;
+    for mutate in [
+        |value: &mut DiscoveryRecord| value.table_ptr = 1,
+        |value: &mut DiscoveryRecord| value.interface_flags = 1,
+        |value: &mut DiscoveryRecord| value.pointers[0] = 1,
+        |value: &mut DiscoveryRecord| value.case_id = 1,
+        |value: &mut DiscoveryRecord| value.interface_index = 1,
+        |value: &mut DiscoveryRecord| value.name_class = DISCOVERY_NAME_OTHER,
+        |value: &mut DiscoveryRecord| value.status_flags = DISCOVERY_STATUS_READ_FAILURE,
+        |value: &mut DiscoveryRecord| value.usable_n = 1,
+        |value: &mut DiscoveryRecord| value.pointers_attempted = 1,
+        |value: &mut DiscoveryRecord| value.completed_prefix = 1,
+        |value: &mut DiscoveryRecord| value.version_major = 3,
+        |value: &mut DiscoveryRecord| value.version_minor = 2,
+        |value: &mut DiscoveryRecord| value.selection_version_class = DISCOVERY_VERSION_OTHER,
+        |value: &mut DiscoveryRecord| value.announced_count = 1,
+        |value: &mut DiscoveryRecord| value.return_rv = 1,
+        |value: &mut DiscoveryRecord| value.request_flags = 1,
+        |value: &mut DiscoveryRecord| value.binding_id = 1,
+    ] {
+        let mut value = asked;
+        mutate(&mut value);
+        assert!(!valid_discovery_record(&value));
+    }
+}
+
 /// A legacy record cannot carry more words than its producer can acquire;
 /// interface records retain their larger transport capacity.
 #[test]

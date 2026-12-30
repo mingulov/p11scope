@@ -146,6 +146,37 @@ pub fn interface_list_return(ctx: RetProbeContext) -> u32 {
     rc
 }
 
+/// A size question as one private record: the process, the time and the
+/// hook symbol only. No count is read, no list content and no pointer value
+/// leaves the kernel, and nothing is paused: there is no table to read.
+/// Straight-line code, no loop and no map beyond the shared reservation.
+#[inline(always)]
+fn emit_interface_list_size(entry_key: &StateKey, scope: ScopeAuth) {
+    let Some(symbol_id) = export_symbol_id(entry_key.attach_cookie) else {
+        bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_STATE_FAILURES);
+        return;
+    };
+    let Some(mut entry) = reserve_discovery() else {
+        return;
+    };
+    let raw = entry.as_mut_ptr();
+    // SAFETY: the shared initializer completed before every field write.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!((*raw).kind),
+            DISCOVERY_KIND_INTERFACE_LIST_SIZE,
+        );
+        core::ptr::write_volatile(core::ptr::addr_of_mut!((*raw).symbol_id), symbol_id);
+    }
+    finish_discovery_record(
+        entry,
+        scope,
+        false,
+        helpers::bpf_get_current_pid_tgid(),
+        0,
+    );
+}
+
 #[inline(always)]
 fn interface_list_return_impl(ctx: RetProbeContext) -> u32 {
     let scope = scope_auth();
@@ -163,11 +194,18 @@ fn interface_list_return_impl(ctx: RetProbeContext) -> u32 {
     let Some((entry_key, state)) = take_export_state(&ctx, scope.is_some()) else {
         return 0;
     };
-    let Some(_scope) = scope else {
+    let Some(scope) = scope else {
         return 0;
     };
     let rv = normalize_target_word(ctx.ret(), layout);
     if rv != 0 {
+        return 0;
+    }
+    if state.arg0 == 0 {
+        // A size question: CKR_OK with a NULL list pointer. It hands out no
+        // list, so no call can go through an unseen one — but the call was
+        // counted, and the report must not read it as an unseen list.
+        emit_interface_list_size(&entry_key, scope);
         return 0;
     }
     let Ok(count) = read_word(state.arg1, layout) else {
@@ -176,9 +214,6 @@ fn interface_list_return_impl(ctx: RetProbeContext) -> u32 {
     };
     let active_count = count.min(u64::from(DISCOVERY_INTERFACES));
     if active_count == 0 {
-        return 0;
-    }
-    if state.arg0 == 0 {
         return 0;
     }
     if state

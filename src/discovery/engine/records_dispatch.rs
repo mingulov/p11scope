@@ -248,6 +248,12 @@ impl Engine {
                     pending_views,
                 ))
             }
+            // A size question hands out no list: it is only counted, never
+            // lowered. Nothing is published and nothing is owed.
+            DISCOVERY_KIND_INTERFACE_LIST_SIZE => {
+                self.note_size_question(&record, session);
+                Ok(DiscoveryRecordOutcome::applied(false, true))
+            }
             DISCOVERY_KIND_INTERFACE_RETURN => {
                 let outcome =
                     Self::lift_dispatch_outcome(self.process_selection_record_with_session(

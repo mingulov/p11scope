@@ -359,7 +359,7 @@ fn discovery_kind_fields_and_bounds_are_structurally_exact() {
     assert!(!valid_discovery_record(&exit));
 
     assert!(!valid_discovery_record(&discovery_record(0)));
-    assert!(!valid_discovery_record(&discovery_record(8)));
+    assert!(!valid_discovery_record(&discovery_record(9)));
 }
 
 /// Mutation caught: pause can be enabled for system scope or without

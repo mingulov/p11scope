@@ -2599,3 +2599,11 @@ these reads reaches any output.
 | --- | --- | --- | --- |
 | Places of the program | `/proc/<pid>/stat` fields 26, 27, 28, 48 and 51 (start and end of the code, start of the stack, of the arguments, and the end of the environment) of the owned child only, before its release, until its exec is confirmed, and once more when the prepared program is checked. | Compared with each other. The last ones stay in private memory while the child is followed. Never published. | A program that does not show within the start limit ends the start with a named error. |
 | Arguments, only where the kernel hides the places | At most 64 KiB of `/proc/<pid>/cmdline` of the owned child, whose arguments p11scope was given itself, and of p11scope's own process. Not read when the places are shown. | Hashed at once and compared. The hash never leaves the process; the bytes are dropped. | No arguments: not confirmed yet. A program that rewrites its arguments counts as changed, which is a named discovery gap. |
+
+## Size questions of the interface list (v0.8.4)
+
+**Status: IMPLEMENTED in v0.8.4.** Additive in v3; v1 and v2 are unchanged.
+
+| Field | Source, authority and validation | Retention and public output | Failure and required evidence |
+| --- | --- | --- | --- |
+| Kind-8 size-question record (`DISCOVERY_KIND_INTERFACE_LIST_SIZE`) | The return hook of `C_GetInterfaceList` (and its `NSC_` and `FC_` forms) when the call returns CKR_OK with a NULL list pointer: the program asked only for the size of the list and was handed nothing. The hook reads nothing: no count, no list content, no pointer value. The record carries the process, the kernel time and the hook symbol only. | A private DISCOVERY-ring record, counted by the engine beside the seen lists and never serialized. It changes no report field: it only stops a counted size question from reading as an unseen list. | The validator rejects a missing symbol and any nonzero payload word. A size question with no record — a refused hook, a lost record, a forked child without a hook of its own — still reads as a possibly unseen list, never as complete. |

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use p11scope_ebpf_common::{
     CounterMode, DISCOVERY_KIND_FUNCTION_LIST_RETURN, DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN,
-    DiscoveryRecord, LATENCY_BUCKETS,
+    DISCOVERY_KIND_INTERFACE_LIST_SIZE, DiscoveryRecord, LATENCY_BUCKETS,
 };
 
 use super::ScriptedSession;
@@ -499,6 +499,31 @@ fn refused_call() {
         engine.selection_coverage(library, &unseen),
         Some(SelectionCoverageVerdict::AbsentCovered),
     );
+}
+
+/// A size question is counted for the libraries that can have been asked,
+/// like an answer — but never as one. One asked before its calls were
+/// counted is none.
+#[test]
+fn size_questions_are_counted_like_answers_but_never_as_one() {
+    let (mut engine, _, _) = covered_library();
+    let symbol_id = engine.inputs.hooks().id("C_GetInterfaceList").unwrap();
+    let pid = engine.view_table.views()[0].pid();
+    let mut asked = observed_exec_record(pid, CALLED);
+    asked.kind = DISCOVERY_KIND_INTERFACE_LIST_SIZE;
+    asked.symbol_id = symbol_id;
+    let questions = |engine: &Engine| engine.selection.size_questions.values().sum::<u64>();
+    engine.note_size_question(&asked, &ScriptedSession::default());
+    assert_eq!(questions(&engine), 1);
+    assert!(engine.selection.answers.is_empty());
+    let mut early = asked;
+    early.hook_ts_ns = COUNTED - 1;
+    engine.note_size_question(&early, &ScriptedSession::default());
+    assert_eq!(questions(&engine), 1);
+    let mut list = asked;
+    list.kind = DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN;
+    engine.note_size_question(&list, &ScriptedSession::default());
+    assert_eq!(questions(&engine), 1);
 }
 
 /// A call with too small a buffer is refused, then asked again with room:

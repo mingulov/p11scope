@@ -784,7 +784,7 @@ fn leader_exit_mappings_abi_offsets_unchanged() {
     let mut reserved = discovery_record(DISCOVERY_KIND_LEADER_EXIT_MAPPINGS);
     reserved.pointers[8] = 1;
     assert!(!valid_discovery_record(&reserved));
-    let mut wrong_kind = discovery_record(8);
+    let mut wrong_kind = discovery_record(9);
     wrong_kind.pointers[0] = 3;
     assert!(!valid_discovery_record(&wrong_kind));
     let mut oversized = discovery_record(DISCOVERY_KIND_LEADER_EXIT_MAPPINGS);

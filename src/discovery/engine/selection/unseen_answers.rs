@@ -8,7 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use p11scope_ebpf_common::DiscoveryRecord;
+use p11scope_ebpf_common::{
+    DISCOVERY_KIND_FUNCTION_LIST_RETURN, DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN,
+    DISCOVERY_KIND_INTERFACE_LIST_SIZE, DiscoveryRecord,
+};
 
 use super::{SelectionBindingFact, SelectionState};
 use crate::discovery::engine::{Engine, EngineSession};
@@ -81,6 +84,11 @@ impl GetterHook {
 /// that can have done it: a record names the program and the getter, not the
 /// library.
 pub(in crate::discovery::engine) type Answers = BTreeMap<(u32, BTreeSet<ModuleId>), u64>;
+
+/// How many size questions the hooks of each name saw, by the libraries that
+/// can have been asked: counted like [`Answers`], but a size question hands
+/// out no list.
+pub(in crate::discovery::engine) type SizeQuestions = BTreeMap<(u32, BTreeSet<ModuleId>), u64>;
 
 impl SelectionState {
     /// The hook of a getter is set here. The name of the row that counts the
@@ -161,23 +169,54 @@ impl Engine {
         record: &DiscoveryRecord,
         session: &dyn EngineSession,
     ) {
-        if record.interface_index != 0 {
+        if !matches!(
+            record.kind,
+            DISCOVERY_KIND_FUNCTION_LIST_RETURN | DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN
+        ) || record.interface_index != 0
+        {
             return;
         }
+        if let Some(key) = self.attribute_getter_call(record, session) {
+            let seen = self.selection.answers.entry(key).or_default();
+            *seen = seen.saturating_add(1);
+        }
+    }
+
+    /// A call that only asked for the size of the list. Counted like an
+    /// answer, but it hands out no list.
+    pub(in crate::discovery::engine) fn note_size_question(
+        &mut self,
+        record: &DiscoveryRecord,
+        session: &dyn EngineSession,
+    ) {
+        if record.kind != DISCOVERY_KIND_INTERFACE_LIST_SIZE {
+            return;
+        }
+        if let Some(key) = self.attribute_getter_call(record, session) {
+            let asked = self.selection.size_questions.entry(key).or_default();
+            *asked = asked.saturating_add(1);
+        }
+    }
+
+    /// Which libraries a getter record can come from: the symbol it names,
+    /// and the libraries with a hook of it that the calling program maps.
+    /// Only when every one of those already counts its calls, so that an
+    /// answer of an uncounted call never stands for a counted one.
+    fn attribute_getter_call(
+        &mut self,
+        record: &DiscoveryRecord,
+        session: &dyn EngineSession,
+    ) -> Option<(u32, BTreeSet<ModuleId>)> {
         let at = record.hook_ts_ns;
         let pid = (record.pid_tgid >> 32) as u32;
-        let Some(position) = self.view_table.position_for(pid, at) else {
-            return;
-        };
+        let position = self.view_table.position_for(pid, at)?;
         let view = self.view_table.views()[position].id();
         let modules = self.publish.modules().iter();
         let mapped: BTreeSet<_> = modules
             .filter(|module| module.scanned.view == view)
             .map(|module| module.object)
             .collect();
-        let Some(hook) = self.selection.getter_hooks.get(&record.symbol_id) else {
-            return;
-        };
+        let hook = self.selection.getter_hooks.get(&record.symbol_id)?;
         let can_be: Vec<_> = (hook.places.iter().copied())
             .filter(|(_, place)| mapped.contains(&place.object))
             .collect();
@@ -187,9 +226,9 @@ impl Engine {
         let all_counted = (can_be.iter()).all(|(_, place)| self.selection.was_counted(place, at));
         if all_counted && !can_be.is_empty() {
             let libraries = can_be.into_iter().map(|(library, _)| library).collect();
-            let answers = &mut self.selection.answers;
-            let seen = answers.entry((record.symbol_id, libraries)).or_default();
-            *seen = seen.saturating_add(1);
+            Some((record.symbol_id, libraries))
+        } else {
+            None
         }
     }
 

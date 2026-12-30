@@ -33,6 +33,9 @@ owned_state! {
         held_since_mapped: BTreeSet<u64>,
         /// `C_GetInterface` has its answers at its binding.
         answers: unseen_answers::Answers,
+        /// How many size questions the hooks saw, by the libraries that can
+        /// have been asked.
+        size_questions: unseen_answers::SizeQuestions,
         /// Since when the calls of a getter are counted, by its place.
         counted_since: BTreeMap<plan::AttachKey, u64>,
         /// Where the hooks of these getters are.
@@ -190,6 +193,7 @@ impl SelectionState {
             owned: None,
             held_since_mapped: BTreeSet::new(),
             answers: BTreeMap::new(),
+            size_questions: BTreeMap::new(),
             counted_since: BTreeMap::new(),
             getter_hooks: BTreeMap::new(),
             broad_admit: false,

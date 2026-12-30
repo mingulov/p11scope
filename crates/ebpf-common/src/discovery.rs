@@ -25,6 +25,14 @@ pub const DISCOVERY_KIND_LEADER_EXIT: u8 = 6;
 /// consumer landed atomically: emitting without the consumer would
 /// turn every leader exit into recorded loss.
 pub const DISCOVERY_KIND_LEADER_EXIT_MAPPINGS: u8 = 7;
+/// A call of `C_GetInterfaceList` (or its `NSC_`/`FC_` form) that returned
+/// CKR_OK with a NULL list pointer: it asked only for the size of the list
+/// and was handed nothing. The record carries the process, the time and the
+/// hook symbol only: no count is read, no list content and no pointer value
+/// leaves the kernel, and nothing is paused. Producer and consumer landed
+/// atomically: emitting without the consumer would turn every size question
+/// into recorded loss.
+pub const DISCOVERY_KIND_INTERFACE_LIST_SIZE: u8 = 8;
 
 /// Private EXEC classification: candidacy alone never proves paired links.
 pub const DISCOVERY_EXEC_UNKNOWN: u8 = 0;
@@ -694,6 +702,26 @@ pub fn valid_discovery_record(record: &DiscoveryRecord) -> bool {
                 && record.announced_count == 0
                 && record.send_signal_rc == 0
                 && zero_discovery_payload(record)
+        }
+        // Kind 8: a size question carries the process, the time and the
+        // hook symbol only. Every other payload word stays zero: in
+        // particular no count, no table address and no list content.
+        DISCOVERY_KIND_INTERFACE_LIST_SIZE => {
+            record.status_flags == 0
+                && record.case_id == 0
+                && record.interface_index == 0
+                && record.name_class == DISCOVERY_NAME_NA
+                && record.interface_flags == 0
+                && record.table_ptr == 0
+                && record.symbol_id != 0
+                && record.announced_count == 0
+                && record.usable_n == 0
+                && record.pointers_attempted == 0
+                && record.completed_prefix == 0
+                && record.version_major == 0
+                && record.version_minor == 0
+                && zero_selection_payload(record)
+                && record.pointers.iter().all(|pointer| *pointer == 0)
         }
         // Kind 7 (6.14 Option A): the payload rules below are the
         // producer/consumer contract; producer and consumer landed

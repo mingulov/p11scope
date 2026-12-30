@@ -8,7 +8,6 @@
 use p11scope_ebpf_common::SlotSemantics;
 
 use crate::metrics::{ArgumentReads, SlotReport};
-use crate::render::escape_controls;
 
 /// Something a report lacks, or says less of. Every command fills this type;
 /// [`report_is_partial`] is the one place that turns it into the word, so
@@ -179,16 +178,7 @@ pub(crate) fn early_calls_sentence(causes: &[Cause]) -> Option<String> {
 
 /// The paths of the libraries, three at most and the number of others.
 fn names(libraries: &[String]) -> Option<String> {
-    let mut paths: Vec<&str> = libraries.iter().map(String::as_str).collect();
-    paths.sort_unstable();
-    paths.dedup();
-    let more = paths.len().saturating_sub(3);
-    paths.truncate(3);
-    let names = escape_controls(&paths.join(", ")).into_owned();
-    (!paths.is_empty()).then(|| match more {
-        0 => names,
-        more => format!("{names}, and {more} more"),
-    })
+    crate::render::joined_names(libraries.iter().map(String::as_str).collect())
 }
 
 /// What the function rows say about the causes that can only cost data when

@@ -169,6 +169,9 @@ programs that load the file in that time can break, when
   be some seconds until the probes are out; p11scope says so when it starts;
 - the library is in a container, somebody writes into it not through the container
   but in the folders of its layers, and p11scope could not find it there;
+- the library is below two overlays, one on the other, and somebody writes
+  into it by its name on the middle one: only the file in the layer is
+  guarded, not that name;
 - p11scope itself is stopped (`SIGSTOP`) for more than 45 seconds, the time
   after which the kernel lets the writer go on
   (`/proc/sys/fs/lease-break-time`), or it needs more than 10 seconds to take

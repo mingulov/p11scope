@@ -237,10 +237,11 @@ pub(crate) fn module_display_parts(
         .ok()
         .map(|index| {
             let view = &presentation.modules[index];
-            format!(
-                " [dev {}:{} ino {}]",
-                view.device_major, view.device_minor, view.inode
-            )
+            let numbers = view
+                .identity
+                .map(|identity| identity.short())
+                .unwrap_or_else(|| "dev 0:0 ino 0".to_string());
+            format!(" [{numbers}]")
         })
         .unwrap_or_default();
     (base, format!("{identity}{origin}"))

@@ -459,7 +459,10 @@ fn a_process_that_ended_before_its_birth_is_born_attach_observed() {
     let binding =
         crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding::scripted(
             harness.fixture.binding().caller(),
-            crate::discovery::caller_registry::ModuleKey::physical(8, 1, 1, None, "/p.so"),
+            crate::discovery::caller_registry::ModuleKey::known(
+                crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 1),
+                None,
+            ),
             harness.fixture.domain(),
             candidate.receipt.image,
             pin,

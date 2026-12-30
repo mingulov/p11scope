@@ -229,7 +229,7 @@ fn bind_demand_image(
         .semantic_bindings
         .insert_for_test(super::super::semantics::SemanticCallerBinding::scripted(
             CallerId(caller),
-            ModuleKey::physical(7, 7, 777, None, "/demand/provider.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
             lane.domain(),
             ImageIdentity {
                 task_cookie: cookie,

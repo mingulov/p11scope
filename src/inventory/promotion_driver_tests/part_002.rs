@@ -185,7 +185,7 @@ fn take_refuses_without_manifest_permission_and_records_gap() {
     let mut coordinator = coordinator();
     for ino in 100..106 {
         coordinator.registry_mut().scripted_module_edge(
-            ModuleKey::physical(8, 1, ino, Some(format!("sha-{ino}")), "/lib/x.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino), Some(format!("sha-{ino}"))),
             CallerId(3),
         );
     }
@@ -587,13 +587,7 @@ fn failed_nonempty_finish_with_uncertainty_still_winds_down() {
         exec_id: 42,
     };
     let pin = std::sync::Arc::new(PidPin::test_proc_only(std::process::id()));
-    let module = crate::discovery::caller_registry::ModuleKey::physical(
-        8,
-        1,
-        100,
-        Some("sha-100".into()),
-        "/lib/x.so",
-    );
+    let module = crate::discovery::caller_registry::ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100), Some("sha-100".into()));
     driver
         .coordinator_mut()
         .semantic_bindings_mut()
@@ -693,7 +687,7 @@ fn refused_finish_terminates_open_operations_before_shadow_disposal() {
         exec_id: 42,
     };
     let pid = std::process::id();
-    let module = ModuleKey::physical(8, 1, 100, Some("sha-100".into()), "/lib/x.so");
+    let module = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100), Some("sha-100".into()));
     driver.coordinator_mut().registry_mut().note_mapping(
         caller,
         pid,

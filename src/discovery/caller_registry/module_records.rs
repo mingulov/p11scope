@@ -5,8 +5,9 @@
 use super::*;
 use crate::render::completeness::{EarlyUse, FirstUse, LibraryTimes};
 
-/// Physical module-instance identity, reusing the Phase 1 authority: the
-/// (device, inode) file identity plus the whole-file SHA-256 that guards
+/// Module-instance identity, reusing the one-file authority: the owner's
+/// [`KernelFileIdentity`][crate::discovery::identity::KernelFileIdentity]
+/// plus the whole-file SHA-256 that guards
 /// against in-place replacement between passes. Two callers mapping
 /// different objects at the same path are distinct instances; the path is
 /// an attribute, never identity.
@@ -33,15 +34,13 @@ use crate::render::completeness::{EarlyUse, FirstUse, LibraryTimes};
 /// separation (see `docs/notes/s2-instance-authority.md`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum ModuleKey {
-    Physical {
-        dev_major: u64,
-        dev_minor: u64,
-        ino: u64,
+    Known {
+        identity: crate::discovery::identity::KernelFileIdentity,
         sha256: Option<String>,
     },
-    /// No comparable file identity (zero device/inode): keyed by path
-    /// with an explicit uncertainty gap. Distinct objects that share both
-    /// a zero key and a path would merge here — the gap says so.
+    /// No comparable file identity (never pinned, or the object is gone):
+    /// keyed by path with an explicit uncertainty gap. Distinct objects
+    /// that share a path would merge here — the gap says so.
     Unidentified { path: String },
 }
 
@@ -49,36 +48,17 @@ impl ModuleKey {
     /// Whether both name one file, also when its content changed between them.
     pub(crate) fn same_file(&self, other: &Self) -> bool {
         let file = |key: &Self| match key {
-            Self::Physical {
-                dev_major,
-                dev_minor,
-                ino,
-                ..
-            } => Some((*dev_major, *dev_minor, *ino)),
+            Self::Known { identity, .. } => Some(*identity),
             Self::Unidentified { .. } => None,
         };
         file(self) == file(other) && (file(self).is_some() || self == other)
     }
 
-    pub(crate) fn physical(
-        dev_major: u64,
-        dev_minor: u64,
-        ino: u64,
+    pub(crate) fn known(
+        identity: crate::discovery::identity::KernelFileIdentity,
         sha256: Option<String>,
-        path: &str,
     ) -> Self {
-        if dev_major == 0 && dev_minor == 0 && ino == 0 {
-            Self::Unidentified {
-                path: path.to_string(),
-            }
-        } else {
-            Self::Physical {
-                dev_major,
-                dev_minor,
-                ino,
-                sha256,
-            }
-        }
+        Self::Known { identity, sha256 }
     }
 }
 
@@ -88,12 +68,7 @@ impl ModuleKey {
     /// stay distinct, since gap identity is the published fields.
     pub(super) fn gap_suffix(&self) -> String {
         match self {
-            Self::Physical {
-                dev_major,
-                dev_minor,
-                ino,
-                ..
-            } => format!(" [module key: dev {dev_major}:{dev_minor} inode {ino}]"),
+            Self::Known { identity, .. } => format!(" [module key: {identity}]"),
             Self::Unidentified { path } => format!(" [module key: path {path}]"),
         }
     }

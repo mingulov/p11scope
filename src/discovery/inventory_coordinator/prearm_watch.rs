@@ -543,30 +543,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Whether any registry module record names this retained object: the
-    /// physical-key join through the single `object_matches_key` predicate
-    /// (including the entry-carried maps rendering on a pre-6.8 overlay
-    /// split), plus the retained whole-file digest when the record carries
-    /// one.
+    /// owner's identity join, plus the retained whole-file digest when
+    /// the record carries one.
     fn prearm_object_mapped(
         &self,
         pins: &crate::discovery::identity::PinnedObjects,
         object: crate::discovery::identity::PinnedObjectId,
     ) -> bool {
-        let pin_sha = pins
-            .summary(object)
-            .map(|pin| pin.sha256.to_string())
-            .unwrap_or_default();
+        let pin = pins.summary(object);
+        let pin_sha = pin.map(|pin| pin.sha256.to_string()).unwrap_or_default();
+        let pin_identity = pin.map(|pin| pin.identity);
         self.registry.modules().any(|module| {
-            let crate::discovery::caller_registry::ModuleKey::Physical {
-                dev_major,
-                dev_minor,
-                ino,
-                sha256,
-            } = &module.key
+            let crate::discovery::caller_registry::ModuleKey::Known { identity, sha256 } =
+                &module.key
             else {
                 return false;
             };
-            if !pins.object_matches_key(object, *dev_major, *dev_minor, *ino) {
+            if pin_identity != Some(*identity) {
                 return false;
             }
             sha256

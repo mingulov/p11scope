@@ -82,12 +82,15 @@ pub struct SlotOrdinal {
 }
 
 /// The pinned object a slot attaches into, identified exactly as
-/// `discovery[].objects[]` identifies it. File facts only.
+/// `discovery[].objects[]` identifies it. File facts only. The dev/ino
+/// render into output; comparisons use `identity`, never the numbers.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TargetObject {
     pub dev: (u64, u64),
     pub ino: u64,
     pub sha256: Option<String>,
+    #[serde(skip)]
+    pub identity: crate::discovery::identity::KernelFileIdentity,
 }
 
 /// The one display label for a slot: its names, or — for a slot no

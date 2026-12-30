@@ -42,14 +42,7 @@ fn single_edge() -> (Harness, CallerId, ModuleKey) {
 }
 
 fn scale_key(index: usize) -> ModuleKey {
-    let path = format!("/scale/m{index}.so");
-    ModuleKey::physical(
-        8,
-        1,
-        100_000 + index as u64,
-        Some(format!("sha{index:06}")),
-        &path,
-    )
+    ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000 + index as u64), Some(format!("sha{index:06}")))
 }
 
 fn caller_of(harness: &Harness, pid: u32) -> CallerId {
@@ -604,13 +597,7 @@ fn d2_same_inode_distinct_instances_never_join() {
     assert_eq!(harness.render()["modules"].as_array().unwrap().len(), 1);
     // The replacement generation: same device + inode, different
     // bytes — a distinct instance with its own edge.
-    let second = ModuleKey::physical(
-        8,
-        1,
-        100_000,
-        Some("sha9ffff9".into()),
-        "/scale/m0-replacement.so",
-    );
+    let second = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000), Some("sha9ffff9".into()));
     assert_ne!(first, second);
     let now = harness.now_ns();
     harness.coordinator_mut().registry_mut().note_mapping(

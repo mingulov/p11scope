@@ -374,6 +374,7 @@ fn the_report_writes_the_fields_the_schema_names() {
     row.target_object = Some(crate::plan::TargetObject {
         dev: (1, 1),
         ino: 1,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 1, 1),
         sha256: Some("x".into()),
     });
     let mut capture = capture_fixture();

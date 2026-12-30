@@ -449,7 +449,7 @@ fn fold_high_fanout_caller_consumes_extra_credits_and_resumes() {
         target,
         PairTarget::scripted_bound(
             heavy,
-            ModuleKey::physical(8, 1, 7000, None, "/fold/pair.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
             0,
             10,
             10,
@@ -597,7 +597,7 @@ fn fold_plan_aborts_mid_stride_on_stop_and_resumes_exact() {
         target,
         PairTarget::scripted_bound(
             ids[0],
-            ModuleKey::physical(8, 1, 7000, None, "/fold/pair.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
             0,
             10,
             10,

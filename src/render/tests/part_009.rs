@@ -237,6 +237,7 @@ fn an_unowned_row_counts_for_the_provider_of_its_file() {
     stray.target_object = Some(crate::plan::TargetObject {
         dev: (8, 1),
         ino: 81,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 81),
         sha256: None,
     });
     assert_total_is_the_sum(&[provider_row(7, 744, 0, 0), stray.clone()], &ev, true);

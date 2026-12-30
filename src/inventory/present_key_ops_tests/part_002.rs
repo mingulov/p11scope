@@ -747,7 +747,7 @@ fn presentation_with_registered_instance_and_no_calls_names_bootstrap_gap() {
         .adapter()
         .live_id(94_000)
         .expect("live caller");
-    let module = ModuleKey::physical(8, 1, 100_000, Some("sha000000".into()), "/scale/m0.so");
+    let module = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000), Some("sha000000".into()));
     let domain = NativeDomainId::mint();
     let key = instance::key(
         domain,

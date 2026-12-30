@@ -286,13 +286,7 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
         .unwrap();
     let fixture = ProviderFixture::new();
     let pin = fixture.pins.pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -558,7 +552,7 @@ fn staged_registration_refusal_marks_the_caller_refused() {
             exec_id: 1,
         },
         InstanceId::from_raw(11),
-        ModuleKey::physical(7, 7, 777, None, "/staged/provider.so"),
+        ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
     );
     coordinator.apply_staged_registration(caller, Ok(AdmittedInstance::scripted(key, caller)));
     assert!(

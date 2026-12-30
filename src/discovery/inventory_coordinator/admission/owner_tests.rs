@@ -83,7 +83,10 @@ fn calls_that_left_the_queue_count_only_when_their_image_stays_unbound() {
         .semantic_bindings
         .insert_for_test(semantics::SemanticCallerBinding::scripted(
             CALLER,
-            ModuleKey::physical(7, 7, 777, None, "/owner/provider.so"),
+            ModuleKey::known(
+                crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777),
+                None,
+            ),
             domain,
             image(11),
             Arc::new(PidPin::test_proc_only(1234)),

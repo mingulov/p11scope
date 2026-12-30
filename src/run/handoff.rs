@@ -113,10 +113,7 @@ pub(super) fn prearm_report_owners(
         let Some(pin) = pinned.summary(slot.object) else {
             continue;
         };
-        if (pin.key.device.major, pin.key.device.minor) == (target.dev.0, target.dev.1)
-            && pin.key.inode == target.ino
-            && slot.file_offset == report.file_offset
-        {
+        if pin.identity == target.identity && slot.file_offset == report.file_offset {
             owners.extend(slot.module_ids.iter().copied());
         }
     }

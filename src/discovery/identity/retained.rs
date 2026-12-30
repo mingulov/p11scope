@@ -610,6 +610,7 @@ pub(crate) const PROBED_MAPS_UNPROVEN_NOTE: &str =
 #[derive(Debug, Clone, Copy)]
 pub struct PinnedSummary<'a> {
     pub id: PinnedObjectId,
+    pub identity: KernelFileIdentity,
     pub key: ObjectKey,
     /// For scan-sourced objects this is the *target's* path: it is namespace-relative
     /// and the observer cannot open it. Attach through `attach_path_for` instead.

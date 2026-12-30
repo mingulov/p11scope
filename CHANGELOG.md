@@ -47,6 +47,10 @@ versioned separately and are opaque, exact dispatch keys.
   where `trace` and `inventory` said that they are not in the report. A child
   that ends before the process does is now noticed too. One that lives for
   less than about 0.1 seconds can still be missed.
+- One file seen under several names or numbers (containers, overlays,
+  bind mounts, hard links, renames) is now one module everywhere: every
+  join uses the file's single fixed identity instead of device and inode
+  numbers, so calls are no longer lost or split when the first name goes.
 - `run` could end with exit status 1 when a thread of the program ended while
   p11scope stopped it to add hooks. Such a thread is now left out. When a stop
   fails for another reason, `--pause auto` wakes the program, goes on without

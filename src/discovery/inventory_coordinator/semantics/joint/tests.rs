@@ -182,10 +182,8 @@ fn stage_peek_skips_custody_refused_input() {
             exec_id: 1,
         },
         InstanceId::from_raw(1),
-        ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 2,
-            ino: 3,
+        ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
             sha256: None,
         },
     );
@@ -630,10 +628,8 @@ fn batch_deferral_reoffers_upgrade_eligible_s1only_birth() {
 
     let domain = NativeDomainId::mint();
     let caller = CallerId(7);
-    let module = ModuleKey::Physical {
-        dev_major: 1,
-        dev_minor: 2,
-        ino: 3,
+    let module = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
         sha256: None,
     };
     let mut registry = empty_registry();
@@ -772,10 +768,8 @@ fn batch_entry_binding_index_keeps_every_input() {
 
     let domain = NativeDomainId::mint();
     let caller = CallerId(7);
-    let module = ModuleKey::Physical {
-        dev_major: 1,
-        dev_minor: 2,
-        ino: 3,
+    let module = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
         sha256: None,
     };
     let image_a = ImageIdentity {

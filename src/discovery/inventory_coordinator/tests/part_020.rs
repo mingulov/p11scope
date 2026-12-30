@@ -28,7 +28,7 @@ fn fold_edge_heavy_last_caller_sizing_aborts_and_defers_exact() {
             .coordinator
             .registry_mut()
             .scripted_module_edge(
-                ModuleKey::physical(8, 1, 7000 + edge, None, "/fold/edge-heavy.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000 + edge), None),
                 heavy,
             );
     }
@@ -276,7 +276,7 @@ fn stage_cutoff_caller(
             key,
             PairTarget::scripted_bound(
                 heavy,
-                ModuleKey::physical(8, 1, 7000, None, "/fold/cutoff-pair.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
                 0,
                 10,
                 10,
@@ -299,7 +299,7 @@ fn stage_cutoff_caller(
             .coordinator
             .registry_mut()
             .scripted_module_edge(
-                ModuleKey::physical(8, 1, 7000 + edge, None, "/fold/cutoff.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000 + edge), None),
                 heavy,
             );
     }
@@ -311,7 +311,7 @@ fn stage_cutoff_caller(
                 exec_id: 1,
             },
             crate::discovery::instances::InstanceId::from_raw(salt + 7 + slot),
-            ModuleKey::physical(8, 1, 7000, None, "/fold/cutoff.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
         );
         native.scene.coordinator.registry_mut().note_instance(
             crate::discovery::caller_registry::instance_input::AdmittedInstance::scripted(

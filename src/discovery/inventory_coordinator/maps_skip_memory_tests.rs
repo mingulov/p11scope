@@ -406,6 +406,10 @@ fn applied_pass_groups_co_mappers_of_one_object_together() {
             device: Device { major: 8, minor: 1 },
             inode: 1,
         },
+        identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
+            8, 1, 1,
+        )),
+        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -497,6 +501,10 @@ fn only_admitted_object_mappers_join_the_never_skip_set() {
     let object = |path: &str, inode: u64, admission: AdmissionRecord| CatalogObject {
         path: path.into(),
         key: key(inode),
+        identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
+            8, 1, inode,
+        )),
+        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -567,6 +575,10 @@ fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
     let object = |path: &str, inode: u64, admission: AdmissionRecord| CatalogObject {
         path: path.into(),
         key: key(inode),
+        identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
+            8, 1, inode,
+        )),
+        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,
@@ -737,6 +749,10 @@ fn provider_object() -> crate::inspect_system::CatalogObject {
             device: Device { major: 8, minor: 1 },
             inode: 1,
         },
+        identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
+            8, 1, 1,
+        )),
+        reported: true,
         sha256: None,
         build_id: None,
         identity_source: None,

@@ -23,7 +23,7 @@ fn fold_oversized_mixed_members_defer_around_fitting_sibling() {
         .coordinator
         .registry_mut()
         .scripted_module_edge(
-            ModuleKey::physical(8, 1, 9000, None, "/fold/sibling.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 9000), None),
             sibling,
         );
     assert!(
@@ -331,7 +331,7 @@ fn fold_oversized_identity_charge_defers_past_fitting_sibling() {
         .coordinator
         .registry_mut()
         .scripted_module_edge(
-            ModuleKey::physical(8, 1, 9000, None, "/fold/sibling.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 9000), None),
             sibling,
         );
     assert!(
@@ -539,7 +539,7 @@ fn fold_identity_planning_derives_counts_inside_the_shared_stride() {
             .coordinator
             .registry_mut()
             .scripted_module_edge(
-                ModuleKey::physical(8, 1, 8000 + u64::from(caller), None, "/fold/background.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 8000 + u64::from(caller)), None),
                 id,
             );
         background.push(id);

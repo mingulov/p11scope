@@ -119,13 +119,7 @@ fn d2_same_file_double_load_with_scan_evidence_forces_unknown_with_named_gap() {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    let key = ModuleKey::physical(
-        provider_key.device.major,
-        provider_key.device.minor,
-        provider_key.inode,
-        Some(sha256),
-        provider.to_str().unwrap(),
-    );
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(provider_key.device.major, provider_key.device.minor, provider_key.inode), Some(sha256));
     let mut harness = harness();
     let spec = ScaleSpec {
         name: "s1-double-load",

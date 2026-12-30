@@ -31,13 +31,7 @@ impl SharedScanScene {
                 (
                     *object,
                     pin.path.to_owned(),
-                    ModuleKey::physical(
-                        pin.key.device.major,
-                        pin.key.device.minor,
-                        pin.key.inode,
-                        Some(pin.sha256.to_owned()),
-                        pin.path,
-                    ),
+                    ModuleKey::known(pin.identity, Some(pin.sha256.to_owned())),
                     slot,
                 )
             })
@@ -261,14 +255,8 @@ fn native_semantic_single_provider_refresh_target_preserved() {
         .to_string_lossy()
         .into_owned();
     let pin = subset.pins().pinned().find(|pin| pin.id == object).unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
-    let foreign = ModuleKey::physical(7, 7, 778, None, "/task3/foreign.so");
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let foreign = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 778), None);
     let caller = scene.admit(pid, 7_000);
     let stranger = scene.admit(child.id(), 7_001);
     scene.map_module(caller, pid, &module, &attach, 7_100);

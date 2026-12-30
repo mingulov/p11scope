@@ -726,21 +726,16 @@ fn prearm_mapped_rows_emit_pre_attach_and_undeclared_windows() {
         .expect("one pinned object");
     let object = summary.id;
     let (key, sha256) = (summary.key, summary.sha256.to_string());
+    let identity = summary.identity;
     coordinator.absorb_prearm_plan(1_000);
     let delta = coordinator.take_target_delta();
     assert_eq!(delta.endpoints.len(), 2);
     coordinator.begin_capture_coverage(CaptureScopeCoverage::System);
 
     // The mapped join: a registry module record naming the pinned file
-    // (physical key + retained digest).
+    // (identity + retained digest).
     coordinator.registry_mut().scripted_module_edge(
-        ModuleKey::physical(
-            key.device.major,
-            key.device.minor,
-            key.inode,
-            Some(sha256),
-            "/scripted/prearm.so",
-        ),
+        ModuleKey::known(identity, Some(sha256)),
         CallerId(7),
     );
 

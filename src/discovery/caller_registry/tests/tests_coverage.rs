@@ -414,7 +414,10 @@ pub(super) fn an_explicit_unknown_note_never_overrides_positive_history() {
 #[test]
 pub(super) fn coverage_notes_never_invent_edges() {
     let mut registry = registry();
-    let key = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
+    let key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 77),
+        Some("sha0077".into()),
+    );
     registry.note_bound_witness(CallerId(0), vec![key.clone()], 100);
     registry.note_coverage(CallerId(0), &key, CoverageNote::Watched { since_ns: 100 });
     registry.publish();
@@ -684,8 +687,14 @@ pub(super) fn a_counting_note_for_an_unadmitted_module_is_refused_with_one_gap()
 #[test]
 pub(super) fn coverage_gaps_are_remembered_once_per_caller_and_module() {
     let mut registry = registry();
-    let ghost = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
-    let other = ModuleKey::physical(8, 1, 78, Some("sha0078".into()), "/lib/other.so");
+    let ghost = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 77),
+        Some("sha0077".into()),
+    );
+    let other = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 78),
+        Some("sha0078".into()),
+    );
     for _ in 0..5 {
         registry.note_coverage(CallerId(0), &ghost, CoverageNote::Watched { since_ns: 100 });
         registry.note_coverage(CallerId(1), &ghost, CoverageNote::Watched { since_ns: 100 });

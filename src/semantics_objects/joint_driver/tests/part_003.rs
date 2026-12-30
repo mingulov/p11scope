@@ -344,10 +344,8 @@
                         exec_id: 1,
                     },
                     InstanceId::from_raw(1),
-                    ModuleKey::Physical {
-                        dev_major: 1,
-                        dev_minor: 2,
-                        ino: 3,
+                    ModuleKey::Known {
+                        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
                         sha256: None,
                     },
                 ),

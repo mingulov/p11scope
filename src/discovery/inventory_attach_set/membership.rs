@@ -208,6 +208,25 @@ impl InventoryAttachSet {
         self.modules.get(module).map(|record| record.endpoints)
     }
 
+    /// The stored key of a registry module: the set files one object under
+    /// its scan-mapped key once a scan reports it, beside the held-only key
+    /// of earlier passes. Both name one file; the mapped key's membership
+    /// is the one witness and count paths admit, so it wins.
+    pub(crate) fn stored_module_key(
+        &self,
+        identity: crate::discovery::identity::KernelFileIdentity,
+        sha256: &str,
+    ) -> Option<AttachModuleKey> {
+        [true, false].iter().find_map(|reported| {
+            let key = AttachModuleKey {
+                identity,
+                sha256: sha256.to_string(),
+                reported: *reported,
+            };
+            self.modules.contains_key(&key).then_some(key)
+        })
+    }
+
     /// The admitted modules whose recorded membership holds `endpoint`
     /// (Task 6 C4): what a native witness of that endpoint is use of. A
     /// module whose membership is unrecorded is never listed.

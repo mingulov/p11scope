@@ -283,7 +283,7 @@ fn demotion_retirement_projected_observation_waits_only_for_its_own_publication(
         .unwrap()
         .key
         .clone();
-    let unknown = ModuleKey::physical(253, 7, 999_999, Some("sha-unstaged".into()), "");
+    let unknown = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(253, 7, 999_999), Some("sha-unstaged".into()));
     assert!(
         scene
             .native
@@ -377,7 +377,7 @@ fn demotion_retirement_projected_observation_waits_for_admission_upgrade() {
     let mut scene = Scene::shared();
     let caller = scene.caller;
     let object = scene.native.scene.delta.endpoints[0].object.index();
-    let key = ModuleKey::physical(253, 7, 999_998, Some("sha-flip".into()), "");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(253, 7, 999_998), Some("sha-flip".into()));
     let info = |admission: AdmissionState| ModuleInfo {
         path: "/lib/flip.so".into(),
         key: key.clone(),

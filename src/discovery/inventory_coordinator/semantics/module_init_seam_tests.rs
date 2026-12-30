@@ -61,13 +61,7 @@ impl InitFixture {
         );
         let pin = pins.pinned().next().unwrap();
         let object = pin.id;
-        let module = ModuleKey::physical(
-            pin.key.device.major,
-            pin.key.device.minor,
-            pin.key.inode,
-            Some(pin.sha256.to_owned()),
-            pin.path,
-        );
+        let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
         let slot = |index: u32, name: &str, file_offset: u64| crate::plan::Slot {
             index,
             descriptor_index: crate::kinds::function_id(name).unwrap() + 1,

@@ -1225,9 +1225,6 @@ inventory::privileged_tests::privileged_a_call_through_two_places_counts_once
 # Known fault R69, red today: a second device number costs rows until one
 # watched file keeps one module key (unprivileged world test).
 inventory::world::tests::second_device_number_courses
-# Known fault R69, red today: one file under two overlay numbers shares its
-# endpoints between two admitted modules (unprivileged unit test).
-discovery::inventory_attach_set::tests::one_file_under_two_overlay_numbers_keeps_one_module_per_endpoint
 )
 SKIP_REASONS=(
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
@@ -1254,7 +1251,6 @@ SKIP_REASONS=(
 "needs a kernel booted with preempt=full (hosted runner 2026-12-28: the fault did not come in 8 tries); the CI group of the privileged library tests runs it in a guest with v6.12.111+preempt=full"
 "known fault, red today: inventory counts a call that goes through two places of one function twice, until it counts only the outermost call of a library; run by hand as root"
 "known fault R69, red today: a second device number costs rows until one watched file keeps one module key; unprivileged world test, run by hand exact --ignored"
-"known fault R69, red today: one file under two overlay numbers shares its endpoints between two admitted modules, so inventory rows lose every call on kernels 6.8+; unprivileged unit test, run by hand exact --ignored"
 )
 
 # Btrfs campaign cells: run only with --include-btrfs. Each needs

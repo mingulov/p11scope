@@ -14,6 +14,7 @@ impl PinnedObjects {
     pub(super) fn summary_of(id: PinnedObjectId, entry: &Entry) -> PinnedSummary<'_> {
         PinnedSummary {
             id,
+            identity: KernelFileIdentity::of(entry.known_as()),
             key: entry.raw.key,
             path: &entry.path,
             sha256: &entry.sha256,

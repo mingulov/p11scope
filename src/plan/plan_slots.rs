@@ -345,6 +345,7 @@ impl AttachPlan {
                         dev: (summary.key.device.major, summary.key.device.minor),
                         ino: summary.key.inode,
                         sha256: (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()),
+                        identity: summary.identity,
                     },
                 );
             }

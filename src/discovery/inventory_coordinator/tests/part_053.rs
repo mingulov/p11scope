@@ -82,7 +82,7 @@ fn an_unproven_pair_waits_while_nothing_can_be_told_about_its_process() {
         key,
         PairTarget::scripted_bound(
             live,
-            ModuleKey::physical(8, 1, 7400, None, "/held/live.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7400), None),
             0,
             10,
             10,

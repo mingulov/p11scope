@@ -145,9 +145,12 @@ fn only_inputs_no_process_has_are_unused() {
 
 /// `unmatched` for listed modules, with nothing seen by a scan.
 fn listed_against(hints: &[PathBuf], modules: &[(u32, String, (u64, u64), u64)]) -> Vec<String> {
-    let listed = modules
-        .iter()
-        .map(|(_, path, _, inode)| (path.as_str(), *inode));
+    let listed = modules.iter().map(|(_, path, _, inode)| {
+        (
+            path.as_str(),
+            crate::discovery::named_files::ListedFile::Ino(*inode),
+        )
+    });
     unmatched(&Sightings::default(), hints, listed)
 }
 

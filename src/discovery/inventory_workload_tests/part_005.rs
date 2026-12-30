@@ -52,7 +52,7 @@ fn h3_combined_workload() {
         .adapter()
         .live_id(9200)
         .expect("live caller");
-    let module = ModuleKey::physical(8, 1, 100_000, Some("sha000000".into()), "/scale/m0.so");
+    let module = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000), Some("sha000000".into()));
     let domain = crate::attach::capture::NativeDomainId::mint();
     let keys: Vec<_> = (0..4096)
         .map(|index| {

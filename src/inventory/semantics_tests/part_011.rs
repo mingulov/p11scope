@@ -10,13 +10,7 @@ fn retired_subset_edged_callers_without_instances_count_as_never_admitted() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -63,13 +57,7 @@ fn folded_callers_still_count_as_never_admitted_at_terminal() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -124,13 +112,7 @@ fn instanced_retired_callers_stay_silent_for_never_admitted() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -175,13 +157,7 @@ fn live_uninstanced_callers_stay_silent_for_never_admitted() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -205,7 +181,7 @@ fn retired_non_subset_edged_callers_stay_silent_for_never_admitted() {
     let lane =
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
-    let other = ModuleKey::physical(9, 9, 999, Some("ab".repeat(32)), "/other-provider.so");
+    let other = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 999), Some("ab".repeat(32)));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &other, "/other-provider.so", 200);
@@ -266,13 +242,7 @@ fn retired_subset_instanced_callers_without_joins_count_as_admitted_without_join
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -336,13 +306,7 @@ fn instanced_callers_with_joins_stay_silent_for_admitted_without_joins() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -422,13 +386,7 @@ fn live_instanced_callers_without_joins_stay_silent_for_admitted_without_joins()
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -466,7 +424,7 @@ fn retired_foreign_instanced_callers_stay_silent_for_admitted_without_joins() {
     let lane =
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
-    let other = ModuleKey::physical(9, 9, 999, Some("ab".repeat(32)), "/other-provider.so");
+    let other = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 999), Some("ab".repeat(32)));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &other, "/other-provider.so", 200);
@@ -516,14 +474,8 @@ fn retired_subset_edged_callers_with_only_foreign_instances_count_as_never_admit
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
-    let other = ModuleKey::physical(9, 9, 999, Some("ab".repeat(32)), "/other-provider.so");
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let other = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 999), Some("ab".repeat(32)));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -586,13 +538,7 @@ fn retired_subset_edged_callers_with_refused_registrations_count_as_refused_admi
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     // Two callers race one instance key: the first registers, the
     // second refuses caller-unbound.
     let first = OwnedStoppedChild::new();
@@ -690,13 +636,7 @@ fn retired_subset_edged_callers_without_refusals_stay_silent_for_refused_admissi
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let child = OwnedStoppedChild::new();
     let caller = scene.admit(child.id(), 100);
     scene.map_module(caller, child.id(), &module, pin.path, 200);
@@ -761,13 +701,7 @@ fn native_semantic_refresh_picks_share_one_registry_scan() {
             (
                 *object,
                 pin.path.to_owned(),
-                ModuleKey::physical(
-                    pin.key.device.major,
-                    pin.key.device.minor,
-                    pin.key.inode,
-                    Some(pin.sha256.to_owned()),
-                    pin.path,
-                ),
+                ModuleKey::known(pin.identity, Some(pin.sha256.to_owned())),
                 slot,
             )
         })

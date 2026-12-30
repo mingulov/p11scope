@@ -316,7 +316,7 @@ fn bind_cookie(
         .semantic_bindings
         .insert(SemanticCallerBinding::scripted(
             CallerId(9),
-            ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
             domain,
             ImageIdentity {
                 task_cookie: cookie,

@@ -18,9 +18,9 @@ fn duplicate_provider_paths_carry_device_inode_identity() {
     );
     let mut twin_view = twin.clone();
     twin_view.id = twin_id;
-    twin_view.device_major = 7;
-    twin_view.device_minor = 6;
-    twin_view.inode = 4518;
+    twin_view.identity = Some(
+        crate::discovery::identity::KernelFileIdentity::scripted(7, 6, 4518),
+    );
     presentation.modules.push(twin_view);
     presentation.modules.sort_by_key(|module| module.id);
     let path = twin.paths.first().expect("fixture paths").clone();
@@ -34,10 +34,7 @@ fn duplicate_provider_paths_carry_device_inode_identity() {
         );
     }
     assert!(
-        first.contains(&format!(
-            " [dev {}:{} ino {}]",
-            twin.device_major, twin.device_minor, twin.inode
-        )),
+        first.contains(&format!(" [{}]", twin.identity.unwrap().short())),
         "{first}"
     );
     assert!(second.contains(" [dev 7:6 ino 4518]"), "{second}");

@@ -159,9 +159,9 @@ fn canary_presentation() -> crate::inventory_present::Presentation {
         modules: vec![ModuleView {
             id: ModuleId(0),
             paths: vec!["/opt/canary-provider.so".into()],
-            device_major: 8,
-            device_minor: 1,
-            inode: 100_001,
+            identity: Some(
+                crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_001),
+            ),
             sha256: Some("ab".repeat(32)),
             build_id: Some("ccdd".into()),
             identity_source: Some("scan".into()),

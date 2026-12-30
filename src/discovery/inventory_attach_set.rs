@@ -205,11 +205,10 @@ impl InventoryAttachSet {
 
 fn module_key(pins: &PinnedObjects, object: PinnedObjectId) -> Option<AttachModuleKey> {
     let summary = pins.summary(object)?;
-    // The number that maps shows, as the rows of a scan have it.
-    let key = pins.reported_key(object)?;
     (!summary.sha256.is_empty()).then(|| AttachModuleKey {
-        object: key,
+        identity: summary.identity,
         sha256: summary.sha256.to_string(),
+        reported: pins.was_reported(object),
     })
 }
 

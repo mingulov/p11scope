@@ -7,7 +7,10 @@ use super::*;
 fn windowed_set(count: u32) -> SemanticBindingSet {
     let domain = NativeDomainId::mint();
     let pin = Arc::new(PidPin::test_proc_only(1234));
-    let module = ModuleKey::physical(7, 7, 777, None, "/window/provider.so");
+    let module = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777),
+        None,
+    );
     let mut set = SemanticBindingSet::new();
     for index in 0..count {
         set.insert(SemanticCallerBinding::scripted(
@@ -88,7 +91,10 @@ fn only_a_different_cookie_of_the_bound_domain_proves_another_caller() {
     for cookie in 1..=3u64 {
         set.insert(SemanticCallerBinding::scripted(
             CallerId(cookie as u32),
-            ModuleKey::physical(7, 7, 777, None, "/window/provider.so"),
+            ModuleKey::known(
+                crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777),
+                None,
+            ),
             bound,
             image(cookie),
             Arc::new(PidPin::test_proc_only(1234)),
@@ -189,7 +195,10 @@ fn refused_proof_bind(
 ) {
     set.insert(SemanticCallerBinding::scripted(
         CallerId(caller),
-        ModuleKey::physical(7, 7, 777, None, "/window/provider.so"),
+        ModuleKey::known(
+            crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777),
+            None,
+        ),
         domain,
         refused_proof_image(task_cookie, exec_id),
         Arc::new(PidPin::test_proc_only(1234)),
@@ -319,7 +328,10 @@ fn image_index_serves_finds_across_mutations() {
 fn image_index_dup_images_resolve_first_across_folds() {
     let domain = NativeDomainId::mint();
     let pin = Arc::new(PidPin::test_proc_only(1234));
-    let module = ModuleKey::physical(7, 7, 777, None, "/window/provider.so");
+    let module = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777),
+        None,
+    );
     let image = ImageIdentity {
         task_cookie: 5,
         exec_id: 1,

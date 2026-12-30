@@ -375,20 +375,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let modules: BTreeSet<ModuleKey> = self
             .attach_set
             .modules_with_member(endpoint)
-            .filter(|key| {
-                key.object.device.major != 0
-                    || key.object.device.minor != 0
-                    || key.object.inode != 0
-            })
-            .map(|key| {
-                ModuleKey::physical(
-                    key.object.device.major,
-                    key.object.device.minor,
-                    key.object.inode,
-                    Some(key.sha256.clone()),
-                    "",
-                )
-            })
+            .filter(|key| key.reported)
+            .map(|key| ModuleKey::known(key.identity, Some(key.sha256.clone())))
             .collect();
         if modules.is_empty() {
             return Err(format!(

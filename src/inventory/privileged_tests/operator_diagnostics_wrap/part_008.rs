@@ -142,7 +142,7 @@ fn operator_diagnostics_wrap_twin_shared_edge_publication_partitioning() -> Resu
         AdmissionState, CallerId, CallerRegistry, ModuleInfo, ModuleKey, RegistryLimits,
     };
     let mut registry = CallerRegistry::new(RegistryLimits::default_limits());
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     registry.note_mapping(
         CallerId(0),
         50,

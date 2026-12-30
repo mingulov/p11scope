@@ -357,23 +357,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|module| module.scanned.view == owner)
             .filter_map(|module| {
                 let pins = self.engine.publish.pinned();
-                let sha256 = pins.summary(module.object)?.sha256.to_string();
+                let summary = pins.summary(module.object)?;
+                let sha256 = summary.sha256.to_string();
                 // Not the number this program's container has for it, and not
-                // the one of the programs that called so far: the pass, and with
-                // it the attach set, knows them all.
-                let object = pins.reported_key(module.object)?;
+                // the one of the programs that called so far: the one identity
+                // the pass, and with it the attach set, knows them all by.
                 let attach_key = AttachModuleKey {
-                    object,
+                    identity: summary.identity,
                     sha256: sha256.clone(),
+                    reported: pins.was_reported(module.object),
                 };
                 let verdict = verdicts.get(&attach_key);
-                let key = ModuleKey::physical(
-                    object.device.major,
-                    object.device.minor,
-                    object.inode,
-                    Some(sha256),
-                    &module.scanned.path,
-                );
+                let key = ModuleKey::known(summary.identity, Some(sha256));
                 Some((
                     key.clone(),
                     native_module_info(&self.engine, module, key, verdict),

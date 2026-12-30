@@ -36,7 +36,7 @@ fn fold_churn_scans_tables_once_per_publication() {
             target,
             PairTarget::scripted_bound(
                 id,
-                ModuleKey::physical(8, 1, 7000 + caller, None, "/fold/pair.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000 + caller), None),
                 caller as u32,
                 10 + caller,
                 10 + caller,
@@ -213,7 +213,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
         bound_key,
         PairTarget::scripted_bound(
             bound_id,
-            ModuleKey::physical(8, 1, 7100, None, "/fold/bound.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7100), None),
             0,
             10,
             10,
@@ -233,7 +233,7 @@ fn fold_discloses_shared_withheld_prefix_for_bound_and_pending_targets() {
         pending_key,
         PairTarget::Pending {
             caller: pending_id,
-            modules: vec![ModuleKey::physical(8, 1, 7200, None, "/fold/pending.so")],
+            modules: vec![ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7200), None)],
             staged: 10,
             staged_ns: 0,
             endpoint: EndpointId(0),
@@ -332,7 +332,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
         bound_key,
         PairTarget::scripted_bound(
             bound_id,
-            ModuleKey::physical(8, 1, 7110, None, "/fold/bound-held.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7110), None),
             0,
             10,
             10,
@@ -344,13 +344,7 @@ fn fold_gaps_held_read_with_shared_prefix_for_bound_and_pending_targets() {
         pending_key,
         PairTarget::Pending {
             caller: pending_id,
-            modules: vec![ModuleKey::physical(
-                8,
-                1,
-                7120,
-                None,
-                "/fold/pending-held.so",
-            )],
+            modules: vec![ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7120), None)],
             staged: 10,
             staged_ns: 0,
             endpoint: EndpointId(0),
@@ -593,7 +587,7 @@ fn fold_leaves_other_callers_recovery_for_its_own_fold() {
         key,
         PairTarget::scripted_bound(
             new,
-            ModuleKey::physical(8, 1, 7300, None, "/fold/revived.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7300), None),
             0,
             10,
             10,
@@ -821,7 +815,7 @@ fn servicing_retains_live_recovery() {
         key,
         PairTarget::scripted_bound(
             live,
-            ModuleKey::physical(8, 1, 7400, None, "/fold/live.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7400), None),
             0,
             10,
             10,

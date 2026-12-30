@@ -372,7 +372,7 @@ impl CallerRegistry {
             return None;
         }
         let text_len = match &input.key.module {
-            ModuleKey::Physical { sha256, .. } => sha256.as_ref().map_or(0, String::len),
+            ModuleKey::Known { sha256, .. } => sha256.as_ref().map_or(0, String::len),
             ModuleKey::Unidentified { path } => path.len(),
         };
         let empty = JointGrantTableAllocation::for_entries(0)?;

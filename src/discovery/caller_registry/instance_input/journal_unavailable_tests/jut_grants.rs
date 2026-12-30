@@ -281,10 +281,8 @@ pub(super) fn jut_decline_capped_row_with_midflight_grant_never_evicts() {
 pub(super) fn jut_decline_capped_multi_row_observation_never_evicts() {
     let mut scene = UnlinkedScene::new();
     let (key, _id) = scene.register(3);
-    let module2 = ModuleKey::Physical {
-        dev_major: 9,
-        dev_minor: 9,
-        ino: 9,
+    let module2 = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 9),
         sha256: None,
     };
     scene

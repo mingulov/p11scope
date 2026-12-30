@@ -283,7 +283,7 @@ impl BindingScene {
             foreign,
             // Mapping-key consistency is what matters here, not the
             // filesystem: nonzero so the key is identifiable.
-            module: ModuleKey::physical(7, 7, 777, None, "/task3/provider.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
         }
     }
 
@@ -540,7 +540,7 @@ fn native_semantic_domain_binding_uses_retained_custody() {
         Err(SemanticBindingRefusal::MappingIncomplete)
     );
     set_sight(1_005);
-    let other = ModuleKey::physical(7, 7, 778, None, "/task3/other.so");
+    let other = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 778), None);
     assert_eq!(
         scene.bind(caller, &other, detailed, image),
         Err(SemanticBindingRefusal::ModuleConflict)

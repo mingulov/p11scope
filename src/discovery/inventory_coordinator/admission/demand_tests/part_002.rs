@@ -268,13 +268,7 @@ fn preedge_caller_for_demand(
         .pins()
         .summary(object)
         .expect("the lane pins the required object");
-    let key = ModuleKey::physical(
-        summary.key.device.major,
-        summary.key.device.minor,
-        summary.key.inode,
-        (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()),
-        summary.path,
-    );
+    let key = ModuleKey::known(summary.identity, (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()));
     coordinator.registry_mut().apply_admitted(
         Admitted::for_test(caller, pid),
         ModuleInfo {
@@ -603,31 +597,27 @@ fn a_call_into_one_library_does_not_date_the_first_call_into_another() {
     }
 }
 
-/// One file can stand in two rows: once as the file system names it, once as
-/// the maps show it. The first row ended, so a call now is a call through the
-/// second, and only that one is dated.
+/// Two files stand in two rows: the first row ended, so a call now through
+/// the second dates only that one — however the maps show it. One file is
+/// one row no matter how many names it has; only another file is another row.
 #[test]
 fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
     let mut coordinator = coordinator_for_demand();
-    let (major, minor, inode) = (77, 7, 7);
-    let (lane, object) =
-        lane_over_file_with(&self_mapped_shared_object(), "demand-two-rows", |pins| {
-            let object = pins.pinned().next().unwrap().id;
-            pins.show_in_maps_for_test(object, major, minor, inode);
-        });
+    let dir = tempfile::tempdir().unwrap();
+    let path_b = dir.path().join("younger.so");
+    crate::discovery::identity::write_fixture_library(&path_b);
+    let (lane_b, object_b) = lane_over_file_with(&path_b, "demand-younger", |pins| {
+        let object = pins.pinned().next().unwrap().id;
+        pins.show_in_maps_for_test(object, 77, 7, 7);
+    });
+    let (lane_a, object_a) = lane_over_file(&self_mapped_shared_object(), "demand-older");
     let pid = std::process::id();
     let start = crate::attach::monotonic_ns().expect("a test clock reads");
-    let caller = preedge_caller_for_demand(&mut coordinator, &lane, pid, object, start);
+    let caller = preedge_caller_for_demand(&mut coordinator, &lane_a, pid, object_a, start);
     let registry = coordinator.registry();
     let ended = registry.edges_of(caller).next().unwrap().module;
-    let summary = lane.subset().pins().summary(object).unwrap();
-    let key = ModuleKey::physical(
-        major,
-        minor,
-        inode,
-        Some(summary.sha256.to_string()),
-        summary.path,
-    );
+    let summary = lane_b.subset().pins().summary(object_b).unwrap();
+    let key = ModuleKey::known(summary.identity, Some(summary.sha256.to_string()));
     let info = ModuleInfo {
         path: summary.path.to_string(),
         key: key.clone(),
@@ -650,8 +640,13 @@ fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
         SLOT,
         start + 100,
     )]);
-    let admission =
-        coordinator.admit_demand_sources(&lane, &raw, NOW, &mut detected_now(), &mut allowance(4));
+    let admission = coordinator.admit_demand_sources(
+        &lane_b,
+        &raw,
+        NOW,
+        &mut detected_now(),
+        &mut allowance(4),
+    );
     assert_eq!(admission.attempted.len(), 1);
     let registry = coordinator.registry();
     let mapped = registry.module_id_for(&key).unwrap();

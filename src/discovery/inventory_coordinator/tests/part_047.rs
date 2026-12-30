@@ -25,8 +25,8 @@ fn settled_aggregates_replay_byte_equal_to_the_snapshot() {
     let mut state = StreamState::new();
     // Mappings for the demoted triggers (the scene's own
     // adapter-resolved caller, fresh keys, admitted).
-    let key_a = ModuleKey::physical(8, 1, 9101, Some("sha9101".into()), "/lib/ma.so");
-    let key_b = ModuleKey::physical(8, 1, 9102, Some("sha9102".into()), "/lib/mb.so");
+    let key_a = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 9101), Some("sha9101".into()));
+    let key_b = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 9102), Some("sha9102".into()));
     for (key, path) in [(&key_a, "/lib/ma.so"), (&key_b, "/lib/mb.so")] {
         native.scene.coordinator.registry_mut().note_mapping(
             caller,

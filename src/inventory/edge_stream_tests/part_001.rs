@@ -36,8 +36,7 @@ fn harness(callers: usize, modules: usize) -> Harness {
 }
 
 fn key(index: u64) -> ModuleKey {
-    let path = format!("/scale/m{index}.so");
-    ModuleKey::physical(8, 1, 100_000 + index, Some(format!("sha{index:06}")), &path)
+    ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000 + index), Some(format!("sha{index:06}")))
 }
 
 fn caller(harness: &Harness, index: u32) -> CallerId {

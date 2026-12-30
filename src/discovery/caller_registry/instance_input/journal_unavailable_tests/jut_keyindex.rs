@@ -108,10 +108,8 @@ fn assert_evict_matches_oracle(
 #[test]
 pub(super) fn image_router_probes_match_scan_oracles() {
     let mut scene = UnlinkedScene::with_limits(64);
-    let module_b = ModuleKey::Physical {
-        dev_major: 9,
-        dev_minor: 9,
-        ino: 99,
+    let module_b = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 99),
         sha256: None,
     };
     scene

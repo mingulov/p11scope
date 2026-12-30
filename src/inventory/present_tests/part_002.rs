@@ -351,7 +351,7 @@ fn pending_exhaustion_marks_coverage_partial_without_rows() {
 fn pending_demoted_marks_coverage_partial_without_rows() {
     let mut presentation = pending_presentation(|harness| {
         let live = harness.coordinator().adapter().live_id(70_000).unwrap();
-        let key = ModuleKey::physical(8, 1, 770_001, Some("sha770001".into()), "/lib/mp.so");
+        let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 770_001), Some("sha770001".into()));
         harness.coordinator_mut().registry_mut().note_mapping(
             live,
             70_000,

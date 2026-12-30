@@ -374,8 +374,7 @@ fn mixed_coverage_renders_identically_in_json_jsonl_and_dashboard() {
     harness.advance(100);
     let at = harness.now_ns();
     let key = |index: u64| {
-        let path = format!("/scale/m{index}.so");
-        ModuleKey::physical(8, 1, 100_000 + index, Some(format!("sha{index:06}")), &path)
+        ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000 + index), Some(format!("sha{index:06}")))
     };
     {
         let registry = harness.coordinator_mut().registry_mut();

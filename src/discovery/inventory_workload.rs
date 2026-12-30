@@ -488,12 +488,9 @@ pub(crate) fn scale_module_info(index: usize, endpoints: usize) -> ModuleInfo {
     let path = format!("/scale/m{index}.so");
     ModuleInfo {
         path: path.clone(),
-        key: ModuleKey::physical(
-            8,
-            1,
-            100_000 + index as u64,
+        key: ModuleKey::known(
+            crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000 + index as u64),
             Some(format!("sha{index:06}")),
-            &path,
         ),
         double_loaded: false,
         build_id: None,

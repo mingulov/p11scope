@@ -835,6 +835,7 @@ fn test_identity(ino: u64, sha: &str) -> TargetObject {
     TargetObject {
         dev: (8, 1),
         ino,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino),
         sha256: Some(sha.into()),
     }
 }

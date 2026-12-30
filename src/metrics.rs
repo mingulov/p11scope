@@ -512,7 +512,10 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
     struct Key {
         names: Vec<String>,
         aliased: bool,
-        target: Option<((u64, u64), u64, Option<String>)>,
+        target: Option<(
+            crate::discovery::identity::KernelFileIdentity,
+            Option<String>,
+        )>,
         file_offset: u64,
         mode: u8,
         semantic_authorized: bool,
@@ -529,7 +532,7 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
             target: report
                 .target_object
                 .as_ref()
-                .map(|target| (target.dev, target.ino, target.sha256.clone())),
+                .map(|target| (target.identity, target.sha256.clone())),
             file_offset: report.file_offset,
             mode: report.mode as u8,
             semantic_authorized: report.semantic_authorized,

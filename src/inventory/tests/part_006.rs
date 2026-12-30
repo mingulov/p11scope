@@ -223,7 +223,7 @@ fn json_document_carries_the_exact_schema_id_and_clock_basis() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -322,7 +322,7 @@ fn json_unbound_use_carries_folded_entry_counts() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -359,7 +359,7 @@ fn text_module_detail_states_unbound_entry_lower_bound() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -419,7 +419,7 @@ fn text_module_detail_omits_unidentified_use_for_identified_caller_rows() {
         .adapter_mut()
         .admit(8, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     // The module registers through the mapped caller only, so the
     // bound caller's witness row has no mapping edge to it: its
     // caller is identified and the gap names it.
@@ -478,7 +478,7 @@ fn text_module_detail_omits_unidentified_use_for_a_zero_entry_bound() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -525,7 +525,7 @@ fn text_summary_states_unattributed_use_totals() {
         (11u64, "sha0011", "/lib/a.so"),
         (12u64, "sha0012", "/lib/b.so"),
     ] {
-        let key = ModuleKey::physical(8, 1, ino, Some(sha.into()), path);
+        let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino), Some(sha.into()));
         coordinator.registry_mut().note_mapping(
             caller,
             pid,
@@ -543,8 +543,8 @@ fn text_summary_states_unattributed_use_totals() {
             100,
         );
     }
-    let key_a = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
-    let key_b = ModuleKey::physical(8, 1, 12, Some("sha0012".into()), "/lib/b.so");
+    let key_a = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
+    let key_b = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 12), Some("sha0012".into()));
     coordinator.registry_mut().note_unbound_witness_with_image(vec![key_a], 110, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 744, None);
     coordinator.registry_mut().note_unbound_witness_with_image(vec![key_b.clone()], 111, crate::discovery::native_binding::UnboundReason::NoLiveCaller, 100, None);
     coordinator.registry_mut().note_unbound_witness_with_image(vec![key_b], 112, crate::discovery::native_binding::UnboundReason::BeforeAdmission, 56, None);
@@ -588,7 +588,7 @@ fn text_summary_states_a_single_unattributed_row_in_singular() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -622,7 +622,7 @@ fn text_summary_omits_unattributed_use_for_a_zero_entry_bound() {
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,
@@ -677,7 +677,7 @@ fn text_summary_omits_unattributed_use_for_identified_caller_rows() {
         .adapter_mut()
         .admit(8, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         mapped,
         8,

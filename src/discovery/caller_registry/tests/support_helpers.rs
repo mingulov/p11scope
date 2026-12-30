@@ -7,7 +7,10 @@ use super::*;
 pub(super) fn module_info(path: &str, ino: u64, admission: AdmissionState) -> ModuleInfo {
     ModuleInfo {
         path: path.into(),
-        key: ModuleKey::physical(8, 1, ino, Some(format!("sha{ino:04}")), path),
+        key: ModuleKey::known(
+            crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino),
+            Some(format!("sha{ino:04}")),
+        ),
         double_loaded: false,
         build_id: None,
         identity_source: Some("mountinfo".into()),

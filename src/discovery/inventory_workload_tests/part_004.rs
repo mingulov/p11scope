@@ -505,7 +505,7 @@ fn inject_discovery_loss() {
     // that was never mapped drops with its own gap.
     let now = harness.now_ns();
     let caller = harness.coordinator().adapter().live_id(70_000).unwrap();
-    let ghost = ModuleKey::physical(8, 9, 999, Some("ghost".into()), "/loss/ghost.so");
+    let ghost = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 9, 999), Some("ghost".into()));
     harness
         .coordinator_mut()
         .registry_mut()

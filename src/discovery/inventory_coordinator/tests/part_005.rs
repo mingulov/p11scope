@@ -22,16 +22,18 @@ fn native_and_catalog_projections_take_admission_only_from_the_attach_set() {
         reason: "a.so needs 3 more endpoints; the attach set is full".into(),
     };
     let path = a.to_str().unwrap();
-    let key = ModuleKey::physical(
-        module.scanned.key.device.major,
-        module.scanned.key.device.minor,
-        module.scanned.key.inode,
-        Some("sha-a".into()),
-        path,
-    );
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(module.scanned.key.device.major, module.scanned.key.device.minor, module.scanned.key.inode), Some("sha-a".into()));
     let object = crate::inspect_system::CatalogObject {
         path: path.into(),
         key: module.scanned.key,
+        identity: Some(
+            crate::discovery::identity::KernelFileIdentity::scripted(
+                module.scanned.key.device.major,
+                module.scanned.key.device.minor,
+                module.scanned.key.inode,
+            ),
+        ),
+        reported: true,
         sha256: Some("sha-a".into()),
         build_id: None,
         identity_source: Some("mountinfo"),
@@ -129,6 +131,8 @@ pub(super) fn capture_catalog(
             crate::inspect_system::CatalogObject {
                 path: summary.path.to_string(),
                 key: summary.key,
+                identity: Some(summary.identity),
+                reported: pins.was_reported(summary.id),
                 sha256: Some(summary.sha256.to_string()),
                 build_id: None,
                 identity_source: Some("mountinfo"),

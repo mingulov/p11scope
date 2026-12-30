@@ -18,33 +18,22 @@ fn prearm_mapped_requires_matching_digest() {
         .next()
         .expect("one pinned object");
     let (key, sha256) = (summary.key, summary.sha256.to_string());
+    let identity = summary.identity;
     assert!(!sha256.is_empty(), "the pin carries a proven digest");
     coordinator.absorb_prearm_plan(1_000);
     coordinator.take_target_delta();
-    // Same key, wrong digest: unmapped.
+    // Same identity, wrong digest: unmapped.
     coordinator.registry_mut().scripted_module_edge(
-        ModuleKey::physical(
-            key.device.major,
-            key.device.minor,
-            key.inode,
-            Some("deadbeef".repeat(8)),
-            "/scripted/prearm.so",
-        ),
+        ModuleKey::known(identity, Some("deadbeef".repeat(8))),
         CallerId(7),
     );
     assert!(
         !coordinator.prearm_rows()[0].mapped,
         "a digest mismatch is not the pinned object"
     );
-    // Same key, matching digest: mapped.
+    // Same identity, matching digest: mapped.
     coordinator.registry_mut().scripted_module_edge(
-        ModuleKey::physical(
-            key.device.major,
-            key.device.minor,
-            key.inode,
-            Some(sha256),
-            "/scripted/prearm.so",
-        ),
+        ModuleKey::known(identity, Some(sha256)),
         CallerId(7),
     );
     assert!(

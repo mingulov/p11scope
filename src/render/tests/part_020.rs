@@ -109,6 +109,7 @@ fn profile_none_pair() {
     second.target_object = Some(crate::plan::TargetObject {
         dev: (8, 1),
         ino: 71,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 71),
         sha256: None,
     });
     rows.push(second);
@@ -147,6 +148,7 @@ fn profile_some_pair() {
     rows[0].target_object = Some(crate::plan::TargetObject {
         dev: (8, 1),
         ino: 71,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 71),
         sha256: Some("3".repeat(64)),
     });
     rows[0].total_ns = 50;

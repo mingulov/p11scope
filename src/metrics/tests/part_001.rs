@@ -585,6 +585,8 @@ fn merge_fixture(
         target_object: Some(crate::plan::TargetObject {
             dev: (8, 1),
             ino,
+            identity:
+                crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino),
             sha256: Some("aa".into()),
         }),
         ordinals: vec![],

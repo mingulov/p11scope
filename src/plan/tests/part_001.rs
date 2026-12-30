@@ -8,6 +8,7 @@ fn borrowed_projection_metadata_matches_exact_lookups_and_empty_twins() {
         TargetObject {
             dev: (8, 1),
             ino: 42,
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 42),
             sha256: Some("11".repeat(32)),
         },
     );

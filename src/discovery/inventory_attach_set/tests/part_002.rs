@@ -28,7 +28,7 @@ fn a_module_past_512_endpoints_is_admitted_under_inventory_but_not_detailed() {
         Some((endpoints - 1) as u32)
     );
     assert_eq!(
-        outcome.verdicts.get(&module_key(&big, "sha-big")),
+        outcome.verdicts.get(&key_in(&pins, &big)),
         Some(&AttachVerdict::Admitted {
             endpoints: endpoints as usize,
             reasons: vec![]
@@ -40,7 +40,7 @@ fn a_module_past_512_endpoints_is_admitted_under_inventory_but_not_detailed() {
     let outcome = other.absorb(&detailed, &pins);
     assert_eq!(other.len(), 0);
     assert!(matches!(
-        outcome.verdicts.get(&module_key(&big, "sha-big")),
+        outcome.verdicts.get(&key_in(&pins, &big)),
         Some(AttachVerdict::Refused { reason }) if reason.contains("Inventory policy")
     ));
 }
@@ -103,9 +103,9 @@ fn a_rewritten_file_is_hooked_as_a_new_one_and_the_old_one_is_not_extended() {
 
     // Rewritten in place: same inode and raw key, new size, ctime and
     // digest, and one more endpoint.
-    let inode = module_key(&a, "sha-v1").object.inode;
+    let inode = object_key(&a).inode;
     std::fs::write(&a, "provider-a-v2-longer").unwrap();
-    assert_eq!(module_key(&a, "sha-v2").object.inode, inode);
+    assert_eq!(object_key(&a).inode, inode);
     for pass in 0..2 {
         let pins = pass_pins(&[(&a, "sha-v2")]);
         let modules = [module(&pins, &a, &offsets(4))];
@@ -115,7 +115,7 @@ fn a_rewritten_file_is_hooked_as_a_new_one_and_the_old_one_is_not_extended() {
         assert_eq!(new.count(), if pass == 0 { 4 } else { 0 });
         assert_eq!(set.len(), 3 + 4);
         assert!(matches!(
-            outcome.verdicts.get(&module_key(&a, "sha-v2")),
+            outcome.verdicts.get(&key_in(&pins, &a)),
             Some(AttachVerdict::Admitted { endpoints: 4, .. })
         ));
         let changed: Vec<&AttachGap> = outcome
@@ -250,7 +250,7 @@ fn copyup_pair_admits_both_sides_under_one_key() {
     for lower_first in [false, true] {
         let mut set = InventoryAttachSet::new(budget(4096));
         let policy = AdmissionPolicy::Inventory(set.budget());
-        let (pins, key) = copyup_pair_pins(&upper_path, &lower_path);
+        let (pins, _key) = copyup_pair_pins(&upper_path, &lower_path);
         let upper_module = copyup_module(&pins, &upper_path, "sha-u", &offsets(3), None);
         let lower_module = copyup_module(&pins, &upper_path, "sha-l", &offsets(3), Some(0));
         let modules = if lower_first {
@@ -261,10 +261,7 @@ fn copyup_pair_admits_both_sides_under_one_key() {
         let outcome = set.absorb(&lower(&modules, &pins, policy), &pins);
         assert_eq!(set.len(), 6, "lower_first={lower_first}");
         for sha in ["sha-u", "sha-l"] {
-            let module_key = AttachModuleKey {
-                object: key,
-                sha256: sha.to_string(),
-            };
+            let module_key = key_for(&pins, sha);
             match outcome.verdicts.get(&module_key) {
                 Some(AttachVerdict::Admitted { endpoints, .. }) => {
                     assert_eq!(*endpoints, 3, "lower_first={lower_first}");
@@ -325,10 +322,7 @@ fn copyup_spanning_pass_admits_upper_via_aggregate_link() {
         ),
         &pins1,
     );
-    match pass1.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-l".to_string(),
-    }) {
+    match pass1.verdicts.get(&key_for(&pins1, "sha-l")) {
         Some(AttachVerdict::Admitted { endpoints, .. }) => assert_eq!(*endpoints, 3),
         other => panic!("pass 1 must retain the lower file: {other:?}"),
     }
@@ -343,10 +337,7 @@ fn copyup_spanning_pass_admits_upper_via_aggregate_link() {
     );
     assert_eq!(set.len(), 6, "both sides attach");
     for sha in ["sha-u", "sha-l"] {
-        let module_key = AttachModuleKey {
-            object: key,
-            sha256: sha.to_string(),
-        };
+        let module_key = key_for(&pins2, sha);
         match pass2.verdicts.get(&module_key) {
             Some(AttachVerdict::Admitted { .. }) => {}
             other => panic!("pass 2 must admit {sha} as a companion: {other:?}"),
@@ -386,10 +377,7 @@ fn a_file_proven_below_a_copy_is_hooked_also_when_its_pass_misses_the_copy() {
         &pins1,
     );
     assert!(matches!(
-        pass1.verdicts.get(&AttachModuleKey {
-            object: key,
-            sha256: "sha-u".to_string(),
-        }),
+        pass1.verdicts.get(&key_for(&pins1, "sha-u")),
         Some(AttachVerdict::Admitted { .. })
     ));
     // Pass 2: the lone proven lower, no companion in the aggregate.
@@ -427,10 +415,7 @@ fn a_file_proven_below_a_copy_is_hooked_also_when_its_pass_misses_the_copy() {
     for sha in ["sha-u", "sha-l"] {
         assert!(
             matches!(
-                pass3.verdicts.get(&AttachModuleKey {
-                    object: key,
-                    sha256: sha.to_string(),
-                }),
+                pass3.verdicts.get(&key_for(&pair_pins, sha)),
                 Some(AttachVerdict::Admitted { .. })
             ),
             "pass 3 knows {sha}"
@@ -487,10 +472,7 @@ fn copyup_third_identity_under_pair_refuses_without_disturbing_it() {
         ),
         &pins2,
     );
-    match pass2.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-t".to_string(),
-    }) {
+    match pass2.verdicts.get(&key_for(&pins2, "sha-t")) {
         Some(AttachVerdict::Refused { reason }) => assert!(
             reason.contains("through a third file"),
             "the newcomer keeps its own reason: {reason}"
@@ -548,10 +530,7 @@ fn pair_proof_admission_notes_branch_and_both_digests() {
     );
     assert!(
         matches!(
-            pass1.verdicts.get(&AttachModuleKey {
-                object: key,
-                sha256: "sha-u".to_string(),
-            }),
+            pass1.verdicts.get(&key_for(&pair_pins, "sha-u")),
             Some(AttachVerdict::Admitted { .. })
         ),
         "pass 1 retains the upper"

@@ -553,13 +553,14 @@ fn a_left_out_file_of_another_aggregate_is_still_refused() {
 }
 
 /// Libraries with that many endpoints each, in discovery order: the attach
-/// set, the key of each, and all their endpoints in ID order.
+/// set, the stored key plus the maps key of each (mappers and `by_raw`
+/// still count rows), and all their endpoints in ID order.
 pub(crate) fn libraries(
     sizes: &[u64],
 ) -> (
     tempfile::TempDir,
     InventoryAttachSet,
-    Vec<AttachModuleKey>,
+    Vec<(AttachModuleKey, ObjectKey)>,
     Vec<AttachEndpoint>,
 ) {
     let dir = tempfile::tempdir().unwrap();
@@ -584,7 +585,7 @@ pub(crate) fn libraries(
     let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
     let keys = files
         .iter()
-        .map(|(path, sha)| module_key(path, sha))
+        .map(|(path, _)| (key_in(&pins, path), object_key(path)))
         .collect();
     (dir, set, keys, absorbed.delta.endpoints)
 }
@@ -613,14 +614,14 @@ fn a_named_small_library_is_hooked_before_everything_else() {
         set.note_mappers(
             true,
             [
-                (&keys[0].object, 200),
-                (&keys[1].object, 9),
-                (&keys[2].object, 1),
+                (&keys[0].1, 200),
+                (&keys[1].1, 9),
+                (&keys[2].1, 1),
             ],
         );
-        name(&mut set, &keys[2]);
+        name(&mut set, &keys[2].0);
         set.sort_drain_order(&mut endpoints, backend);
-        let named = set.by_raw[&keys[2].object][0];
+        let named = set.by_raw[&keys[2].1][0];
         let done = endpoints
             .iter()
             .rposition(|endpoint| endpoint.object == named)
@@ -640,7 +641,7 @@ fn a_named_small_library_is_hooked_before_everything_else() {
 #[test]
 fn a_named_giant_does_not_keep_the_others_waiting() {
     let (_dir, mut set, keys, mut endpoints) = libraries(&[6734, 40, 68]);
-    name(&mut set, &keys[0]);
+    name(&mut set, &keys[0].0);
     set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
     assert_eq!(turns(&endpoints)[..4], [0, 1, 0, 2]);
 }
@@ -648,7 +649,7 @@ fn a_named_giant_does_not_keep_the_others_waiting() {
 #[test]
 fn every_large_library_moves_on_in_each_round() {
     let (_dir, mut set, keys, mut waiting) = libraries(&[2000, 2000, 2000, 2000]);
-    let mapped: Vec<_> = keys.iter().map(|key| (&key.object, 30)).collect();
+    let mapped: Vec<_> = keys.iter().map(|key| (&key.1, 30)).collect();
     set.note_mappers(true, mapped);
     let link = 96;
     // Each round has time for two links only.
@@ -667,7 +668,7 @@ fn every_large_library_moves_on_in_each_round() {
 #[test]
 fn a_library_nobody_maps_waits_behind_those_in_use_but_not_for_ever() {
     let (_dir, mut set, keys, mut endpoints) = libraries(&[20, 300, 300]);
-    set.note_mappers(true, [(&keys[1].object, 1), (&keys[2].object, 1)]);
+    set.note_mappers(true, [(&keys[1].1, 1), (&keys[2].1, 1)]);
     set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
     assert_eq!(turns(&endpoints), [1, 0, 1, 2]);
 }
@@ -700,14 +701,14 @@ fn a_named_library_that_is_replaced_keeps_the_first_place() {
         let mut endpoints = absorbed.delta.endpoints;
         assert_eq!(endpoints.len(), 40 + 68);
         set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
-        let new = set.by_raw[&module_key(&sign, "sha-2").object][0];
+        let new = set.by_raw[&object_key(&sign)][0];
         assert_eq!(endpoints[0].object == new, named);
     }
 }
 
 /// Before Linux 6.8, maps shows a file on an overlay under another number than
 /// `stat`. A library that was named and one that a scan found are one module
-/// only when both go by the number that maps shows.
+/// under the pin's identity, whatever maps shows.
 #[test]
 fn a_named_library_is_the_module_that_a_scan_finds() {
     let dir = tempfile::tempdir().unwrap();
@@ -719,8 +720,8 @@ fn a_named_library_is_the_module_that_a_scan_finds() {
     crate::discovery::identity::let_maps_show_for_test(&mut named, maps);
     let modules = [module(&named, &a, &offsets(3))];
     let outcome = set.absorb(&lower_named(&modules, &named, policy), &named);
-    let shown: Vec<_> = outcome.verdicts.keys().map(|module| module.object).collect();
-    assert_eq!(shown, [maps]);
+    let shown: Vec<_> = outcome.verdicts.keys().cloned().collect();
+    assert_eq!(shown, [key_in(&named, &a)]);
 }
 
 /// Files with these contents, each with one function, and the plan over them.
@@ -937,7 +938,6 @@ fn every_owner_of_a_file_learns_that_new_hooks_replace_its_own() {
 /// membership, so a count's endpoint resolves to two modules and no row
 /// takes any call ("their endpoint is shared by 2 admitted modules").
 #[test]
-#[ignore = "known fault: one file under two overlay numbers shares its endpoints between two modules (R69)"]
 fn one_file_under_two_overlay_numbers_keeps_one_module_per_endpoint() {
     use crate::discovery::identity::{
         ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,

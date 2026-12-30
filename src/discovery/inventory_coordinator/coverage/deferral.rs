@@ -115,13 +115,7 @@ fn fold_deferred_id(
 /// attribution, mid-run and folded alike): one spelling, so the folded
 /// gap can only attribute where the per-receipt gaps did.
 fn attach_module_registry_key(key: &AttachModuleKey) -> ModuleKey {
-    ModuleKey::physical(
-        key.object.device.major,
-        key.object.device.minor,
-        key.object.inode,
-        Some(key.sha256.clone()),
-        "",
-    )
+    ModuleKey::known(key.identity, Some(key.sha256.clone()))
 }
 
 /// Gap subject for a caller the departed fold defers: over one

@@ -738,10 +738,8 @@ fn install_background_grants(scene: &mut JointScene, n: u64) {
     use crate::discovery::instances::InstanceId;
     let receipt = meter_receipt();
     let domain = NativeDomainId::try_mint().expect("fresh domain");
-    let module = crate::discovery::caller_registry::ModuleKey::Physical {
-        dev_major: 31,
-        dev_minor: 31,
-        ino: 31031,
+    let module = crate::discovery::caller_registry::ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(31, 31, 31031),
         sha256: None,
     };
     for router in 0..n {

@@ -229,10 +229,8 @@ fn staged_disposal_fold_mid_disposal_defers_and_preserves() {
     ledger.prepare_capacity().unwrap();
     let domain = NativeDomainId::try_mint().expect("fresh domain");
     let caller = CallerId(7);
-    let module_key = ModuleKey::Physical {
-        dev_major: 1,
-        dev_minor: 2,
-        ino: 3,
+    let module_key = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
         sha256: None,
     };
     let _module = registry.scripted_module_edge(module_key.clone(), caller);
@@ -456,10 +454,8 @@ fn staged_disposal_sync_fallback_disposal_while_pending_panics_in_debug() {
                     exec_id: 1,
                 },
                 InstanceId::from_raw(9),
-                ModuleKey::Physical {
-                    dev_major: 1,
-                    dev_minor: 2,
-                    ino: 9,
+                ModuleKey::Known {
+                    identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 9),
                     sha256: None,
                 },
             ),
@@ -500,10 +496,8 @@ fn staged_disposal_sync_fallback_tee_while_pending_panics_in_debug() {
                     exec_id: 1,
                 },
                 InstanceId::from_raw(10),
-                ModuleKey::Physical {
-                    dev_major: 1,
-                    dev_minor: 2,
-                    ino: 10,
+                ModuleKey::Known {
+                    identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 10),
                     sha256: None,
                 },
             ),

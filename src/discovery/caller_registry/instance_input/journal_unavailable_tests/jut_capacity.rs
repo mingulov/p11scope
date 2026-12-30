@@ -43,10 +43,8 @@ pub(super) fn staged_only_row_with_module_independent_negative_keeps_no_priority
             .registry
             .note_instance(AdmittedInstance::scripted(junk, CallerId(99)));
         let genuine_caller = CallerId(8);
-        let genuine_module = ModuleKey::Physical {
-            dev_major: 9,
-            dev_minor: 9,
-            ino: 99,
+        let genuine_module = ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 99),
             sha256: None,
         };
         scene.registry.note_mapping(
@@ -406,10 +404,8 @@ pub(super) fn mapping_staged_after_registration_grants_no_priority() {
             .note_instance(AdmittedInstance::scripted(junk, CallerId(99)));
     }
     let genuine_caller = CallerId(8);
-    let genuine_module = ModuleKey::Physical {
-        dev_major: 9,
-        dev_minor: 9,
-        ino: 99,
+    let genuine_module = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 99),
         sha256: None,
     };
     let genuine = InstanceKey::scripted(

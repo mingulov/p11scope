@@ -811,25 +811,14 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
 
     /// The attach set's key of a registry module.
     fn attach_key(&self, module: ModuleId) -> Option<AttachModuleKey> {
-        let ModuleKey::Physical {
-            dev_major,
-            dev_minor,
-            ino,
+        let ModuleKey::Known {
+            identity,
             sha256: Some(sha256),
         } = &self.registry.module(module)?.key
         else {
             return None;
         };
-        Some(AttachModuleKey {
-            object: scopekit_procfs::maps::ObjectKey {
-                device: scopekit_procfs::maps::Device {
-                    major: *dev_major,
-                    minor: *dev_minor,
-                },
-                inode: *ino,
-            },
-            sha256: sha256.clone(),
-        })
+        self.attach_set.stored_module_key(*identity, sha256)
     }
 
     /// When the last probe of a registry module was set.

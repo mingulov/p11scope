@@ -102,10 +102,8 @@ fn joint_capture_owner_commit_batch_below_prepay_refuses_full_gracefully() {
             )
             .expect("coordinator builds");
             let scene = JointScene::new();
-            let module = ModuleKey::Physical {
-                dev_major: 1,
-                dev_minor: 2,
-                ino: 3,
+            let module = ModuleKey::Known {
+                identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
                 sha256: None,
             };
             let caller = CallerId(7);
@@ -621,10 +619,8 @@ fn joint_capture_owner_seal_replay_resource_refusal_disposes_head_keeps_joint() 
             .expect("coordinator builds");
             let scene = JointScene::new();
             let bootstrap = scene.bootstrap();
-            let module = ModuleKey::Physical {
-                dev_major: 1,
-                dev_minor: 2,
-                ino: 3,
+            let module = ModuleKey::Known {
+                identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
                 sha256: None,
             };
             let caller = CallerId(7);

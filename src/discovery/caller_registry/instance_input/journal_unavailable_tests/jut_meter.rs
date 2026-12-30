@@ -304,10 +304,12 @@ pub(super) fn meter_evict_reason_counts_populated_bucket_exactly() {
         };
         let router = InstanceId::from_raw(9);
         for n in 0..k {
-            let module = ModuleKey::Physical {
-                dev_major: 1,
-                dev_minor: 2,
-                ino: 1000 + n as u64,
+            let module = ModuleKey::Known {
+                identity: crate::discovery::identity::KernelFileIdentity::scripted(
+                    1,
+                    2,
+                    1000 + n as u64,
+                ),
                 sha256: None,
             };
             scene

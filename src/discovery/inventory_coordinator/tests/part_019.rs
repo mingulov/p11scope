@@ -38,7 +38,7 @@ fn fold_costly_last_caller_waits_for_a_fresh_credit_window() {
         target,
         PairTarget::scripted_bound(
             heavy,
-            ModuleKey::physical(8, 1, 7000, None, "/fold/pair.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
             0,
             10,
             10,
@@ -162,7 +162,7 @@ fn fold_close_drain_defers_queued_pins_on_stop_and_resumes_exact() {
             .semantic_bindings
             .insert_for_test(semantics::SemanticCallerBinding::scripted(
                 id,
-                ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
                 domain,
                 ImageIdentity {
                     task_cookie: 500 + u64::from(caller),
@@ -267,7 +267,7 @@ fn stage_latched_close_scene() -> (
             .semantic_bindings
             .insert_for_test(semantics::SemanticCallerBinding::scripted(
                 id,
-                ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
                 domain,
                 ImageIdentity {
                     task_cookie: 500 + u64::from(caller),
@@ -482,7 +482,7 @@ fn stage_close_backlog(
             .semantic_bindings
             .insert_for_test(semantics::SemanticCallerBinding::scripted(
                 id,
-                ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
                 domain,
                 ImageIdentity {
                     task_cookie: 600 + u64::from(caller),
@@ -598,7 +598,7 @@ fn fold_asks_for_a_stop_while_it_reads_the_staged_changes() {
         let (mut native, _live) = NativeScene::new();
         let id = stage_exited_caller(&mut native, 5200, 100);
         let waiting = stage_exited_caller(&mut native, 5201, 100);
-        let module = ModuleKey::physical(7, 7, 777, None, "/counted/provider.so");
+        let module = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None);
         for _ in 0..changes {
             native
                 .scene

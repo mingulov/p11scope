@@ -36,13 +36,7 @@ fn prepare_owner_after_catalog(
         .prepare_legacy_promotion_candidate(caller, lane.domain())
         .expect("the actual catalog retains the original eligible caller");
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     let slot = scene.h0.0.borrow().io.held.slot(0, "C_SignInit");
     let prepared = lane
         .prepare_caller_admission(candidate.pin(), slot, &module, |bytes| {

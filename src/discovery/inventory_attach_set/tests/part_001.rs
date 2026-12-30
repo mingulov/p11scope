@@ -157,24 +157,33 @@ pub(crate) fn lower_named(
     plan::build_from_sources_for_policy(modules, &[], pins, policy)
 }
 
-fn module_key(path: &Path, sha256: &str) -> AttachModuleKey {
+fn object_key(path: &Path) -> ObjectKey {
     let metadata = std::fs::metadata(path).unwrap();
     use std::os::unix::fs::MetadataExt as _;
-    AttachModuleKey {
-        object: ObjectKey {
-            device: Device {
-                major: u64::from(libc::major(metadata.dev())),
-                minor: u64::from(libc::minor(metadata.dev())),
-            },
-            inode: metadata.ino(),
+    ObjectKey {
+        device: Device {
+            major: u64::from(libc::major(metadata.dev())),
+            minor: u64::from(libc::minor(metadata.dev())),
         },
-        sha256: sha256.to_string(),
+        inode: metadata.ino(),
     }
 }
 
 /// The module key a pin store files `path` under (raw key may be forged).
 fn key_in(pins: &PinnedObjects, path: &Path) -> AttachModuleKey {
     super::module_key(pins, id_of(pins, path)).unwrap()
+}
+
+/// The module key a pin store files the pin with this digest under.
+/// For pairs that share one maps key (copy-up tests), where the digest
+/// tells the pins apart.
+fn key_for(pins: &PinnedObjects, sha256: &str) -> AttachModuleKey {
+    let id = pins
+        .pinned()
+        .find(|summary| summary.sha256 == sha256)
+        .unwrap()
+        .id;
+    super::module_key(pins, id).unwrap()
 }
 
 /// `path` pinned under another raw maps key and mount: a container view.
@@ -333,14 +342,14 @@ fn endpoint_ids_stay_stable_across_passes() {
     assert_eq!(ids_by_target(&set), before);
     assert_eq!(set.len(), 5);
     assert_eq!(
-        second.verdicts.get(&module_key(&a, "sha-a")),
+        second.verdicts.get(&key_in(&pins, &a)),
         Some(&AttachVerdict::Admitted {
             endpoints: 3,
             reasons: vec![]
         })
     );
     assert_eq!(
-        second.verdicts.get(&module_key(&b, "sha-b")),
+        second.verdicts.get(&key_in(&pins, &b)),
         Some(&AttachVerdict::Admitted {
             endpoints: 2,
             reasons: vec![]
@@ -399,8 +408,8 @@ fn drain_order_prefers_the_most_mapped_module_first() {
     ];
     let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
     assert_eq!(absorbed.delta.endpoints.len(), 42);
-    let big_key = module_key(&big, "sha-big").object;
-    let small_key = module_key(&small, "sha-small").object;
+    let big_key = object_key(&big);
+    let small_key = object_key(&small);
     set.note_mappers(true, [(&big_key, 35), (&small_key, 1)]);
     let mut endpoints = absorbed.delta.endpoints;
     set.sort_drain_order(&mut endpoints, AttachBackend::Multi);
@@ -455,12 +464,12 @@ fn drain_order_small_modules_first_despite_a_heavily_mapped_giant() {
         absorbed.delta.endpoints.len(),
         6734 + 70 + 100 + 1000 + 512 + 513
     );
-    let kit_key = module_key(&kit, "sha-kit").object;
-    let opensc_key = module_key(&opensc, "sha-opensc").object;
-    let ykcs11_key = module_key(&ykcs11, "sha-ykcs11").object;
-    let other_key = module_key(&other, "sha-other").object;
-    let boundary512_key = module_key(&boundary512, "sha-boundary512").object;
-    let boundary513_key = module_key(&boundary513, "sha-boundary513").object;
+    let kit_key = object_key(&kit);
+    let opensc_key = object_key(&opensc);
+    let ykcs11_key = object_key(&ykcs11);
+    let other_key = object_key(&other);
+    let boundary512_key = object_key(&boundary512);
+    let boundary513_key = object_key(&boundary513);
     set.note_mappers(
         true,
         [
@@ -544,8 +553,8 @@ fn drain_order_applies_the_mapper_key_only_on_multi() {
     ];
     let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
     assert_eq!(absorbed.delta.endpoints.len(), 42);
-    let big_key = module_key(&big, "sha-big").object;
-    let small_key = module_key(&small, "sha-small").object;
+    let big_key = object_key(&big);
+    let small_key = object_key(&small);
     set.note_mappers(true, [(&big_key, 35), (&small_key, 1)]);
     let mut singles = absorbed.delta.endpoints.clone();
     set.sort_drain_order(&mut singles, AttachBackend::Singles);
@@ -588,8 +597,8 @@ fn drain_order_with_scope_limited_counts_keeps_smallest_first() {
     ];
     let absorbed = set.absorb(&lower(&modules, &pins, policy), &pins);
     assert_eq!(absorbed.delta.endpoints.len(), 42);
-    let big_key = module_key(&big, "sha-big").object;
-    let small_key = module_key(&small, "sha-small").object;
+    let big_key = object_key(&big);
+    let small_key = object_key(&small);
     set.note_mappers(false, [(&big_key, 35), (&small_key, 1)]);
     let mut endpoints = absorbed.delta.endpoints;
     set.sort_drain_order(&mut endpoints, AttachBackend::Singles);
@@ -681,7 +690,7 @@ fn an_alias_path_or_view_of_one_inode_adds_no_endpoints() {
     let outcome = set.absorb(&lower(&modules, &pins, policy), &pins);
     assert!(outcome.delta.is_empty(), "{:?}", outcome.delta);
     assert_eq!(
-        outcome.verdicts.get(&module_key(&a, "sha-a")),
+        outcome.verdicts.get(&key_in(&pins, &alias)),
         Some(&AttachVerdict::Admitted {
             endpoints: 3,
             reasons: vec![]
@@ -695,7 +704,7 @@ fn an_alias_path_or_view_of_one_inode_adds_no_endpoints() {
             major: 0,
             minor: 4242,
         },
-        inode: module_key(&a, "sha-a").object.inode,
+        inode: object_key(&a).inode,
     };
     let mut pins = PinnedObjects::empty();
     assert!(
@@ -721,7 +730,7 @@ fn mapper_counts_sum_aliases_replace_per_pass_and_need_a_system_view() {
     let modules = [module(&pins, &a, &offsets(3))];
     let delta = set.absorb(&lower(&modules, &pins, policy), &pins).delta;
     let object = delta.endpoints[0].object;
-    let key = module_key(&a, "sha-a").object;
+    let key = object_key(&a);
     // The same file through another mount view: an alias raw key.
     let view_key = ObjectKey {
         device: Device {
@@ -820,7 +829,7 @@ fn budget_exhaustion_refuses_the_module_by_name_with_one_gap() {
     let outcome = set.absorb(&plan, &pins);
     assert!(outcome.delta.is_empty(), "{:?}", outcome.delta);
     assert_eq!(set.len(), 6);
-    let Some(AttachVerdict::Refused { reason }) = outcome.verdicts.get(&module_key(&b, "sha-b"))
+    let Some(AttachVerdict::Refused { reason }) = outcome.verdicts.get(&key_in(&pins, &b))
     else {
         panic!("B must be refused: {:?}", outcome.verdicts);
     };
@@ -836,7 +845,7 @@ fn budget_exhaustion_refuses_the_module_by_name_with_one_gap() {
     let modules = [module(&pins, &b, &offsets(4))];
     let outcome = set.absorb(&lower_named(&modules, &pins, policy), &pins);
     assert!(matches!(
-        outcome.verdicts.get(&module_key(&b, "sha-b")),
+        outcome.verdicts.get(&key_in(&pins, &b)),
         Some(AttachVerdict::Refused { .. })
     ));
     assert!(outcome.gaps.is_empty(), "{:?}", outcome.gaps);
@@ -874,7 +883,7 @@ fn growth_past_the_budget_keeps_retained_endpoints_and_says_so() {
     assert_eq!(set.len(), 8);
     assert_eq!(ids_by_target(&set), retained_ids);
     let Some(AttachVerdict::Admitted { endpoints, reasons }) =
-        outcome.verdicts.get(&module_key(&a, "sha-a"))
+        outcome.verdicts.get(&key_in(&pins, &a))
     else {
         panic!("A keeps its endpoints: {:?}", outcome.verdicts);
     };
@@ -884,7 +893,7 @@ fn growth_past_the_budget_keeps_retained_endpoints_and_says_so() {
     assert_eq!(plan::growth_omitted_count(&reasons[0]), Some(1));
     assert!(reasons[0].contains("kept its 5"), "{reasons:?}");
     let Some(AttachVerdict::Admitted { endpoints, reasons }) =
-        outcome.verdicts.get(&module_key(&b, "sha-b"))
+        outcome.verdicts.get(&key_in(&pins, &b))
     else {
         panic!("B keeps its endpoints: {:?}", outcome.verdicts);
     };
@@ -892,6 +901,6 @@ fn growth_past_the_budget_keeps_retained_endpoints_and_says_so() {
     assert_eq!(reasons.len(), 1, "the lowering's refusal is disclosed");
     assert_eq!(outcome.gaps.len(), 1, "{:?}", outcome.gaps);
     assert_eq!(outcome.gaps[0].budget, Some((ENDPOINT_RESOURCE, 8, 9)));
-    assert_eq!(set.module_endpoints(&module_key(&a, "sha-a")), Some(5));
-    assert_eq!(set.module_endpoints(&module_key(&b, "sha-b")), Some(3));
+    assert_eq!(set.module_endpoints(&key_in(&pins, &a)), Some(5));
+    assert_eq!(set.module_endpoints(&key_in(&pins, &b)), Some(3));
 }

@@ -310,7 +310,7 @@ fn a_dashboard_run_streams_what_a_classic_run_streams() {
     harness.commit();
     let started = harness.now_ns();
     let caller = harness.coordinator().adapter().live_id(83_000).unwrap();
-    let key = ModuleKey::physical(8, 1, 100_000, Some("sha000000".into()), "/scale/m0.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000), Some("sha000000".into()));
     harness.advance(1_000);
     let at = harness.now_ns();
     {

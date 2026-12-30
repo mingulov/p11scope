@@ -846,13 +846,7 @@ fn admitted_self_with_edge() -> (InventoryCoordinator<OsProcessSource>, CallerId
     );
     coordinator.apply_reconcile_events(&events, started_ns);
     let caller = coordinator.adapter().live_id(pid).expect("self admits");
-    let key = ModuleKey::physical(
-        8,
-        1,
-        975_001,
-        Some("dr37sched".to_string()),
-        "/sched/provider.so",
-    );
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 975_001), Some("dr37sched".to_string()));
     coordinator.registry_mut().scripted_module_edge(key, caller);
     (coordinator, caller)
 }

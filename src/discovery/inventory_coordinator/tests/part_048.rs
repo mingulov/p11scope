@@ -319,10 +319,8 @@ fn info_attribution_scales_with_batch_not_registry() {
     // A full table of distractor instances on one unrelated
     // pair: no-match rows must not pay for them.
     let domain = crate::attach::capture::NativeDomainId::try_mint().expect("fresh domain");
-    let module_key = ModuleKey::Physical {
-        dev_major: 9,
-        dev_minor: 9,
-        ino: 9,
+    let module_key = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(9, 9, 9),
         sha256: None,
     };
     native

@@ -26,7 +26,7 @@ fn domain() -> NativeDomainId {
 }
 
 fn module_key(ino: u64) -> ModuleKey {
-    ModuleKey::physical(8, 1, ino, Some(format!("sha-{ino}")), "/lib/x.so")
+    ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino), Some(format!("sha-{ino}")))
 }
 
 fn binding(caller: u32, dom: NativeDomainId) -> SemanticCallerBinding {

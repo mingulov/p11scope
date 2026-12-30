@@ -182,7 +182,7 @@ fn map_sibling_module(conv: &mut ConversionScene, key: &ModuleKey, path: &str, a
 
 #[test]
 fn native_semantic_finalize_invalidation_narrows_partition_scopes() {
-    let other = ModuleKey::physical(7, 7, 778, None, "/task3/other.so");
+    let other = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 778), None);
 
     // File invalidation with a position narrows to the bound module:
     // only that module's edge fences, the sibling module stays clean.

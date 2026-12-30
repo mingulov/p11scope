@@ -402,13 +402,7 @@ fn module_info(index: usize, admission: AdmissionState, endpoints: Option<usize>
     let path = format!("/budget/b{index}.so");
     ModuleInfo {
         path: path.clone(),
-        key: ModuleKey::physical(
-            8,
-            2,
-            200_000 + index as u64,
-            Some(format!("bsha{index:06}")),
-            &path,
-        ),
+        key: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 2, 200_000 + index as u64), Some(format!("bsha{index:06}"))),
         double_loaded: false,
         build_id: None,
         identity_source: Some("workload".into()),

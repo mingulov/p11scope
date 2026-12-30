@@ -640,10 +640,7 @@ fn stage_projection(
             pins.summary(slot.object),
         ) {
             let sha256 = (!actual.sha256.is_empty()).then_some(actual.sha256);
-            if expected.dev != (actual.key.device.major, actual.key.device.minor)
-                || expected.ino != actual.key.inode
-                || expected.sha256.as_deref() != sha256
-            {
+            if expected.identity != actual.identity || expected.sha256.as_deref() != sha256 {
                 return Err(CounterFailure::Projection);
             }
         }

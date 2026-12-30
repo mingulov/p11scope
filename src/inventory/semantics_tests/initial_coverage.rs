@@ -163,7 +163,10 @@ fn native_semantic_initial_coverage_requires_strictly_earlier_positive_use() {
 fn native_semantic_initial_coverage_uses_earliest_registration_for_exact_pair() {
     let mut conv = ConversionScene::new();
     let module = conv.scene.module.clone();
-    let other = ModuleKey::physical(7, 7, 778, None, "/task3/other.so");
+    let other = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 778),
+        None,
+    );
     let sibling = CallerId(conv.caller.0 + 1);
     conv.scene.map(sibling, std::process::id() + 1, 60);
     map_sibling_module(&mut conv, &other, "/task3/other.so", 70);

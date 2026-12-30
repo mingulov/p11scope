@@ -805,13 +805,7 @@ fn privileged_journal_marker_ordinary_capture_mints_no_birth() -> Result<()> {
     // production row read uses its pin, nothing else.
     let binding = SemanticCallerBinding::scripted(
         CallerId(0),
-        ModuleKey::physical(
-            key.device.major,
-            key.device.minor,
-            key.inode,
-            None,
-            &provider.display().to_string(),
-        ),
+        ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(key.device.major, key.device.minor, key.inode), None),
         domain,
         before[0],
         target.pin.clone(),

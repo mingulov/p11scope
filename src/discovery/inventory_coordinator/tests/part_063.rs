@@ -25,7 +25,7 @@ fn a_refusal_that_lost_no_call_is_a_note_at_the_end() {
             .admit(pid, ImageAuthority::ScanPinned, 40)
             .unwrap();
         let library = |inode: u64, path: &str| {
-            let key = ModuleKey::physical(8, 1, inode, Some(format!("sha{inode}")), path);
+            let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, inode), Some(format!("sha{inode}")));
             let info = ModuleInfo {
                 path: path.into(),
                 key: key.clone(),

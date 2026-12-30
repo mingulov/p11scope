@@ -103,12 +103,11 @@ pub(super) fn native_module_info(
 }
 
 fn catalog_module_key(object: &crate::inspect_system::CatalogObject) -> ModuleKey {
-    ModuleKey::physical(
-        object.key.device.major,
-        object.key.device.minor,
-        object.key.inode,
-        object.sha256.clone(),
-        &object.path,
+    object.identity.map_or(
+        ModuleKey::Unidentified {
+            path: object.path.clone(),
+        },
+        |identity| ModuleKey::known(identity, object.sha256.clone()),
     )
 }
 
@@ -541,10 +540,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             {
                 let object = &catalog.objects[object_index];
                 let observation = &object.observations[observation_index];
-                let attach_key = object.sha256.as_ref().map(|sha256| AttachModuleKey {
-                    object: object.key,
-                    sha256: sha256.clone(),
-                });
+                let attach_key =
+                    object
+                        .identity
+                        .zip(object.sha256.as_ref())
+                        .map(|(identity, sha256)| AttachModuleKey {
+                            identity,
+                            sha256: sha256.clone(),
+                            reported: object.reported,
+                        });
                 let verdict = attach_key.as_ref().and_then(|key| verdicts.get(key));
                 retirement_admission_known &= !observation.double_loaded
                     && matches!(verdict, Some(AttachVerdict::Admitted { reasons, .. }) if reasons.is_empty());

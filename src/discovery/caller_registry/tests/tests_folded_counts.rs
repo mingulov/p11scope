@@ -463,7 +463,10 @@ pub(super) fn a_no_mapping_edge_row_names_its_caller_and_no_gap_carries_a_tgid()
         0,
         None,
     );
-    let ghost = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
+    let ghost = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 77),
+        Some("sha0077".into()),
+    );
     registry.note_unbound_witness_with_image(
         vec![ghost],
         220,
@@ -742,7 +745,10 @@ pub(super) fn counted_use_is_history_for_a_retired_caller_but_never_invents_an_e
     assert_eq!(edge.entry_last_seen_ns, Some(140));
     // Without a mapping edge the count is dropped with one memoized
     // gap, however often the refresh repeats it.
-    let missing = ModuleKey::physical(8, 1, 99, Some("sha0099".into()), "/lib/z.so");
+    let missing = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 99),
+        Some("sha0099".into()),
+    );
     registry.note_counted_use(None, CallerId(0), &missing, 4, 100, 140, 0);
     registry.publish();
     registry.note_counted_use(None, CallerId(0), &missing, 6, 100, 150, 0);

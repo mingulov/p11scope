@@ -361,10 +361,27 @@ impl Unused {
 /// none of the listed files, each a path as mapped and an inode number. A
 /// path as mapped counts by itself; an inode number counts only with the
 /// path the input leads to, because it repeats between file systems.
+/// What a listed module offers the inode tiebreak of [`unmatched`]: a
+/// recorded inode number, or an identity answering from its pin.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ListedFile {
+    Ino(u64),
+    Identity(Option<crate::discovery::identity::KernelFileIdentity>),
+}
+
+impl ListedFile {
+    fn ino_matches(&self, ino: u64) -> bool {
+        match self {
+            Self::Ino(number) => *number == ino,
+            Self::Identity(identity) => identity.is_some_and(|identity| identity.same_pin_ino(ino)),
+        }
+    }
+}
+
 pub(crate) fn unmatched<'a>(
     sightings: &Sightings,
     inputs: &[PathBuf],
-    listed: impl Iterator<Item = (&'a str, u64)> + Clone,
+    listed: impl Iterator<Item = (&'a str, ListedFile)> + Clone,
 ) -> Vec<String> {
     let mut unmatched = Vec::new();
     for input in inputs {
@@ -376,13 +393,13 @@ pub(crate) fn unmatched<'a>(
             Lead::File { file, path } => file.metadata().ok().map(|meta| (path, meta.ino())),
             Lead::Missing | Lead::Unfollowed => None,
         };
-        let found = listed.clone().any(|(path, inode)| {
+        let found = listed.clone().any(|(path, file)| {
             let was = scopekit_procfs::maps::deleted_name_str(path).unwrap_or(path);
             crate::discovery::identity::target_paths_equal(&spelled, path)
                 || crate::discovery::identity::target_paths_equal(&spelled, was)
                 || leads
                     .as_ref()
-                    .is_some_and(|(led, number)| led == Path::new(was) && *number == inode)
+                    .is_some_and(|(led, number)| led == Path::new(was) && file.ino_matches(*number))
         });
         if !found {
             unmatched.push(spelled);

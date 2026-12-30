@@ -7,7 +7,7 @@
 use scopekit_procfs::maps::ObjectKey;
 
 /// The row key of an opened file as its mount gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MappingFileKey {
     /// The fd's mount identity from `/proc/self/fdinfo`. Zero for lexical
     /// map-derived values that have no opened fd and are therefore not

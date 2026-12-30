@@ -482,7 +482,7 @@ fn observed_presentation() -> Presentation {
     harness.stage_scale(&spec);
     harness.commit();
     let caller = harness.coordinator().adapter().live_id(81_000).unwrap();
-    let key = ModuleKey::physical(8, 1, 100_000, Some("sha000000".into()), "/scale/m0.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000), Some("sha000000".into()));
     let init = SemanticCall {
         function: "C_SignInit".into(),
         rv: 0,

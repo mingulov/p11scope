@@ -727,6 +727,7 @@ fn prearm_used_modules_fails_closed_on_unattributable() {
     report.target_object = Some(crate::plan::TargetObject {
         dev: (8, 1),
         ino: 42,
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 42),
         sha256: None,
     });
     assert_eq!(

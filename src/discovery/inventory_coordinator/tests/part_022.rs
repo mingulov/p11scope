@@ -26,7 +26,7 @@ fn fold_inserts_one_tombstone_per_distinct_folded_image() {
             .semantic_bindings
             .insert_for_test(semantics::SemanticCallerBinding::scripted(
                 id,
-                ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
                 domain,
                 ImageIdentity {
                     task_cookie: cookie,

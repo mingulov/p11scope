@@ -5,7 +5,7 @@ fn counted_use_for_a_refused_module_stages_no_count() {
     // count (the witness stands); the absolute staging self-heals
     // on the next refresh after admission.
     let (mut native, caller) = NativeScene::new();
-    let refused = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/r.so");
+    let refused = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 77), Some("sha0077".into()));
     let info = ModuleInfo {
         path: "/lib/r.so".into(),
         key: refused.clone(),

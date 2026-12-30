@@ -234,9 +234,9 @@ pub(crate) struct CallerView {
 pub(crate) struct ModuleView {
     pub id: ModuleId,
     pub paths: Vec<String>,
-    pub device_major: u64,
-    pub device_minor: u64,
-    pub inode: u64,
+    /// The file for display suffixes and the exclude tiebreak; `None`
+    /// for an unidentified module, which renders zeros as before.
+    pub identity: Option<crate::discovery::identity::KernelFileIdentity>,
     pub sha256: Option<String>,
     pub build_id: Option<String>,
     pub identity_source: Option<String>,

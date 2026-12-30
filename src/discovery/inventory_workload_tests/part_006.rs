@@ -65,6 +65,10 @@ mod c1b {
                 device: Device { major: 8, minor: 1 },
                 inode: 4_242,
             },
+            identity: Some(
+                crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 4_242),
+            ),
+            reported: true,
             sha256: Some("sha-softhsm2".into()),
             build_id: None,
             identity_source: Some("mountinfo"),

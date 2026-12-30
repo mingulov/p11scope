@@ -14,6 +14,7 @@ fn ownership_gap_lines_count_every_unowned_row() {
         row.target_object = Some(crate::plan::TargetObject {
             dev: (8, 1),
             ino: 71,
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 71),
             sha256: None,
         });
         row

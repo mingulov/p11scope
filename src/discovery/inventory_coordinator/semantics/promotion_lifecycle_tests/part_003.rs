@@ -22,7 +22,12 @@ fn selected_subset_refuses_uncovered_and_unloaded_providers() {
     // permissions are physical-file-keyed.
     let unidentified = coordinator
         .registry_mut()
-        .scripted_module_edge(ModuleKey::physical(0, 0, 0, None, "/nowhere/x.so"), caller);
+        .scripted_module_edge(
+            ModuleKey::Unidentified {
+                path: "/nowhere/x.so".to_string(),
+            },
+            caller,
+        );
     let err = coordinator
         .prepare_selected_subset(unidentified)
         .expect_err("non-physical key refuses");

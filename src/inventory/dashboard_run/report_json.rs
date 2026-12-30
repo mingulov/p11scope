@@ -124,16 +124,24 @@ pub(in crate::inventory) fn module_json(
         .clone()
         .map(serde_json::Value::from)
         .unwrap_or(serde_json::Value::Null);
+    let mut identity = record.identity.map(|identity| identity.json_device_inode());
+    let identity = identity
+        .get_or_insert_with(|| serde_json::json!({"device": {"major": 0, "minor": 0}, "inode": 0}));
+    if let Some(identity) = identity.as_object_mut() {
+        identity.insert("sha256".to_string(), sha256);
+        identity.insert(
+            "build_id".to_string(),
+            serde_json::to_value(&record.build_id).expect("build id serializes"),
+        );
+        identity.insert(
+            "source".to_string(),
+            serde_json::to_value(&record.identity_source).expect("source serializes"),
+        );
+    }
     let mut value = serde_json::json!({
         "id": record.id.label(),
         "paths": record.paths.iter().collect::<Vec<_>>(),
-        "identity": {
-            "device": {"major": record.device_major, "minor": record.device_minor},
-            "inode": record.inode,
-            "sha256": sha256,
-            "build_id": record.build_id,
-            "source": record.identity_source,
-        },
+        "identity": identity,
         "admission": {
             "state": record.admission.label(),
             "class": record.admission_class,

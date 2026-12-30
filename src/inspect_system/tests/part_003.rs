@@ -687,6 +687,10 @@ fn object(
     CatalogObject {
         path: path.into(),
         key: key(inode),
+        identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
+            8, 1, inode,
+        )),
+        reported: true,
         sha256: sha256.map(str::to_string),
         build_id: None,
         identity_source: sha256.map(|_| "mountinfo"),

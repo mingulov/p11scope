@@ -59,7 +59,10 @@ fn module_miss_line_stands_once_and_leaves_once_the_library_is_seen() {
         pid,
         ModuleInfo {
             path: softhsm.into(),
-            key: ModuleKey::physical(8, 1, 11, Some("sha0011".into()), softhsm),
+            key: ModuleKey::known(
+                crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11),
+                Some("sha0011".into()),
+            ),
             double_loaded: false,
             build_id: None,
             identity_source: Some("mountinfo".into()),

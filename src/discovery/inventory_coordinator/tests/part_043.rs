@@ -338,7 +338,7 @@ fn settled_recovery_captures_the_live_caller_generation() {
         key,
         PairTarget::Bound {
             caller,
-            module: ModuleKey::physical(8, 1, 7000, None, "/fold/settle-pair.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
             endpoint,
             base: 5,
             staged: 5,
@@ -396,7 +396,7 @@ fn caller_fold_captures_the_record_generation() {
         key,
         PairTarget::Bound {
             caller,
-            module: ModuleKey::physical(8, 1, 7001, None, "/fold/record-pair.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7001), None),
             endpoint,
             base: 5,
             staged: 5,
@@ -817,7 +817,7 @@ fn demotion_without_metadata_drops_with_the_bound_caller_pid() {
         key,
         PairTarget::Bound {
             caller,
-            module: ModuleKey::physical(8, 1, 7002, None, "/fold/demote-pair.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7002), None),
             endpoint,
             base: 5,
             staged: 5,

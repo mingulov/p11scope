@@ -61,7 +61,10 @@ pub(super) fn adapter_and_registry_memory_lens_move_with_admission() {
     assert_eq!(zero.modules_by_key.len, 0);
     assert_eq!(zero.gap_index.len, 0);
     registry.records.callers.insert(id);
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11),
+        Some("sha0011".into()),
+    );
     registry.scripted_module_edge(key, id);
     registry.push_gap_as(
         RegistryGap {
@@ -143,9 +146,13 @@ pub(super) fn per_entry_heap_costs_stay_pinned() {
     // Round 4 correction (Opus blocker 1): the production path
     // costs 3561/edge, exceeding the round-1 3072 ceiling from a
     // test-only edge. Pinned at 4096 (measured + 535 headroom).
+    // One-file identity: the fixed identity keeps one more device
+    // number per key than the raw triple it replaces (+8 heap
+    // bytes/key), so the production path costs 4119/edge. Pinned at
+    // 4654 (measured + the same 535 headroom).
     assert!(
-        per_edge <= 4096,
-        "one production edge insert cost {per_edge} heap bytes/edge (total {total_bytes} for {N_EDGES}), ceiling 4096"
+        per_edge <= 4654,
+        "one production edge insert cost {per_edge} heap bytes/edge (total {total_bytes} for {N_EDGES}), ceiling 4654"
     );
 }
 

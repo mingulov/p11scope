@@ -821,7 +821,7 @@ fn unrouted_calls_of_a_provably_other_caller_keep_the_bound_history() {
             .semantic_bindings
             .insert(SemanticCallerBinding::scripted(
                 CallerId(9),
-                ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+                ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
                 domain,
                 ImageIdentity {
                     task_cookie: BOUND,

@@ -498,13 +498,7 @@ fn demotion_retirement_round5_folded_instances_saturate_run_wide_across_provider
     let caller = CallerId(7);
     let mut modules = Vec::new();
     for index in 0..5u32 {
-        let key = ModuleKey::physical(
-            8,
-            1,
-            100 + u64::from(index),
-            None,
-            &format!("/lib/p{index}.so"),
-        );
+        let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100 + u64::from(index)), None);
         modules.push(registry.scripted_module_edge(key, caller));
     }
     for (module_index, module) in modules.iter().enumerate() {

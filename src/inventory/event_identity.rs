@@ -120,14 +120,19 @@ impl<'a> IdentityIndex<'a> {
         };
         let module = identity.record;
         let (path, status) = identity_path(identity.path);
-        json!({
+        let mut context = json!({
             "id": id.label(),
-            "device_major": module.device_major,
-            "device_minor": module.device_minor,
-            "inode": module.inode,
             "path": path,
             "status": status.label(),
-        })
+        });
+        let numbers = module.identity.map(|identity| identity.json_flat_numbers());
+        let numbers = numbers.unwrap_or(json!({"device_major": 0, "device_minor": 0, "inode": 0}));
+        if let (Some(context), Some(numbers)) = (context.as_object_mut(), numbers.as_object()) {
+            for (key, value) in numbers {
+                context.insert(key.clone(), value.clone());
+            }
+        }
+        context
     }
 }
 

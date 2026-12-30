@@ -287,13 +287,8 @@ impl CountOwnership {
                                     index.cells += usize::from(is_new);
                                 }
                                 CountMembershipItem::Module { object, module } => {
-                                    let key = ModuleKey::physical(
-                                        module.object.device.major,
-                                        module.object.device.minor,
-                                        module.object.inode,
-                                        Some(module.sha256),
-                                        "",
-                                    );
+                                    let key =
+                                        ModuleKey::known(module.identity, Some(module.sha256));
                                     let is_new = !index.objects.contains_key(&object.index());
                                     let members = index.objects.entry(object.index()).or_default();
                                     index.cells += usize::from(is_new)
@@ -359,7 +354,7 @@ impl CountOwnership {
                 }
                 observation.authoritative &= matches!(
                     key,
-                    ModuleKey::Physical {
+                    ModuleKey::Known {
                         sha256: Some(_),
                         ..
                     }

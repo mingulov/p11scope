@@ -42,7 +42,7 @@ impl SemanticProviderTarget {
         watched: &RetainedInventoryTarget,
     ) -> Option<usize> {
         let text = match module {
-            ModuleKey::Physical { sha256, .. } => sha256.as_ref(),
+            ModuleKey::Known { sha256, .. } => sha256.as_ref(),
             ModuleKey::Unidentified { path } => Some(path),
         };
         let module_bytes = match text.filter(|text| text.capacity() != 0) {

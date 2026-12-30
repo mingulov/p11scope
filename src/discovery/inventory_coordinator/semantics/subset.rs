@@ -79,30 +79,28 @@ impl AttestedSubset {
                 .zip(other.pins.summary(slot.object))
                 .is_some_and(|(ours, theirs)| {
                     !ours.sha256.is_empty()
-                        && ours.key == theirs.key
+                        && ours.identity == theirs.identity
                         && ours.sha256 == theirs.sha256
                         && ours.build_id == theirs.build_id
                 })
         })
     }
 
-    /// The watched endpoint must be this attested provider's physical
-    /// file, with its retained whole-file digest. Paths and matching
-    /// content in another inode cannot supply this association.
+    /// The watched endpoint must be this attested provider's file, with
+    /// its retained whole-file digest. Paths and matching content in
+    /// another file cannot supply this association.
     ///
-    /// The key-and-digest match below is a selector: the maps key is not
-    /// unique, so a colliding file can pass it. Binding authority is the
-    /// H0 receipt, which keeps only ranges whose `map_files` identity
-    /// matches the observer's own self-mapping of the held fd.
+    /// The identity-and-digest match below is a selector: binding
+    /// authority is the H0 receipt, which keeps only ranges whose
+    /// `map_files` identity matches the observer's own self-mapping of
+    /// the held fd.
     pub(crate) fn proves_provider_module(
         &self,
         object: PinnedObjectId,
         module: &ModuleKey,
     ) -> bool {
-        let ModuleKey::Physical {
-            dev_major,
-            dev_minor,
-            ino,
+        let ModuleKey::Known {
+            identity,
             sha256: Some(sha256),
         } = module
         else {
@@ -117,10 +115,7 @@ impl AttestedSubset {
         if pin.sha256 != sha256 {
             return false;
         }
-        // A pre-6.8 overlay split also proves through the entry-carried
-        // maps rendering; see `PinnedObjects::object_matches_key`.
-        self.pins
-            .object_matches_key(object, *dev_major, *dev_minor, *ino)
+        pin.identity == *identity
     }
 
     /// Tests-only envelope: conversion tests script descriptor shapes
@@ -144,17 +139,15 @@ impl AttestedSubset {
 /// Find the retained provider object a live module key names, over the
 /// merged post-acceptance pins (the same id space the subset carries:
 /// matching pre-merge input pins would name the wrong objects).
-/// Mirrors [`AttestedSubset::proves_provider_module`]: physical device
+/// Mirrors [`AttestedSubset::proves_provider_module`]: the owner's
 /// identity plus the retained whole-file digest. Paths and matching
-/// content in another inode cannot supply this association.
+/// content in another file cannot supply this association.
 pub(super) fn provider_object_for_key(
     pins: &PinnedObjects,
     module: &ModuleKey,
 ) -> Option<PinnedObjectId> {
-    let ModuleKey::Physical {
-        dev_major,
-        dev_minor,
-        ino,
+    let ModuleKey::Known {
+        identity,
         sha256: Some(sha256),
     } = module
     else {
@@ -164,34 +157,24 @@ pub(super) fn provider_object_for_key(
         return None;
     }
     pins.pinned()
-        .find(|pin| {
-            pin.sha256 == sha256 && pins.object_matches_key(pin.id, *dev_major, *dev_minor, *ino)
-        })
+        .find(|pin| pin.sha256 == sha256 && pin.identity == *identity)
         .map(|pin| pin.id)
 }
 
 /// Joint-label pre-filter: whether a module key names this retained
 /// provider object. The third mirror of
-/// [`AttestedSubset::proves_provider_module`]: the SAME physical-key join
-/// through the single [`PinnedObjects::object_matches_key`] predicate —
-/// including the entry-carried maps rendering on a pre-6.8 overlay split —
-/// so a split-proved binding labels identically at admission, labeling,
+/// [`AttestedSubset::proves_provider_module`]: the SAME identity join,
+/// so a proved binding labels identically at admission, labeling,
 /// and selection. Key-only: a positive here still requires the full proof.
 pub(crate) fn module_key_names_object(
     pins: &PinnedObjects,
     object: PinnedObjectId,
     key: &ModuleKey,
 ) -> bool {
-    let ModuleKey::Physical {
-        dev_major,
-        dev_minor,
-        ino,
-        ..
-    } = key
-    else {
+    let ModuleKey::Known { identity, .. } = key else {
         return false;
     };
-    pins.object_matches_key(object, *dev_major, *dev_minor, *ino)
+    pins.identity(object) == Some(*identity)
 }
 
 pub(crate) struct SubsetPreparation {

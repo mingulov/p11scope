@@ -283,10 +283,8 @@ fn joint_capture_owner_commit_batch_stages_into_owned_ledger() {
     .expect("coordinator builds");
     let mut scene = JointScene::new();
     let bootstrap = scene.bootstrap();
-    let module = ModuleKey::Physical {
-        dev_major: 1,
-        dev_minor: 2,
-        ino: 3,
+    let module = ModuleKey::Known {
+        identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
         sha256: None,
     };
     let caller = CallerId(7);
@@ -491,10 +489,8 @@ fn joint_capture_owner_pipeline_stages_4096_then_full_falls_back_exact() {
         fn new() -> Self {
             let mut coordinator = Self::coordinator();
             let scene = JointScene::new();
-            let module = ModuleKey::Physical {
-                dev_major: 1,
-                dev_minor: 2,
-                ino: 3,
+            let module = ModuleKey::Known {
+                identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
                 sha256: None,
             };
             let caller = CallerId(7);

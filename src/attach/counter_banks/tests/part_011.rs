@@ -20,6 +20,7 @@ fn a_held_file_stays_bound_when_the_plan_names_it_by_its_maps_key() {
             crate::plan::TargetObject {
                 dev: (key.device.major, key.device.minor),
                 ino: key.inode,
+                identity: pins.summary(slot.object).unwrap().identity,
                 sha256: Some(sha256.into()),
             },
         );

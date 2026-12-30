@@ -157,7 +157,10 @@ pub(super) fn same_path_distinct_objects_are_distinct_modules() {
     let mut registry = registry();
     let first = module_info("/opt/prov.so", 11, AdmissionState::Admitted);
     let mut second = module_info("/opt/prov.so", 12, AdmissionState::Admitted);
-    second.key = ModuleKey::physical(8, 1, 12, Some("sha0012".into()), "/opt/prov.so");
+    second.key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 12),
+        Some("sha0012".into()),
+    );
     registry.note_mapping(CallerId(0), 50, first, 100);
     registry.note_mapping(CallerId(1), 51, second, 100);
     registry.publish();

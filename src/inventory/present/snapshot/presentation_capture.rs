@@ -135,23 +135,16 @@ impl Presentation {
             let record = registry
                 .module(*id)
                 .expect("captured modules are registry records");
-            let (device_major, device_minor, inode, sha256) = match &record.key {
-                crate::discovery::caller_registry::ModuleKey::Physical {
-                    dev_major,
-                    dev_minor,
-                    ino,
-                    sha256,
-                } => (*dev_major, *dev_minor, *ino, sha256.clone()),
-                crate::discovery::caller_registry::ModuleKey::Unidentified { .. } => {
-                    (0, 0, 0, None)
+            let (identity, sha256) = match &record.key {
+                crate::discovery::caller_registry::ModuleKey::Known { identity, sha256 } => {
+                    (Some(*identity), sha256.clone())
                 }
+                crate::discovery::caller_registry::ModuleKey::Unidentified { .. } => (None, None),
             };
             modules.push(ModuleView {
                 id: *id,
                 paths: record.paths.iter().cloned().collect(),
-                device_major,
-                device_minor,
-                inode,
+                identity,
                 sha256,
                 build_id: record.build_id.clone(),
                 identity_source: record.identity_source.clone(),
@@ -365,7 +358,12 @@ impl Presentation {
         let (excluded_modules, unmatched_excludes) = coordinator.excluded_snapshot();
         let listed = modules.iter().flat_map(|module| {
             let paths = module.paths.iter();
-            paths.map(|path| (path.as_str(), module.inode))
+            paths.map(|path| {
+                (
+                    path.as_str(),
+                    crate::discovery::named_files::ListedFile::Identity(module.identity),
+                )
+            })
         });
         let unmatched_modules = crate::discovery::named_files::unmatched(
             coordinator.module_sightings(),

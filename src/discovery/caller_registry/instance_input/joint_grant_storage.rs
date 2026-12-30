@@ -201,7 +201,7 @@ impl JointGrantTableAllocation {
 
 pub(super) fn copied_key_bytes(key: &InstanceKey) -> Option<usize> {
     let len = match &key.module {
-        ModuleKey::Physical { sha256, .. } => sha256.as_ref().map_or(0, String::len),
+        ModuleKey::Known { sha256, .. } => sha256.as_ref().map_or(0, String::len),
         ModuleKey::Unidentified { path } => path.len(),
     };
     len.checked_add(if len == 0 {
@@ -273,28 +273,22 @@ pub(crate) fn joint_grant_allocation_probe_for_test(
     let mut digest = String::with_capacity(129);
     digest.push_str(&"a".repeat(64));
     for module in [
-        ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 0,
-            ino: 1,
+        ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 0, 1),
             sha256: None,
         },
-        ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 0,
-            ino: 1,
+        ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 0, 1),
             sha256: Some(String::with_capacity(31)),
         },
-        ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 0,
-            ino: 1,
+        ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 0, 1),
             sha256: Some(digest),
         },
         ModuleKey::Unidentified { path },
     ] {
         let copied_text = match &module {
-            ModuleKey::Physical { sha256, .. } => sha256.as_ref().map_or(0, String::len),
+            ModuleKey::Known { sha256, .. } => sha256.as_ref().map_or(0, String::len),
             ModuleKey::Unidentified { path } => path.len(),
         };
         let source = InstanceKey {
@@ -426,10 +420,8 @@ pub(crate) fn joint_grant_post_removal_growth_probe_for_test(
             exec_id: 0,
         },
         router: InstanceId::from_raw(0),
-        module: ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 0,
-            ino: 1,
+        module: ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 0, 1),
             sha256: None,
         },
     };
@@ -458,10 +450,8 @@ pub(crate) fn joint_grant_post_removal_growth_probe_for_test(
             key.module = if at == 2 {
                 ModuleKey::Unidentified { path: text }
             } else {
-                ModuleKey::Physical {
-                    dev_major: 1,
-                    dev_minor: 0,
-                    ino: 1,
+                ModuleKey::Known {
+                    identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 0, 1),
                     sha256: Some(text),
                 }
             };

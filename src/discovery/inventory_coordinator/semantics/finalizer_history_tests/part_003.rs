@@ -10,7 +10,7 @@ fn two_unrouted_drains_aggregate_into_one_counted_row() {
         .semantic_bindings
         .insert(SemanticCallerBinding::scripted(
             CallerId(9),
-            ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
             domain,
             ImageIdentity {
                 task_cookie: BOUND,
@@ -94,7 +94,7 @@ fn bind_image(
         .semantic_bindings
         .insert(SemanticCallerBinding::scripted(
             CallerId(caller),
-            ModuleKey::physical(7, 7, 777, None, "/bound/provider.so"),
+            ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(7, 7, 777), None),
             domain,
             image,
             Arc::new(PidPin::test_proc_only(1234)),

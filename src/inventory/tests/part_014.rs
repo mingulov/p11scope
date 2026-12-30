@@ -607,7 +607,7 @@ fn stage_observed_s1_edge(coordinator: &mut InventoryCoordinator<OsProcessSource
         .adapter_mut()
         .admit(pid, ImageAuthority::ScanPinned, 100)
         .unwrap();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,

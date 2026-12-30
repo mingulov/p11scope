@@ -40,12 +40,9 @@ pub(super) fn edges_of_ranges_one_callers_edges_and_notes_carry_their_evidence()
     registry.note_mapping(CallerId(1), 11, info, 6);
     registry.publish();
     let module = registry
-        .module_id_for(&ModuleKey::physical(
-            8,
-            1,
-            52,
+        .module_id_for(&ModuleKey::known(
+            crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 52),
             Some("sha0052".into()),
-            "/opt/m2.so",
         ))
         .unwrap();
     assert_eq!(

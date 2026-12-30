@@ -268,7 +268,7 @@ impl AdmittedInstanceCall {
     /// Vec entry. Shared pins/origins add no copied allocation here.
     pub(crate) fn owned_storage_bytes(&self) -> Option<usize> {
         let module = match &self.key.module {
-            ModuleKey::Physical { sha256, .. } => sha256.as_ref().map_or(0, String::capacity),
+            ModuleKey::Known { sha256, .. } => sha256.as_ref().map_or(0, String::capacity),
             ModuleKey::Unidentified { path } => path.capacity(),
         };
         [module, self.facts.function.capacity()]

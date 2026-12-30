@@ -296,13 +296,7 @@
             .unwrap();
         let pins = stub_pins();
         let pin = pins.pinned().next().unwrap();
-        let module = ModuleKey::physical(
-            pin.key.device.major,
-            pin.key.device.minor,
-            pin.key.inode,
-            Some(pin.sha256.to_owned()),
-            pin.path,
-        );
+        let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
         coordinator.registry_mut().note_mapping(
             caller,
             pid,

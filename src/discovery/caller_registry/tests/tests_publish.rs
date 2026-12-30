@@ -93,7 +93,10 @@ pub(super) fn facts_stage_behind_publish_and_revision_advances() {
         (registry.facts_revision(), registry.published_revision()),
         (1, 1)
     );
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11),
+        Some("sha0011".into()),
+    );
     registry.note_mapping(
         CallerId(0),
         50,
@@ -282,7 +285,10 @@ pub(super) fn retirement_ends_edges_with_their_counts_retained() {
 #[test]
 pub(super) fn counts_without_mappings_are_dropped_with_a_gap() {
     let mut registry = registry();
-    let key = ModuleKey::physical(8, 1, 77, Some("sha0077".into()), "/lib/ghost.so");
+    let key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 77),
+        Some("sha0077".into()),
+    );
     registry.note_counted_use(None, CallerId(0), &key, 3, 100, 100, 0);
     registry.publish();
     assert!(registry.module_id_for(&key).is_none());
@@ -317,7 +323,10 @@ pub(super) fn capacity_exhaustion_drops_with_a_gap_never_an_eviction() {
             .any(|gap| gap.subject == "module capacity exhausted")
     );
     // The retained module is untouched: no eviction rewrote history.
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(
+        crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11),
+        Some("sha0011".into()),
+    );
     assert!(registry.module_id_for(&key).is_some());
 }
 

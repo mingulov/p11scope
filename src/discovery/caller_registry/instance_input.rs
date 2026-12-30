@@ -211,7 +211,7 @@ impl JointRegistrationWindow {
 #[cfg(test)]
 fn moved_key_bytes(key: &InstanceKey) -> Option<usize> {
     let capacity = match &key.module {
-        ModuleKey::Physical { sha256, .. } => sha256.as_ref().map_or(0, String::capacity),
+        ModuleKey::Known { sha256, .. } => sha256.as_ref().map_or(0, String::capacity),
         ModuleKey::Unidentified { path } => path.capacity(),
     };
     capacity.checked_add(if capacity == 0 {

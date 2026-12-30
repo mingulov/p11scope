@@ -541,7 +541,7 @@ fn batch_publishes_registry_edges_synchronously_with_the_return() {
     // Sibling: scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json
     // pins the same batch boundary for entry counts through render_json.
     let mut coordinator = coordinator();
-    let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 11), Some("sha0011".into()));
     coordinator.registry_mut().note_mapping(
         CallerId(0),
         50,

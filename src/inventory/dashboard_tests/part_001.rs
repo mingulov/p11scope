@@ -23,13 +23,7 @@ fn refused_module_info(index: usize) -> ModuleInfo {
     let path = format!("/dash/refused{index}.so");
     ModuleInfo {
         path: path.clone(),
-        key: ModuleKey::physical(
-            8,
-            1,
-            300_000 + index as u64,
-            Some(format!("dsha{index:06}")),
-            &path,
-        ),
+        key: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 300_000 + index as u64), Some(format!("dsha{index:06}"))),
         double_loaded: false,
         build_id: None,
         identity_source: Some("workload".into()),
@@ -435,7 +429,7 @@ fn dashboard_coverage_shows_pending_exhaustion() {
 fn dashboard_coverage_shows_pending_demoted() {
     let line = pending_coverage_line(|harness| {
         let live = harness.coordinator().adapter().live_id(83_000).unwrap();
-        let key = ModuleKey::physical(8, 1, 830_001, Some("sha830001".into()), "/lib/md.so");
+        let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 830_001), Some("sha830001".into()));
         harness.coordinator_mut().registry_mut().note_mapping(
             live,
             83_000,

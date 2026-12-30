@@ -166,13 +166,7 @@ pub(super) fn provider_module(scene: &AdmissionScene) -> ModuleId {
         .pinned()
         .next()
         .unwrap();
-    let module = ModuleKey::physical(
-        pin.key.device.major,
-        pin.key.device.minor,
-        pin.key.inode,
-        Some(pin.sha256.to_owned()),
-        pin.path,
-    );
+    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
     scene.coordinator.registry().module_id_for(&module).unwrap()
 }
 

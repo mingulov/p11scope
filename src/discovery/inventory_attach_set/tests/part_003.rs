@@ -31,16 +31,25 @@ fn same_digest_pair_pins(
     (pins, key, plain, proven)
 }
 
-/// The endpoints of the one module that both files of such a pair are.
-fn pair_members(set: &InventoryAttachSet, key: ObjectKey) -> usize {
-    let module = AttachModuleKey {
-        object: key,
-        sha256: "sha-s".into(),
-    };
-    match set.module_members(&module) {
-        Some(ModuleMembers::Known(members)) => members.len(),
-        other => panic!("the module is admitted: {other:?}"),
-    }
+/// The endpoints admitted for the two files of such a pair: each file
+/// is its own module now (one maps key, two identities), so both
+/// memberships count.
+fn pair_members(
+    set: &InventoryAttachSet,
+    pins: &PinnedObjects,
+    plain: PinnedObjectId,
+    proven: PinnedObjectId,
+) -> usize {
+    [plain, proven]
+        .iter()
+        .map(|id| {
+            let module = super::module_key(pins, *id).unwrap();
+            match set.module_members(&module) {
+                Some(ModuleMembers::Known(members)) => members.len(),
+                other => panic!("the module is admitted: {other:?}"),
+            }
+        })
+        .sum()
 }
 
 #[test]
@@ -52,7 +61,7 @@ fn a_library_and_its_copy_with_the_same_bytes_are_both_hooked() {
     let dir = tempfile::tempdir().unwrap();
     let upper_path = provider(&dir, "upper.so", "provider-upper");
     let lower_path = provider(&dir, "lower.so", "provider-lower");
-    let (pins, key, plain, proven) = same_digest_pair_pins(&upper_path, &lower_path);
+    let (pins, _key, plain, proven) = same_digest_pair_pins(&upper_path, &lower_path);
     let copy = copyup_module_for(&pins, &upper_path, plain, &offsets(3), None);
     let below = copyup_module_for(&pins, &upper_path, proven, &offsets(3), Some(0));
     let both = [copy.clone(), below.clone()];
@@ -71,11 +80,11 @@ fn a_library_and_its_copy_with_the_same_bytes_are_both_hooked() {
             assert!(pass.gaps.is_empty(), "nothing refused: {:?}", pass.gaps);
         }
         assert_eq!(set.len(), 6, "both files have their endpoints");
-        assert_eq!(pair_members(&set, key), 6, "and they are the module's");
+        assert_eq!(pair_members(&set, &pins, plain, proven), 6, "three per file");
         // A pass that sees one of them does not take the other away.
         for alone in [&copy, &below] {
             set.absorb(&lower(from_ref(alone), &pins, policy), &pins);
-            assert_eq!(pair_members(&set, key), 6);
+            assert_eq!(pair_members(&set, &pins, plain, proven), 6);
         }
         assert_eq!(set.len(), 6, "a file is hooked once");
     }
@@ -231,10 +240,7 @@ fn copyup_pair_key_routes_same_file_by_content() {
         ),
         &pins2,
     );
-    match pass2.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-o".to_string(),
-    }) {
+    match pass2.verdicts.get(&key_for(&pins2, "sha-o")) {
         Some(AttachVerdict::Admitted { .. }) => {}
         other => panic!("the same file must route by content: {other:?}"),
     }
@@ -306,10 +312,7 @@ fn copyup_pair_key_records_at_most_two_members() {
         ),
         &pins2,
     );
-    match pass2.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-o".to_string(),
-    }) {
+    match pass2.verdicts.get(&key_for(&pins2, "sha-o")) {
         Some(AttachVerdict::Admitted { .. }) => {}
         other => panic!("the same file must route by content: {other:?}"),
     }
@@ -369,10 +372,7 @@ fn copyup_pair_key_refuses_a_rewritten_upper_third_member() {
         ),
         &pins2,
     );
-    match pass2.verdicts.get(&AttachModuleKey {
-        object: key,
-        sha256: "sha-u2".to_string(),
-    }) {
+    match pass2.verdicts.get(&key_for(&pins2, "sha-u2")) {
         Some(AttachVerdict::Refused { reason }) => assert!(
             reason.contains(p11scope_providers::FileRefusal::ThirdFile.text()),
             "the third member keeps the pair reason: {reason}"

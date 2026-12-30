@@ -69,7 +69,12 @@ impl PublishState {
         self.discovery.unmatched_modules = crate::discovery::named_files::unmatched(
             inputs.sightings,
             inputs.module_hints,
-            (self.discovery.modules.iter()).map(|module| (module.path.as_str(), module.ino)),
+            (self.discovery.modules.iter()).map(|module| {
+                (
+                    module.path.as_str(),
+                    crate::discovery::named_files::ListedFile::Ino(module.ino),
+                )
+            }),
         );
         // Nothing is scanned under `--module-only`, so nothing is known there.
         self.discovery.unused_module_notes = if inputs.module_only {

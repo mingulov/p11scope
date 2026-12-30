@@ -15,7 +15,7 @@ fn settled_recovery_drops_with_its_live_caller_pid() {
         key,
         PairTarget::Bound {
             caller,
-            module: ModuleKey::physical(8, 1, 7000, None, "/fold/settle-pair.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7000), None),
             endpoint,
             base: 5,
             staged: 5,
@@ -75,7 +75,7 @@ fn caller_fold_drops_pair_targets_with_the_record_pid() {
         key,
         PairTarget::Bound {
             caller,
-            module: ModuleKey::physical(8, 1, 7001, None, "/fold/record-pair.so"),
+            module: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 7001), None),
             endpoint,
             base: 5,
             staged: 5,

@@ -16,13 +16,7 @@ fn refused_module_info(index: usize) -> ModuleInfo {
     let path = format!("/scale/refused{index}.so");
     ModuleInfo {
         path: path.clone(),
-        key: ModuleKey::physical(
-            8,
-            1,
-            200_000 + index as u64,
-            Some(format!("rsha{index:06}")),
-            &path,
-        ),
+        key: ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 200_000 + index as u64), Some(format!("rsha{index:06}"))),
         double_loaded: false,
         build_id: None,
         identity_source: Some("workload".into()),
@@ -34,14 +28,7 @@ fn refused_module_info(index: usize) -> ModuleInfo {
 }
 
 fn scale_key(index: usize) -> ModuleKey {
-    let path = format!("/scale/m{index}.so");
-    ModuleKey::physical(
-        8,
-        1,
-        100_000 + index as u64,
-        Some(format!("sha{index:06}")),
-        &path,
-    )
+    ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 100_000 + index as u64), Some(format!("sha{index:06}")))
 }
 
 /// A workload with state variety: admitted + refused modules, a live
@@ -286,7 +273,7 @@ fn presentation_with_recorded_paths(
             .adapter_mut()
             .reconcile(&observed, &mut |_| ImageAuthority::ScanPinned, 10);
     coordinator.apply_reconcile_events(&events, 10);
-    let key = ModuleKey::physical(8, 1, inode, Some("sha-alias".into()), paths[0]);
+    let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(8, 1, inode), Some("sha-alias".into()));
     for (index, path) in paths.iter().enumerate() {
         let pid = 80_000 + index as u32;
         let caller = coordinator.adapter().live_id(pid).expect("admitted caller");

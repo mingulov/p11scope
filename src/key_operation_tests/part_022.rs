@@ -4,10 +4,8 @@ impl FoldScene {
         let harness = Harness::new(RegistryLimits::default_limits()).unwrap();
         let scene = JointScene::new();
         let domain = NativeDomainId::try_mint().expect("fresh domain");
-        let module = ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 2,
-            ino: 3,
+        let module = ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
             sha256: None,
         };
         Self {

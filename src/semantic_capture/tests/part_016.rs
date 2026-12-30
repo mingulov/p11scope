@@ -58,13 +58,7 @@
             coordinator.set_semantic_binding_clock(sight_clock);
             let pins = operation_pins();
             let pin = pins.pinned().next().unwrap();
-            let module = ModuleKey::physical(
-                pin.key.device.major,
-                pin.key.device.minor,
-                pin.key.inode,
-                Some(pin.sha256.to_owned()),
-                pin.path,
-            );
+            let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
             Self {
                 coordinator,
                 identity: ChainIdentity::default(),

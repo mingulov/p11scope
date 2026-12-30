@@ -368,39 +368,29 @@ fn manifest_pinning_records_probe_rendered_split_key() {
     // the whole semantic subset ("manifest targets unavailable").
     let path = pin.path.to_owned();
     let sha256 = pin.sha256.to_owned();
+    let identity = pin.identity;
     assert_eq!(
         pinning.pins.id_for_path(&path),
         Some(id),
         "the record path still resolves through one manifest raw"
     );
-    // End to end: a module keyed by the split maps key proves against
-    // the manifest pin, exactly as on a consistent filesystem.
+    // End to end: a module carrying the pin's identity proves against
+    // the manifest pin, whatever rendering named it: the split maps key
+    // and the fd key are one file with one identity now.
     let subset = AttestedSubset {
         plan: plan::AttachPlan::from_slots(vec![]),
         pins: pinning.pins,
         required: BTreeMap::from([(id, BTreeSet::new())]),
     };
-    let module = ModuleKey::physical(
-        split.device.major,
-        split.device.minor,
-        split.inode,
-        Some(sha256.clone()),
-        &path,
-    );
+    let module = ModuleKey::known(identity, Some(sha256.clone()));
     assert!(
         subset.proves_provider_module(id, &module),
-        "the split maps key proves the provider"
+        "the pin's identity proves the provider"
     );
-    let fd_module = ModuleKey::physical(
-        fd_key.device.major,
-        fd_key.device.minor,
-        fd_key.inode,
-        Some(sha256.clone()),
-        &path,
-    );
+    let fd_module = ModuleKey::known(identity, Some(sha256.clone()));
     assert!(
         subset.proves_provider_module(id, &fd_module),
-        "the fd key still proves the provider"
+        "the fd key names the same identity and still proves"
     );
     // The documented mirror resolves the split key to the same
     // object: admission, labeling, and selection must agree.
@@ -422,13 +412,7 @@ fn manifest_pinning_records_probe_rendered_split_key() {
         reused_inode, fd_key.inode,
         "the test needs a genuinely different inode"
     );
-    let reused = ModuleKey::physical(
-        split.device.major,
-        split.device.minor,
-        reused_inode,
-        Some(sha256.clone()),
-        &path,
-    );
+    let reused = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(split.device.major, split.device.minor, reused_inode), Some(sha256.clone()));
     assert!(
         !subset.proves_provider_module(id, &reused),
         "a split-device module with a different inode must not prove the provider"
@@ -438,24 +422,19 @@ fn manifest_pinning_records_probe_rendered_split_key() {
         None,
         "the mirror refuses the reused inode too"
     );
-    // A module on the split key with a DIFFERENT digest must NOT prove:
-    // the sha256 conjunct is what keeps a same-key impostor out. The
-    // digest stays non-empty so only the equality conjunct refuses.
+    // A module with the pin's identity but a DIFFERENT digest must NOT
+    // prove: the sha256 conjunct is what keeps a same-file impostor
+    // out. The digest stays non-empty so only the equality conjunct
+    // refuses.
     let wrong_digest = format!("{sha256}x");
     assert_ne!(
         wrong_digest, sha256,
         "the test needs a genuinely different digest"
     );
-    let impostor = ModuleKey::physical(
-        split.device.major,
-        split.device.minor,
-        split.inode,
-        Some(wrong_digest),
-        &path,
-    );
+    let impostor = ModuleKey::known(identity, Some(wrong_digest));
     assert!(
         !subset.proves_provider_module(id, &impostor),
-        "a split-keyed module with a different digest must not prove the provider"
+        "the pin's identity with a different digest must not prove the provider"
     );
     assert_eq!(
         provider_object_for_key(&subset.pins, &impostor),
@@ -520,6 +499,7 @@ fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
     );
     let path = pin.path.to_owned();
     let sha256 = pin.sha256.to_owned();
+    let identity = pin.identity;
     assert_eq!(
         pinning.pins.id_for_path(&path),
         Some(id),
@@ -530,32 +510,20 @@ fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
         pins: pinning.pins,
         required: BTreeMap::from([(id, BTreeSet::new())]),
     };
-    let fd_module = ModuleKey::physical(
-        fd_key.device.major,
-        fd_key.device.minor,
-        fd_key.inode,
-        Some(sha256.clone()),
-        &path,
-    );
+    let fd_module = ModuleKey::known(identity, Some(sha256.clone()));
     assert!(
         subset.proves_provider_module(id, &fd_module),
-        "the fd key still proves the provider"
+        "the pin's identity still proves the provider"
     );
-    let absent_module = ModuleKey::physical(
-        absent.device.major,
-        absent.device.minor,
-        absent.inode,
-        Some(sha256),
-        &path,
-    );
+    let absent_module = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(absent.device.major, absent.device.minor, absent.inode), Some(sha256));
     assert!(
         !subset.proves_provider_module(id, &absent_module),
-        "no maps key proves without a probed rendering"
+        "another file's numbers prove nothing without its identity"
     );
     assert_eq!(
         provider_object_for_key(&subset.pins, &absent_module),
         None,
-        "the mirror finds no unprobed maps key"
+        "the mirror finds no foreign identity"
     );
 }
 
@@ -666,39 +634,20 @@ fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
     let path = pin.path.to_owned();
     let sha256 = pin.sha256.to_owned();
     // The joint-label pre-filter is the third mirror of the provider
-    // proof: it names the split-keyed module exactly like the fd-keyed
-    // one, through the same join predicate.
-    let split_module = ModuleKey::physical(
-        split.device.major,
-        split.device.minor,
-        split.inode,
-        Some(sha256.clone()),
-        &path,
-    );
+    // proof: it names the pin's identity, whichever rendering named it.
+    let split_module = ModuleKey::known(pin.identity, Some(sha256.clone()));
     assert!(
         module_key_names_object(&pinning.pins, id, &split_module),
-        "the pre-filter names the split-keyed module"
+        "the pre-filter names the pin's identity"
     );
-    let fd_module = ModuleKey::physical(
-        fd_key.device.major,
-        fd_key.device.minor,
-        fd_key.inode,
-        Some(sha256),
-        &path,
-    );
+    let fd_module = ModuleKey::known(pin.identity, Some(sha256));
     assert!(
         module_key_names_object(&pinning.pins, id, &fd_module),
-        "the pre-filter keeps naming the fd-keyed module"
+        "the pre-filter keeps naming the same identity"
     );
     // ... but neither a recycled inode on the split device nor a key
     // without comparable file identity.
-    let reused = ModuleKey::physical(
-        split.device.major,
-        split.device.minor,
-        split.inode.wrapping_add(1),
-        Some(pin.sha256.to_owned()),
-        &path,
-    );
+    let reused = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(split.device.major, split.device.minor, split.inode.wrapping_add(1)), Some(pin.sha256.to_owned()));
     assert!(
         !module_key_names_object(&pinning.pins, id, &reused),
         "the pre-filter refuses a different inode on the split device"

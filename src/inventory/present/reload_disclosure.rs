@@ -73,10 +73,8 @@ mod tests {
     }
 
     fn module_key(ino: u64) -> ModuleKey {
-        ModuleKey::Physical {
-            dev_major: 8,
-            dev_minor: 1,
-            ino,
+        ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, ino),
             sha256: None,
         }
     }

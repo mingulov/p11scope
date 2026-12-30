@@ -59,10 +59,8 @@ impl GuardedScene {
             CallerRegistry::new(RegistryLimits::new(8, 8, 8, 8, 8, 8).expect("generous limits"));
         let domain = NativeDomainId::try_mint().expect("fresh domain");
         let caller = CallerId(7);
-        let module = ModuleKey::Physical {
-            dev_major: 1,
-            dev_minor: 2,
-            ino: 3,
+        let module = ModuleKey::Known {
+            identity: crate::discovery::identity::KernelFileIdentity::scripted(1, 2, 3),
             sha256: None,
         };
         registry.scripted_module_edge(module.clone(), caller);

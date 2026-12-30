@@ -185,9 +185,14 @@ fn open_in_a_copy(folders: &[PathBuf], in_the_copy: fn()) -> io::Result<Vec<Laye
     }
     let mut opened = Vec::new();
     for folder in folders {
+        // One folder that cannot be opened ends only itself: the layers found
+        // for the others are kept. A library below a folder that stays shut
+        // keeps its out-of-reach report where it is looked for.
         for _ in 0..MOST_COVERS {
-            let table = read()?;
-            let cover = open_folder(folder)?;
+            let Ok(table) = read() else { break };
+            let Ok(cover) = open_folder(folder) else {
+                break;
+            };
             let mut overlays = rows(&table).filter(|row| row.fstype == b"overlay");
             let Some(row) = overlays.find(|row| is_on_mount(&cover, row.mount_id)) else {
                 break;
@@ -195,19 +200,27 @@ fn open_in_a_copy(folders: &[PathBuf], in_the_copy: fn()) -> io::Result<Vec<Laye
             if !is_ours_alone(&table, &row) || !absolute_folders(&row).contains(folder) {
                 break;
             }
-            let place = open_folder(&mount_point(&row))?;
+            let Ok(place) = open_folder(&mount_point(&row)) else {
+                break;
+            };
             if !is_on_mount(&place, row.mount_id) {
                 break;
             }
             // Through the open folder, so it is the mount with this number.
             let place = format!("/proc/thread-self/fd/{}\0", place.as_raw_fd());
             // SAFETY: a string that ends with NUL, which lives through the call.
-            done(unsafe { libc::umount2(place.as_ptr().cast(), libc::MNT_DETACH) })?;
-            let below = open_folder(folder)?;
+            if done(unsafe { libc::umount2(place.as_ptr().cast(), libc::MNT_DETACH) }).is_err() {
+                break;
+            }
+            let Ok(below) = open_folder(folder) else {
+                break;
+            };
             if !is_on_mount(&below, row.parent_id) {
                 break;
             }
-            let path = folder.canonicalize()?;
+            let Ok(path) = folder.canonicalize() else {
+                break;
+            };
             opened.extend(Layer::new(&table, row.parent_id, folder, &path, below));
         }
     }

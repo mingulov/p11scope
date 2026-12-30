@@ -813,6 +813,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/identity/covered_layers_tests.rs",
+      "path": "discovery::identity::covered_layers::tests::privileged_a_folder_that_is_gone_in_the_copy_keeps_the_other_layers",
+      "reason": "privileged: two overlay mounts, the folder of the second lives only on the first",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/inventory_coordinator/admission/demand_tests.rs",
       "path": "discovery::engine::inventory_coordinator::admission::demand_tests::privileged_first_call_in_a_second_container_joins_the_hooked_library",
       "reason": "privileged: two overlay mounts, a first call in the second one",

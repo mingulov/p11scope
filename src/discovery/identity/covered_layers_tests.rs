@@ -231,6 +231,57 @@ fn in_a_process_of_its_own(scene: &str) {
     assert_eq!(ours.count() > 1, !has_other_root);
 }
 
+/// One folder that is gone in the copy loses only itself: the second
+/// overlay's folder lives only on the first overlay, so taking the first
+/// off takes it away too, and the first layer must still be found.
+#[test]
+#[ignore = "privileged: two overlay mounts, the folder of the second lives only on the first"]
+fn privileged_a_folder_that_is_gone_in_the_copy_keeps_the_other_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut mounts = Mounts::new();
+    let first = root.join("first");
+    std::fs::create_dir(&first).unwrap();
+    mounts.add("tmpfs", "mode=755", &first);
+    std::fs::write(first.join("lib.so"), "first").unwrap();
+    let layer = std::fs::metadata(first.join("lib.so")).unwrap();
+    let id = (layer.dev(), layer.ino());
+    let base = root.join("base");
+    std::fs::create_dir_all(base.join("x")).unwrap();
+    let more = root.join("more");
+    std::fs::create_dir(&more).unwrap();
+    let options = format!("ro,lowerdir={}:{}", base.display(), first.display());
+    mounts.add("overlay", &options, &first);
+    // The second overlay's folder is only on the first overlay: a mount of
+    // its own there, with one more overlay on top of it.
+    let second = first.join("x");
+    mounts.add("tmpfs", "mode=755", &second);
+    let options = format!("ro,lowerdir={}:{}", more.display(), second.display());
+    mounts.add("overlay", &options, &second);
+    let before = table("1");
+    // The folders in this order: the first layer is found before the second
+    // folder is gone with the first overlay.
+    let folders = vec![first.clone(), second.clone()];
+    let look = std::thread::spawn(move || open_in_a_copy(&folders, note_the_mounts));
+    let opened = look.join().unwrap();
+    assert!(table("1") == before, "the system lost mounts to the copy");
+    let opened = opened.unwrap_or_else(|error| panic!("one gone folder lost all layers: {error}"));
+    let during = std::mem::take(&mut *DURING.lock().unwrap());
+    assert_eq!(during.len(), 1, "a copy was made");
+    let first_is_found = opened.iter().any(|layer| {
+        let file = below_overlay::fd_path(&layer.opened).join("lib.so");
+        let is = std::fs::metadata(file).map(|it| (it.dev(), it.ino()));
+        layer.folder == first && is.is_ok_and(|is| is == id)
+    });
+    assert!(first_is_found, "the first layer is lost");
+    assert!(
+        opened.iter().all(|layer| layer.folder != second),
+        "the gone folder {} was named as opened",
+        second.display()
+    );
+    drop(opened);
+}
+
 /// The kernel shows these only together, so each one is told here.
 #[test]
 fn an_overlay_is_taken_off_only_where_all_that_it_lies_on_is_seen_to_be_private() {

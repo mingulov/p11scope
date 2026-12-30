@@ -6242,12 +6242,13 @@ def discovery_skips(evidence):
     return [item for item in evidence["skipped"] if item["name"] == DISCOVERY_SUBJECT]
 
 
-def exact_canary_discovery_skips(evidence):
+def exact_canary_discovery_skips(evidence, metrics=False):
     """Property-based discovery-skip contract for canary lanes.
 
     Returns the validated skip count for exact_common to pin. Every
     discovery skip must be the one categorical public item, and every lane
-    carries none, optionally plus one retained internal loss. Owned lanes
+    carries none, optionally plus one retained internal loss. A metrics lane
+    may also say once that a function list was not seen. Owned lanes
     no longer publish an initial-set skip (ee51d14): the owned run's
     initial-set timing gap is stated once, by `loader_discovery`
     (`initial_set_capture.none`), which `validate_canary` pins exactly.
@@ -6288,15 +6289,10 @@ def exact_canary_discovery_skips(evidence):
     still validate.
     """
     skips = discovery_skips(evidence)
+    allowed = [CANARY_DISCOVERY_SKIP] + [CANARY_LIST_NOT_SEEN_SKIP] * metrics
     for item in skips:
-        require(
-            item == CANARY_DISCOVERY_SKIP,
-            f"non-categorical canary discovery skip: {item}",
-        )
-    require(
-        len(skips) in (0, 1),
-        f"canary discovery skips: want none or one retained refusal, got {skips}",
-    )
+        require(item in allowed, f"non-categorical canary discovery skip: {item}")
+        require(skips.count(item) == 1, f"canary discovery skip told twice: {skips}")
     return len(skips)
 
 
@@ -7475,7 +7471,7 @@ def validate_canary(lane, document, target_bits=64):
     # The discovery-skip bound lives in exact_canary_discovery_skips: none,
     # plus at most one retained internal loss, on every lane. exact_common
     # pins the validated count against the document.
-    skips = exact_canary_discovery_skips(evidence)
+    skips = exact_canary_discovery_skips(evidence, metrics=kind == "metrics")
     exact_common(
         evidence,
         aliases=[],
@@ -7922,6 +7918,11 @@ DISCOVERY_SKIP = {
 CANARY_DISCOVERY_SKIP = {
     "name": DISCOVERY_SUBJECT,
     "reason": DISCOVERY_UNAVAILABLE,
+}
+# Metrics do not read what a getter hands out, and the canary workload asks one.
+CANARY_LIST_NOT_SEEN_SKIP = {
+    "name": DISCOVERY_SUBJECT,
+    "reason": LIST_NOT_SEEN_REASON,
 }
 
 
@@ -11630,6 +11631,26 @@ def self_test():
     bad["evidence"]["skipped"] = [dict(DISCOVERY_SKIP)]
     rejected(lambda: validate_canary("default-safe-profile", bad))
     print("canary retained-refusal skip shapes: OK")
+
+    # Only metrics say that a function list was not seen, and once.
+    for lane, doc in (("aggregate-only-metrics", aggregate),
+                      ("owned-default-metrics", owned_aggregate)):
+        for skips, is_right in (
+            ([CANARY_LIST_NOT_SEEN_SKIP], True),
+            ([CANARY_DISCOVERY_SKIP, CANARY_LIST_NOT_SEEN_SKIP], True),
+            ([CANARY_LIST_NOT_SEEN_SKIP, CANARY_LIST_NOT_SEEN_SKIP], False),
+        ):
+            told = copy.deepcopy(doc)
+            told["evidence"]["skipped"] = [dict(skip) for skip in skips]
+            settle_fixture_verdict(told)
+            if is_right:
+                validate_canary(lane, told)
+            else:
+                rejected(lambda told=told, lane=lane: validate_canary(lane, told))
+    bad = copy.deepcopy(safe)
+    bad["evidence"]["skipped"] = [dict(CANARY_LIST_NOT_SEEN_SKIP)]
+    settle_fixture_verdict(bad)
+    rejected(lambda: validate_canary("default-safe-profile", bad))
 
     # Only the categorical skip may appear on a canary lane: any other
     # discovery reason fails closed, even beside a manifest [3,9] table (which

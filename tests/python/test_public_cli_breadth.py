@@ -1602,6 +1602,40 @@ def disclose_named_skips(case, report, *, gaps, skips):
              pid_descendant_gaps=gaps)
 
 
+class ListNotSeenTests(unittest.TestCase):
+    """Metrics name one discovery partial of another program of the machine;
+    the cells take it as they take the generic pair. No other report has it."""
+    run_case_mt = MtOracleTests.run_case_mt
+    run_case = BreadthTests.run_case
+
+    NAMED_SKIP = {
+        "name": "discovery subject",
+        "reason": "a program got a function list that p11scope did not see; calls of "
+                  "functions that only this list has may be missing"}
+
+    def disclose(self, gaps, skips=1):
+        return lambda d, l, r: disclose_named_skips(self, d, gaps=gaps, skips=skips)
+
+    def test_system_metrics_take_it(self):
+        for cell in ("counter-counts-system", "select-endpoint-system"):
+            for gaps in (0, 41):
+                with self.subTest(cell=cell, gaps=gaps):
+                    result = self.run_case(self.disclose(gaps), cell=cell)
+                    self.assertEqual(result["qualification"],
+                                     "owned-provider-counts-with-ambient-gap")
+                    self.assertIn("discovery_skips=1", result["detail"])
+
+    def test_metrics_of_one_program_refuse_it(self):
+        self.run_case(self.disclose(0), cell="metrics-pid", want=1)
+
+    def test_a_profile_refuses_it(self):
+        self.run_case(self.disclose(0), cell="system", want=1)
+        for relaxed in (False, True):
+            result = self.run_case_mt(self.disclose(2), cell="mt-system", calls=40, want=1,
+                                      allow_pid_descendant_gaps=relaxed)
+            self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+
 class MtSystemSkipFamilyTests(unittest.TestCase):
     """Ruling U1 (controller): mt-system discloses the named discovery-skip
     pair plus pid_descendant_gaps the same way CI-GAP-1 discloses runner

@@ -131,6 +131,23 @@ LOSS_COUNTERS = ("event_loss", "in_flight_at_end", "start_insert_failures", "unm
 # this generic redacted pair; any other skip (entry loss, another
 # discovery reason) is a different family and still fails.
 DISCLOSABLE_DISCOVERY_SKIP = {"name": "discovery subject", "reason": "discovery unavailable"}
+# Metrics name one of those partials: another program of the machine got a
+# function list whose getter hook did not see it.
+LIST_NOT_SEEN_SKIP = {
+    "name": "discovery subject",
+    "reason": "a program got a function list that p11scope did not see; calls of "
+              "functions that only this list has may be missing"}
+
+
+def is_disclosable(skip, mode):
+    return skip == DISCLOSABLE_DISCOVERY_SKIP or (
+        mode == "metrics" and skip == LIST_NOT_SEEN_SKIP)
+
+
+def is_one_disclosable(skips, mode):
+    return isinstance(skips, list) and len(skips) == 1 and is_disclosable(skips[0], mode)
+
+
 # Exit-ambient row: the render layer folds every mid-flight
 # generation pair to this finite reason (never dropped, never a pid).
 # The fold is ambiguous — it also projects the engine's live
@@ -916,7 +933,7 @@ MULTISKIP_FACT_REASONS = {
 }
 
 
-def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
+def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid, mode="profile"):
     """(verdict, failed_fact, ambient) for the mt-system multi-skip
     allowlist. Default refuse: the cell qualifies only when every
     proven fact holds — (a) the census parses strictly, (b) every
@@ -937,7 +954,7 @@ def mt_system_multiskip_verdict(skipped, census_text, *, launched_pid):
     publishes no per-skip identity, so the count only caps how many
     extra skips ambient noise can explain."""
     if not (isinstance(skipped, list) and len(skipped) > 1
-            and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skipped)):
+            and all(is_disclosable(skip, mode) for skip in skipped)):
         return (False, "f", None)
     if not isinstance(census_text, str) or type(launched_pid) is not int:
         return (False, "a", None)
@@ -1385,7 +1402,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and isinstance(skip_entries, list)
         and len(stripped) >= 1
         and ok_metrics_row
-        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in stripped)
+        and all(is_disclosable(skip, mode) for skip in stripped)
         and evidence.get("modules_skipped") == [])
     # Ambient-skip lane 2026-11-10 (extends the Round-2 mt-system-only
     # pin): quiet vng guests show the lone named discovery skip on any
@@ -1400,7 +1417,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         scope in ("system", "cgroup")
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped"]
-        and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
+        and is_one_disclosable(skip_entries, mode)
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0)
     # Multi-skip lane, allowlist form: the mt-system cells keep exact
@@ -1425,7 +1442,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and evidence.get("modules_skipped") == []
             and evidence.get("pid_descendant_gaps", 0) == 0):
         verdict, failed, ambient = mt_system_multiskip_verdict(
-            skip_entries, census_text, launched_pid=receipt.get("launched_pid"))
+            skip_entries, census_text, launched_pid=receipt.get("launched_pid"),
+            mode=mode)
         if verdict:
             ok_multi_skip = True
             multi_skip_extra, multi_skip_ambient = len(skip_entries) - 1, ambient
@@ -1541,7 +1559,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "loader_discovery"]
-        and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]
+        and is_one_disclosable(skip_entries, mode)
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0
         and _strategies.get("unavailable") == 1
@@ -1660,7 +1678,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                 and "skipped" in observation["causes"]
                 and set(observation["causes"]) <= {"skipped", "pid_descendant_gaps"}
                 and ok_metrics_row
-                and all(skip == DISCLOSABLE_DISCOVERY_SKIP or
+                and all(is_disclosable(skip, mode) or
                         (isinstance(skip, dict) and skip.get("reason") == "null pointer")
                         for skip in stripped))
             # No ok_multi_skip here: the multi-skip verdict is strict-only
@@ -1672,8 +1690,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         elif gap66:
             ok_gap = (observation.get("status") == "lossy" and
                       observation.get("causes") == ["skipped"] and
-                      evidence.get("skipped") == [{"name": "discovery subject",
-                                                   "reason": "discovery unavailable"}])
+                      is_one_disclosable(evidence.get("skipped"), mode))
             require(ok_exact or ok_gap or ok_ambient or ok_partial_exact or ok_ki47_burst,
                     "lossy or unknown observation gap class")
         elif scope in ("system", "cgroup"):
@@ -1828,7 +1845,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     if relaxed:
         gaps = evidence.get("pid_descendant_gaps", 0)
         skips = sum(1 for skip in evidence.get("skipped", [])
-                    if skip == DISCLOSABLE_DISCOVERY_SKIP)
+                    if is_disclosable(skip, mode))
         if cell in MT_SYSTEM_CELLS or skips > 0:
             noise = (f"pid_descendant_gaps={gaps}; discovery_skips={skips}")
         else:
@@ -1854,7 +1871,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             f"disclosed runner noise: {noise}; "
             "per-caller attribution is not established")
     if (gap66 and observation.get("causes") == ["skipped"]
-            and skip_entries == [DISCLOSABLE_DISCOVERY_SKIP]):
+            and is_one_disclosable(skip_entries, mode)):
         return "owned-provider-counts-with-66-discovery-gap", (
             "owned physical-provider counts match independent successful ledger; "
             "disclosed 6.6 discovery gap: discovery subject/discovery unavailable; "
@@ -1880,7 +1897,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     if ambient:
         gaps = evidence.get("pid_descendant_gaps", 0)
         skips = sum(1 for skip in evidence.get("skipped", [])
-                    if skip == DISCLOSABLE_DISCOVERY_SKIP)
+                    if is_disclosable(skip, mode))
         first_use = ""
         if ok_learned_first_use:
             rows = sum(1 for skip in skip_entries

@@ -166,8 +166,8 @@ versioned separately and are opaque, exact dispatch keys.
 - A report no longer calls its counts exact, or a library covered, when a program
   got a list of functions that p11scope did not see, for example a forked child
   that asks for one itself. This holds for `run`, `profile`, `trace` and their
-  metrics mode. The calls through such a list are still not counted, and two rare
-  cases can still read exact (see the known limitations). In metrics mode
+  metrics mode. The calls through such a list are still not counted, and one rare
+  case can still read exact (see the known limitations). In metrics mode
   p11scope sees no answer of `C_GetInterface`, so such a call can make a capture
   `PARTIAL` although nothing is missing.
 - The calls of `C_GetInterface` and `C_GetInterfaceList`, and of the getters of

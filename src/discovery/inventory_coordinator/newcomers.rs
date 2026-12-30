@@ -403,7 +403,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let before = self.looked_rows.libraries();
         let since = SinceLastLook::of(
             live.iter()
-                .filter(|pid| looked.ever(**pid))
+                .filter(|pid| looked.ever(**pid) || before.get(pid).is_some())
                 .map(|pid| (*pid, before.get(pid))),
         );
         let rows = last_look_rows(ended, since.loaded, since.unchecked);

@@ -20,8 +20,11 @@ fn a_quiet_library_of_a_cgroup_hooked_late_is_partial() {
             .begin_capture_coverage(CaptureScopeCoverage::Cgroup);
         // The watch began before this library was there.
         scene.coordinator.note_all_hooked(Some(PROBES_SET_NS / 2));
-        scene.project(7, PROBES_SET_NS - 100);
-        scene.coordinator.commit_batch(false).unwrap();
+        // The twin began after the hooks, so no pass saw it before them.
+        if partial {
+            scene.project(7, PROBES_SET_NS - 100);
+            scene.coordinator.commit_batch(false).unwrap();
+        }
         scene.attach_all(PROBES_SET_NS, ScopeCustody::CgroupHeld);
         scene.project(7, PROBES_SET_NS + 1_000);
         scene.coordinator.commit_batch(false).unwrap();

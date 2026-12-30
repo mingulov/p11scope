@@ -20,6 +20,26 @@ pub(in crate::discovery::engine) struct SeenUse<'a> {
     pub(in crate::discovery::engine) programs_are_held: bool,
 }
 
+/// A library that left the plan, as one that was loaded late, used and
+/// unloaded: its row says what was seen of it last. A scan that found it only
+/// during the capture means a program could use it before it was hooked.
+fn judge_a_gone_row(row: &mut render::DiscoveredModule, seen: &SeenUse<'_>) {
+    let found_late = row.sources.contains(&"scan")
+        && row
+            .unobserved_windows
+            .iter()
+            .flatten()
+            .any(|window| window.reason == render::UnobservedReason::LateDiscovery);
+    if found_late && !seen.programs_are_held {
+        row.early_use = LibraryTimes {
+            begins_ns: seen.begins_ns,
+            hooked_ns: None,
+            first_use: FirstUse::AfterBeginning,
+        }
+        .early_use();
+    }
+}
+
 impl PublishState {
     /// A listed module ended without a proof of complete coverage. The
     /// initial plan did not count it as uncorroborated, so it counts now.
@@ -77,7 +97,9 @@ impl PublishState {
                 .find(|module| module.id == row.id)
                 .map(|module| module.object)
                 .or_else(|| watches.initial_object(row.id));
+            let gone = self.plan.modules.iter().all(|module| module.id != row.id);
             let Some(object) = object else {
+                judge_a_gone_row(row, seen);
                 continue;
             };
             let slots = self.plan.slots.iter();
@@ -90,6 +112,9 @@ impl PublishState {
             let never_hooked = never_hooked.contains(&row.id);
             // Nothing of it was to be hooked: other rows say why.
             if hooked_ns.is_none() && keys.is_empty() && !went_on && !never_hooked {
+                if gone {
+                    judge_a_gone_row(row, seen);
+                }
                 continue;
             }
             let hooked_ns = hooked_ns.filter(|_| !never_hooked);

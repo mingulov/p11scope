@@ -142,9 +142,20 @@ fn a_table_with_a_function_of_another_library_keeps_the_others() {
     let mut expected = names(&whole.tables[0]);
     expected.retain(|name| *name != "C_Sign");
     assert_eq!(names(table), expected);
-    // A list of nothing but another library's functions has no place to hook.
+    // A list of nothing but another library's functions has no place to
+    // hook, but it is kept so the report names that library.
     let files = HalfLoadable::with_a_foreign_list();
-    assert_eq!(read(&files.provider).unwrap().tables.len(), 1);
+    let module = read(&files.provider).unwrap();
+    assert_eq!(module.tables.len(), 2);
+    let foreign = module
+        .tables
+        .iter()
+        .find(|table| table.entries.is_empty())
+        .expect("the foreign list is kept");
+    assert!(!foreign.unpinned.is_empty());
+    assert!(foreign.unpinned.iter().all(|missing| {
+        crate::discovery::scan::is_another_library_reason(&missing.reason)
+    }));
 }
 
 /// Which function a getter of another library is only a process shows, and the

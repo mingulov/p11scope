@@ -3110,13 +3110,6 @@
         "item": "permanent: long search run by hand, not a campaign cell",
         "owner": "maintainer"
       }
-    },
-    {
-      "file": "src/inventory/world/tests.rs",
-      "path": "inventory::world::tests::second_device_number_courses",
-      "reason": "known fault R69, red today: a second device number costs rows until one watched file keeps one module key; run by hand with --exact inventory::world::tests::second_device_number_courses --ignored",
-      "cell": "privileged",
-      "until": "0.9.0"
     }
   ]
 }

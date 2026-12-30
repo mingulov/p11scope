@@ -795,6 +795,40 @@ fn a_view_retired_while_its_group_lives_is_still_a_link_loss() {
     child.close();
 }
 
+/// The leader-exit record is made inside `do_exit`, so it is often read
+/// while the pidfd of an ending program is still quiet. A group proven to
+/// be past its last instruction lost no link, at either point that judges it.
+#[test]
+fn a_group_in_its_final_exit_is_no_link_loss_although_its_pidfd_is_quiet() {
+    for at_removal in [false, true] {
+        let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+        wait_sleep_child_settled(child.pid());
+        let view = ProcessView::open(ProcessViewId::for_test(43), child.pid()).unwrap();
+        let mut engine = Engine::empty();
+        engine.view_table.views.push(view);
+        engine.set_final_exit_for_test(ProcessViewId::for_test(43));
+        engine.queue_leader_exit_assessment(ProcessViewId::for_test(43), None);
+        assert_eq!(engine.view_table.views[0].original_exited(), Ok(false));
+        if at_removal {
+            let _ = engine.settle_leader_exits_at_removal([ProcessViewId::for_test(43)]);
+        } else {
+            let mut pending = PendingViewRetirements::new();
+            let mut additions_allowed = true;
+            let mut closure = PauseClosure::new(true);
+            engine.settle_leader_exit_assessment(
+                ProcessViewId::for_test(43),
+                &mut pending,
+                &mut additions_allowed,
+                &mut closure,
+            );
+            assert!(additions_allowed, "no loss, so the batch stays open");
+        }
+        assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+        assert_eq!(engine.leader_exit.task_uprobe_link_losses, 0, "at_removal={at_removal}");
+        child.close();
+    }
+}
+
 #[test]
 fn terminal_drain_withdraws_a_counted_loss_whose_group_exited() {
     // A leader-exit assessment sampled while the group was still tearing

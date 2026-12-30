@@ -3,7 +3,7 @@
 //! What a pin knows about its process.
 
 use crate::generation_probe_test::work_of;
-use crate::leader_exit::LeaderExitReadBudget;
+use crate::leader_exit::{LeaderExitObservation, LeaderExitReadBudget};
 use crate::life::*;
 use crate::pidfd::*;
 use crate::pin::*;
@@ -443,4 +443,86 @@ fn a_finished_uncollected_process_still_pins_with_its_start_time() {
         None,
         "a collected process has no number"
     );
+}
+
+/// A child that owns a lot of page cache and exits when its stdin closes:
+/// the kernel frees those pages after the child is past its last
+/// instruction and before its pidfd is ready.
+fn slow_to_finish() -> (PidPin, libc::pid_t, std::os::fd::OwnedFd) {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+    let pipe = || {
+        let mut ends = [0; 2];
+        // SAFETY: room for two descriptors.
+        assert_eq!(
+            unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) },
+            0
+        );
+        // SAFETY: both are new and owned here.
+        unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) }
+    };
+    let (gate_read, gate_write) = pipe();
+    let (ready_read, ready_write) = pipe();
+    // SAFETY: the child makes only raw system calls until `_exit`.
+    let child = unsafe { libc::fork() };
+    assert!(child >= 0, "fork");
+    if child == 0 {
+        // SAFETY: as above; the descriptors are the child's own copies.
+        unsafe {
+            libc::close(gate_write.as_raw_fd());
+            let file = libc::memfd_create(c"slow-exit".as_ptr(), 0);
+            if file < 0 || libc::fallocate(file, 0, 0, 256 << 20) != 0 {
+                libc::_exit(2);
+            }
+            libc::write(ready_write.as_raw_fd(), b"R".as_ptr().cast(), 1);
+            let mut byte = 0u8;
+            libc::read(gate_read.as_raw_fd(), (&raw mut byte).cast(), 1);
+            libc::_exit(0);
+        }
+    }
+    drop((gate_read, ready_write));
+    let mut byte = [0u8; 1];
+    assert_eq!(
+        std::io::Read::read(&mut std::fs::File::from(ready_read), &mut byte).unwrap(),
+        1,
+        "the child could not set up"
+    );
+    (PidPin::open(child as u32).unwrap(), child, gate_write)
+}
+
+/// Two facts about a program that ends. With one thread left, and that one in
+/// `do_exit`, it runs no more. The kernel is still taking it down, so records
+/// about it can still come: only the pidfd, or every thread past its last
+/// instruction, says that it sends no more.
+#[test]
+fn a_sole_thread_in_do_exit_runs_no_more_but_can_still_send() {
+    for _ in 0..5 {
+        let (pin, child, gate) = slow_to_finish();
+        assert!(pin.pidfd().is_ok(), "the proof needs a pidfd pin");
+        let work = || LeaderExitReadBudget::for_test(512);
+        assert!(!pin.sole_thread_is_leaving(&mut work()));
+        drop(gate);
+        let mut seen = false;
+        while pin.original_exited() == Ok(false) {
+            let leaving = pin.sole_thread_is_leaving(&mut work());
+            let life = pin.life_within(&mut work());
+            let observed = pin.leader_exit_observation(&mut work());
+            // All were read while the pidfd was still quiet. A zombie leader
+            // is past its last instruction: then it sends no more either.
+            if leaving
+                && pin.original_exited() == Ok(false)
+                && matches!(look(child as u32), Look::Held(stat) if !stat.dead())
+            {
+                assert_eq!(life, Life::Runs);
+                assert_ne!(observed, LeaderExitObservation::GroupExited);
+                seen = true;
+                break;
+            }
+        }
+        // SAFETY: our own child, not yet collected.
+        unsafe { libc::waitpid(child, std::ptr::null_mut(), 0) };
+        if seen {
+            return;
+        }
+    }
+    panic!("never seen leaving while the pidfd was quiet");
 }

@@ -505,10 +505,7 @@ impl Engine {
             if !self.leader_exit.pending_leader_exit_views.contains(&view) {
                 continue;
             }
-            let original_exited = self.view_table.view(view).map_or_else(
-                || Err("retained process view is no longer available".to_string()),
-                ProcessView::original_exited,
-            );
+            let original_exited = self.group_is_over(view);
             settle_leader_exit_view(
                 &mut self.leader_exit.pending_leader_exit_views,
                 &mut self.leader_exit.counted_leader_exit_views,
@@ -678,10 +675,7 @@ impl Engine {
             .get(&view)
             .copied()
             .flatten();
-        let result = self.view_table.view(view).map_or_else(
-            || Err("retained process view is no longer available".to_string()),
-            ProcessView::original_exited,
-        );
+        let result = self.group_is_over(view);
         let assessment = settle_leader_exit_view(
             &mut self.leader_exit.pending_leader_exit_views,
             &mut self.leader_exit.counted_leader_exit_views,

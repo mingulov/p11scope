@@ -872,3 +872,32 @@ fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
         "two teardowns share one 1 s budget, never 2 x 1 s: {total:?}"
     );
 }
+
+/// The record of a main thread's exit is often read while the pidfd is still
+/// quiet. A program whose one thread is in `do_exit` has lost no link.
+#[test]
+fn a_program_being_torn_down_is_no_link_loss() {
+    for at_removal in [false, true] {
+        let id = ProcessViewId::for_test(47);
+        let (mut holder, _pid, view) = teardown_spawn_until_window_hit(id);
+        let mut engine = Engine::empty();
+        engine.view_table.views.push(view);
+        engine.queue_leader_exit_assessment(id, None);
+        if at_removal {
+            let _ = engine.settle_leader_exits_at_removal([id]);
+        } else {
+            engine.settle_leader_exit_assessment(
+                id,
+                &mut PendingViewRetirements::new(),
+                &mut true,
+                &mut PauseClosure::new(true),
+            );
+        }
+        assert!(engine.leader_exit.pending_leader_exit_views.is_empty());
+        assert_eq!(
+            engine.leader_exit.task_uprobe_link_losses, 0,
+            "at_removal={at_removal}"
+        );
+        holder.child.inner_mut().wait().unwrap();
+    }
+}

@@ -346,6 +346,14 @@ impl ProcessView {
         matches!(self.life(), Life::Ended(_)) || runs_no_more(self.pid())
     }
 
+    /// See [`PidPin::sole_thread_is_leaving`]: the program runs no more.
+    pub(crate) fn sole_thread_is_leaving(
+        &self,
+        work: &mut leader_exit::LeaderExitReadBudget,
+    ) -> bool {
+        self.pin.sole_thread_is_leaving(work)
+    }
+
     /// [`Self::life`] within a budget (see [`PidPin::life_metered`]).
     pub(crate) fn life_metered(&self, admit: &mut dyn FnMut() -> bool) -> Option<Life> {
         self.pin.life_metered(admit)

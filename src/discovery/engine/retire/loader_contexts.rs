@@ -19,9 +19,10 @@ pub(in crate::discovery::engine) const MAX_ENDED_LOADER_ORIGINS: usize = 32;
 
 impl Engine {
     /// Whether no thread of `view`'s program can run again: its pidfd says
-    /// so, or every thread is past its last instruction. The leader-exit
-    /// record comes from inside `do_exit`, so the pidfd of a program that
-    /// ends as a whole is often not ready yet; that is no lost link.
+    /// so, every thread is past its last instruction, or the one thread left
+    /// is in `do_exit`. The leader-exit record comes from there, so the pidfd
+    /// is often not ready yet; no link is lost. Records can still come: this
+    /// is not the question of who fences them out.
     pub(in crate::discovery::engine) fn group_is_over(
         &self,
         view: ProcessViewId,
@@ -31,9 +32,20 @@ impl Engine {
             ProcessView::original_exited,
         );
         match exited {
-            Ok(false) if self.original_ending(view) => Ok(true),
+            Ok(false) if self.original_ending(view) || self.program_is_leaving(view) => Ok(true),
             answer => answer,
         }
+    }
+
+    /// The program of `view` runs no more, although the kernel has not let go
+    /// of it: it can make no further call, and records can still come.
+    fn program_is_leaving(&self, view: ProcessViewId) -> bool {
+        let mut work = crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+            self.frame.deadline(),
+        );
+        self.view_table
+            .view(view)
+            .is_some_and(|view| view.sole_thread_is_leaving(&mut work))
     }
 
     /// Retires every selection binding that `context`'s hooks own: their

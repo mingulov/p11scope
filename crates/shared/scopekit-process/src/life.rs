@@ -197,6 +197,18 @@ impl PidPin {
         }
     }
 
+    /// Whether one thread is left and it is in `do_exit`, or has finished (see
+    /// [`number_has_ended`]). The caller has just found the pidfd quiet, so
+    /// the number is still this process's.
+    ///
+    /// This says that the program **runs no more**: no user code runs again.
+    /// It does not say that nothing more arrives about it: the kernel is still
+    /// taking the thread down, and hooks in that path can make records. Who
+    /// needs the program to **send no more** asks [`Self::life_within`].
+    pub fn sole_thread_is_leaving(&self, work: &mut LeaderExitReadBudget) -> bool {
+        self.start_time.is_some() && work.spend(2) && number_has_ended(self.pid, self.start_time)
+    }
+
     /// [`Self::life`] for a program that is just ending: `Ended` also when
     /// every one of its threads is past its last instruction, though the
     /// kernel has not finished with them. Without `work` left nothing is proven,

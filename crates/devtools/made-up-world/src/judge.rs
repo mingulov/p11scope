@@ -108,8 +108,8 @@ struct Judge<'a> {
     /// Each thing that called has its own power of two, so a number told says
     /// which calls it holds.
     numbered: bool,
-    /// The programs that p11scope saw for a whole pass before their start was
-    /// recorded.
+    /// The programs that p11scope saw, and read the counters of, before their
+    /// start was recorded.
     late: BTreeSet<Name>,
     faults: Vec<Fault>,
 }
@@ -196,7 +196,7 @@ impl<'a> Judge<'a> {
     /// one.
     fn cause(&self, name: Name) -> &'static str {
         if self.late.contains(&name) {
-            "; p11scope saw it for a whole pass before its start was recorded"
+            "; p11scope read the counters after it saw it, before its start was recorded"
         } else {
             ""
         }

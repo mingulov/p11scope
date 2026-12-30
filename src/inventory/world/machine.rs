@@ -60,9 +60,9 @@ struct Run {
     /// The start of this program is not recorded yet, and so many looks have
     /// seen it.
     unrecorded: bool,
-    looks_unrecorded: u32,
-    /// Passes of p11scope ended while it was seen and not recorded.
-    passes_unrecorded: u32,
+    seen_unrecorded: bool,
+    /// p11scope read the counters while it was seen and not recorded.
+    counted_unrecorded: bool,
 }
 
 struct Row {
@@ -186,7 +186,6 @@ impl World {
             for lib in 0..LIBS as usize {
                 run.passes_since[lib] += u32::from(run.seen[lib]);
             }
-            run.passes_unrecorded += u32::from(run.unrecorded && run.looks_unrecorded > 0);
         }
         if machine.course.is_empty() {
             machine.quiet += 1;
@@ -272,7 +271,7 @@ impl World {
                 ended: !running.contains(&at),
                 replaced: machine.replaced(at),
                 looked_after: run.looked_after,
-                recorded_late: run.passes_unrecorded > 0,
+                recorded_late: run.counted_unrecorded,
                 number_reused: machine.runs[..at]
                     .iter()
                     .chain(&machine.runs[at + 1..])
@@ -335,6 +334,10 @@ impl World {
     pub(crate) fn row(&self, key: &CallerObjectKey) -> Option<CallerObjectUse> {
         self.asks(Moment::ReadOneCounter, || {
             let mut machine = self.0.borrow_mut();
+            for run in machine.live_runs() {
+                let run = &mut machine.runs[run];
+                run.counted_unrecorded |= run.unrecorded && run.seen_unrecorded;
+            }
             let row = machine.rows.get_mut(&place(key))?;
             row.read = row.value.entry_count;
             Some(row.value)
@@ -412,7 +415,7 @@ impl Machine {
         };
         let mapped = self.programs.images[self.runs[now].image].mapped;
         let run = &mut self.runs[now];
-        run.looks_unrecorded += u32::from(run.unrecorded && now == before);
+        run.seen_unrecorded |= run.unrecorded && now == before;
         let complete = now == before && !self.cut_short.contains(&who);
         for lib in 0..LIBS as usize {
             run.seen[lib] |= mapped[lib] && now == before;

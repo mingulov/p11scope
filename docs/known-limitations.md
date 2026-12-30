@@ -356,9 +356,10 @@ What is left: when many programs start at once on a busy machine, some of them
 have no row for the provider, although they still run. All their calls are then
 in a gap that says "no mapping ties the caller to this module", with their
 number, or at the library as those of an unidentified program. No call is given
-to a wrong program, and none is counted twice; one exception is known: a start of
-another program (`exec`) that hangs for longer than p11scope waits between two
-looks (about a second) can leave the calls before it at the new program.
+to a wrong program, and none is counted twice; one exception is known: when a
+start of another program (`exec`) takes so long that p11scope sees the new
+program and settles the calls before the start is recorded, the calls made
+before it can stand at the new program.
 
 In a small virtual machine with kernel 7.4 and all processors busy, each of
 three new programs had 3 of its 13 calls in its row before the fix and all 13

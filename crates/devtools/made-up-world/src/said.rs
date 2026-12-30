@@ -82,7 +82,8 @@ pub struct Ran {
     pub replaced: bool,
     /// A look showed the library in this one after its last call.
     pub looked_after: [bool; LIBRARIES],
-    /// p11scope saw this program for a whole pass before its start was recorded.
+    /// p11scope read the counters after a look saw this program and before its
+    /// start was recorded, so it may have settled calls without that record.
     pub recorded_late: bool,
     /// The number of its process was that of another one too.
     pub number_reused: bool,

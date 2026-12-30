@@ -93,16 +93,16 @@ const KNOWN: [(Kind, &[&str]); 11] = [
         Kind::Unidentified,
         &["the process number was used twice", "exec_after_admission"],
     ),
-    // The next program of a process was seen for a whole pass before its start
-    // was recorded: a start that hangs for longer than the time between two
-    // looks. The calls before it stand at that program.
+    // p11scope saw the next program of a process and settled the calls before
+    // the record of its start had come: a start that hangs. No rule can refuse
+    // a record that is not there, and the calls before it stand at that program.
     (
         Kind::SomeoneElses,
-        &["p11scope saw it for a whole pass before its start was recorded"],
+        &["p11scope read the counters after it saw it, before its start was recorded"],
     ),
     (
         Kind::WrongVerdict,
-        &["p11scope saw it for a whole pass before its start was recorded"],
+        &["p11scope read the counters after it saw it, before its start was recorded"],
     ),
     // Calls of two programs of a process were read before the record that says
     // when the second one started.

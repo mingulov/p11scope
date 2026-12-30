@@ -386,6 +386,7 @@ fn a_module_file_is_staged_before_the_first_call() {
         .expect("module discovery");
     assert_staged_hooks_named(&hooks(&engine, &files), &files);
     child.kill().expect("stop sleep");
+    child.wait().expect("reap the sleeper");
 }
 
 /// `run` stopped a program at its first load of the provider and of a copy of

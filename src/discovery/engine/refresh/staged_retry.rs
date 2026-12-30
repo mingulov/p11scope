@@ -137,7 +137,7 @@ impl Engine {
                 engine.apply_candidate(session, candidate, additions_allowed, false, &[])?;
             engine.record_apply_timing(&outcome);
             engine.queue_apply_outcome(&outcome, pending_views);
-            Ok(outcome.disposition.clone())
+            Ok(outcome.disposition)
         });
         match applied {
             Ok(ApplyDisposition::Accepted) => {

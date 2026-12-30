@@ -113,7 +113,10 @@ fn a_listed_file_that_is_missing_stays_listed_with_its_gap() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.so");
     let engine = module_only_capture(std::slice::from_ref(&missing));
-    assert_eq!(engine.inputs.staged_requested(), &[missing.clone()]);
+    assert_eq!(
+        engine.inputs.staged_requested(),
+        std::slice::from_ref(&missing)
+    );
     assert_eq!(engine.publish.plan().slots.len(), 0);
     let gaps: Vec<&str> = engine
         .inputs

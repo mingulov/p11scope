@@ -435,7 +435,7 @@ class Qualifier:
         source, log, errors, summary = self.source_factory(case), None, [], None
         owner = custody.Custody(cleanup_seconds=CLEANUP_SECONDS)
         owner.__enter__()
-        self.owner = owner
+        self.owner, self.temporary = owner, None
         try:
             # The fixture log is deliberately NOT ledgered: under the live
             # sudo'd gate it is the only trace a failed case leaves, the shell
@@ -454,7 +454,9 @@ class Qualifier:
             self.owner = None
             for phase, action in (('seeded-map-resources', source.close),
                                   ('fixture-log-close', log.close if log is not None else None),
-                                  ('custody-close', owner.close if owner.active else None)):
+                                  ('custody-close', owner.close if owner.active else None),
+                                  # Ours to clear once the fixture is stopped.
+                                  ('fixture-temporary', self.remove_temporary)):
                 if action is None:
                     continue
                 try:
@@ -467,6 +469,10 @@ class Qualifier:
             raise CaptureError(errors) from None
         return summary
 
+    def remove_temporary(self):
+        if self.temporary is not None:
+            self.temporary.unlink(missing_ok=True)
+
     def acquire(self, case, owner, source, seed, ready, release, log, values):
         cfg = self.config
         deadline = time.monotonic() + READY_SECONDS
@@ -475,6 +481,9 @@ class Qualifier:
         self.check(f'{case}-launch', deadline)
         process = owner.launch(argv, role='fixture', stdout=log, stderr=log, deadline=deadline)
         group = process.group
+        # The name the fixture writes READY under before it links it in place;
+        # one stopped in between leaves it behind.
+        self.temporary = ready.with_name(f'{ready.name}.tmp.{group.pid}')
         while not os.path.lexists(ready):
             self.check(f'{case}-readiness', deadline)
             # A fixture exit before READY is a failure here, never a retry.

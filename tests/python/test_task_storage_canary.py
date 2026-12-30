@@ -101,6 +101,9 @@ try:
     finally:
         os.close(handle)
     os.link(temporary, ready)
+    if plan.get('hold_temporary'):
+        # Stay here, between publication and the removal of the temporary.
+        time.sleep(60)
 finally:
     os.unlink(temporary)
 deadline = time.monotonic() + float(timeout_ms) / 1000
@@ -1074,6 +1077,12 @@ runpy.run_path({standin_script!r}, run_name='__main__')
         self.probe('generation_change_before_ready',
                    {'ready': ready_template(), 'ids': list(IDS), 'cases': ['baseline'],
                     'bump_after': 0,
+                    'issue': 'fixture generation changed before READY'})
+
+    def test_fixture_stopped_before_removing_its_temporary_leaves_nothing_injected(self):
+        self.probe('generation_change_before_ready',
+                   {'ready': ready_template(), 'ids': list(IDS), 'cases': ['baseline'],
+                    'bump_after': 0, 'hold_temporary': True,
                     'issue': 'fixture generation changed before READY'})
 
     def test_extra_live_map_id_beyond_the_three_ready_maps_fails_injected(self):

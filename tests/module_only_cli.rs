@@ -64,11 +64,8 @@ fn privileged_profile_pid_module_only_exact_counts() {
     let profile: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
             .expect("profile is JSON");
-    assert_module_only_evidence(&profile, "PARTIAL");
-    assert_exact_verdict_causes(
-        &profile,
-        &["semantic_unverified_slots", "interface_selection"],
-    );
+    assert_module_only_evidence(&profile, "COMPLETE");
+    assert_exact_verdict_causes(&profile, &[]);
     assert_loader_discovery_clean(&profile);
     let record = module_record(&profile, &module);
     assert_eq!(
@@ -90,7 +87,7 @@ fn privileged_profile_pid_module_only_exact_counts() {
 /// must end by itself when the named workload exits (every discovery
 /// record is dropped in this mode, so exit detection polls the
 /// retained view pin). The harness timeout turns a stall into a loud
-/// failure. Exact counts and the honest remaining causes still hold.
+/// failure. Exact counts hold and no verdict cause remains.
 #[test]
 #[ignore = "privileged: module-only profile --pid target-exit cell"]
 fn privileged_profile_pid_module_only_target_exit_ends_capture() {
@@ -124,19 +121,10 @@ fn privileged_profile_pid_module_only_target_exit_ends_capture() {
     let profile: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
             .expect("profile is JSON");
-    assert_module_only_evidence(&profile, "PARTIAL");
+    assert_module_only_evidence(&profile, "COMPLETE");
     assert_loader_discovery_clean(&profile);
     let causes = verdict_causes(&profile);
-    assert!(
-        causes.contains("semantic_unverified_slots"),
-        "honest partial: {causes:?}"
-    );
-    for cause in &causes {
-        assert!(
-            cause == "semantic_unverified_slots" || cause == "interface_selection",
-            "only the honest causes may remain: {causes:?}"
-        );
-    }
+    assert!(causes.is_empty(), "complete and clean: {causes:?}");
     let record = module_record(&profile, &module);
     assert_eq!(
         record.get("unobserved_windows"),
@@ -153,8 +141,7 @@ fn privileged_profile_pid_module_only_target_exit_ends_capture() {
 /// module record hold on every attempt. The proved branch is REQUIRED
 /// for a pass: `unobserved_windows` empty, no `modules_skipped` gap,
 /// `discovery_uncorroborated == 0`, `pid_descendant_gaps == 0`, and
-/// only the named non-scan causes (`semantic_unverified_slots`,
-/// `interface_selection`) remain — no `skipped` cause: the only skip
+/// no verdict cause remains — no `skipped` cause: the only skip
 /// rows that may file are `null pointer` rows, which never produce
 /// that cause. On a busy host the system-wide
 /// witness walk can end `Pending` instead of `Clear`; that attempt's
@@ -200,7 +187,7 @@ fn privileged_profile_system_module_only_exact_counts() {
         let profile: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
                 .expect("profile is JSON");
-        assert_module_only_evidence(&profile, "PARTIAL");
+        assert_module_only_evidence(&profile, "COMPLETE");
         assert_loader_discovery_clean(&profile);
         let record = module_record(&profile, &module);
         assert_eq!(
@@ -217,10 +204,6 @@ fn privileged_profile_system_module_only_exact_counts() {
         assert_eq!(modules.len(), 1, "only the listed module is recorded");
         assert_exact_counts(&function_calls(&profile, record_sha256(record)), &ledger);
         let causes = verdict_causes(&profile);
-        assert!(
-            causes.contains("semantic_unverified_slots"),
-            "honest partial names the unverified slots: {causes:?}"
-        );
         let evidence = profile.get("evidence").expect("evidence object");
         // The row pin is effective, not decorative: every skip row
         // must be a `null pointer` row. Those never produce the
@@ -247,17 +230,9 @@ fn privileged_profile_system_module_only_exact_counts() {
             "module-only makes no admission, so no descendant gap can file: {evidence:?}"
         );
         if record.get("unobserved_windows") == Some(&serde_json::Value::Array(vec![])) {
-            // Proved branch (required for a pass): scan-dependent causes
-            // are carved behind the ordering proof; only the named
-            // non-scan causes may remain.
-            let allowed: std::collections::BTreeSet<&str> =
-                ["semantic_unverified_slots", "interface_selection"]
-                    .into_iter()
-                    .collect();
-            assert!(
-                causes.iter().all(|cause| allowed.contains(cause.as_str())),
-                "only named non-scan host causes may remain: {causes:?}"
-            );
+            // Proved branch (required for a pass): every hook is named
+            // and verified, so no cause may remain.
+            assert!(causes.is_empty(), "proved capture is clean: {causes:?}");
             assert_eq!(
                 evidence
                     .get("discovery_uncorroborated")
@@ -484,11 +459,8 @@ fn privileged_run_module_only_exact_counts() {
     let profile: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&out).expect("read profile"))
             .expect("profile is JSON");
-    assert_module_only_evidence(&profile, "PARTIAL");
-    assert_exact_verdict_causes(
-        &profile,
-        &["semantic_unverified_slots", "interface_selection"],
-    );
+    assert_module_only_evidence(&profile, "COMPLETE");
+    assert_exact_verdict_causes(&profile, &[]);
     assert_loader_discovery_clean(&profile);
     let record = module_record(&profile, &module);
     assert_eq!(

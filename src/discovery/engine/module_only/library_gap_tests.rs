@@ -106,6 +106,24 @@ fn a_listed_library_has_its_nss_spelling_hooked() {
     assert!(names.contains("NSC_GetFunctionList"), "hooked: {names:?}");
 }
 
+/// The listed files stay remembered for the passes that ask again, with
+/// the gaps of the ones that could not be hooked (R19).
+#[test]
+fn a_listed_file_that_is_missing_stays_listed_with_its_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing.so");
+    let engine = module_only_capture(std::slice::from_ref(&missing));
+    assert_eq!(engine.inputs.staged_requested(), &[missing.clone()]);
+    assert_eq!(engine.publish.plan().slots.len(), 0);
+    let gaps: Vec<&str> = engine
+        .inputs
+        .staged_skips()
+        .iter()
+        .map(|skip| skip.subject.as_str())
+        .collect();
+    assert_eq!(gaps, [missing.to_string_lossy().as_ref()]);
+}
+
 /// The engine a `profile --system --module-only` of these files starts with.
 fn module_only_capture(files: &[PathBuf]) -> Engine {
     let args = crate::cli::CaptureArgs {

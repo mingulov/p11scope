@@ -751,6 +751,10 @@ pub(in crate::discovery::engine) fn discover_plan(
             attribution::note(skip);
         }
         discovered.cgroup.note_base_skips(pinning.skipped.clone());
+        discovered.inputs.set_staged_requested(&staged);
+        for skip in &pinning.skipped {
+            discovered.inputs.note_staged_skip(skip.clone());
+        }
         eprintln!(
             "p11scope: pre-armed {} provider file(s) before any mapping",
             pinning.inputs.len()

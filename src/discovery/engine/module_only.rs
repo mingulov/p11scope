@@ -205,7 +205,11 @@ pub(super) fn pin_module_only(
         );
         attribution::note(skip);
     }
-    discovered.cgroup.note_base_skips(skipped);
+    discovered.cgroup.note_base_skips(skipped.clone());
+    discovered.inputs.set_staged_requested(&a.module_only);
+    for skip in &skipped {
+        discovered.inputs.note_staged_skip(skip.clone());
+    }
     discovered.inputs.set_prearm(PrearmInput {
         pins: pinning.pins,
         inputs: pinning.inputs,

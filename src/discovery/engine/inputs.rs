@@ -40,6 +40,13 @@ owned_state! {
         /// learning, verdict carve): set once in `discover_plan`, never
         /// mutated after.
         module_only: Vec<PathBuf>,
+        /// The staged files the operator listed (`--module-only`, or
+        /// `--prearm-module` plus absolute `--module`): what every pass
+        /// asks again while it has no hooks (R19, R24).
+        staged_requested: Vec<PathBuf>,
+        /// The pin gaps of staged files that could not be hooked, once
+        /// each; withdrawn when a later pass hooks them.
+        staged_skips: Vec<Skipped>,
         named_paths_seen: Option<std::time::Instant>,
         /// Proc root the kernel-thread classifier reads (`/proc` in
         /// production; tests point it at a fixture dir).
@@ -70,6 +77,16 @@ impl CaptureInputs {
     /// The `--module-only` files; empty means ordinary scanning.
     pub(in crate::discovery::engine) fn module_only(&self) -> &[PathBuf] {
         &self.module_only
+    }
+
+    /// The staged files every pass asks again while they have no hooks.
+    pub(in crate::discovery::engine) fn staged_requested(&self) -> &[PathBuf] {
+        &self.staged_requested
+    }
+
+    /// The pin gaps of staged files that could not be hooked, once each.
+    pub(in crate::discovery::engine) fn staged_skips(&self) -> &[Skipped] {
+        &self.staged_skips
     }
 
     /// The manifests the first rebuild accepted.
@@ -169,6 +186,33 @@ impl CaptureInputs {
     /// Only the listed files are observed: no process is scanned.
     pub(in crate::discovery::engine) fn set_module_only(&mut self, files: &[PathBuf]) {
         self.module_only = files.to_vec();
+    }
+
+    /// The staged files every pass asks again while they have no hooks.
+    pub(in crate::discovery::engine) fn set_staged_requested(&mut self, files: &[PathBuf]) {
+        self.staged_requested = files.to_vec();
+    }
+
+    /// A staged file could not be pinned; remembered once for withdrawal
+    /// when a later pass hooks it.
+    pub(in crate::discovery::engine) fn note_staged_skip(&mut self, skip: Skipped) {
+        if !self.staged_skips.contains(&skip) {
+            self.staged_skips.push(skip);
+        }
+    }
+
+    /// Takes the pin gaps of this staged file; its hooks arrived.
+    pub(in crate::discovery::engine) fn take_staged_skips_for(&mut self, subject: &str) -> Vec<Skipped> {
+        let mut taken = Vec::new();
+        self.staged_skips.retain(|skip| {
+            if skip.subject == subject {
+                taken.push(skip.clone());
+                false
+            } else {
+                true
+            }
+        });
+        taken
     }
 
     /// The operator can stop the capture with this flag.
@@ -376,6 +420,8 @@ impl CaptureInputs {
             hooks: HookRegistry::builtin(),
             module_hints: Vec::new(),
             module_only: Vec::new(),
+            staged_requested: Vec::new(),
+            staged_skips: Vec::new(),
             named_paths_seen: None,
             proc_root: PathBuf::from("/proc"),
         }

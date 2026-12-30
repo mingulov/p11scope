@@ -397,7 +397,7 @@ mod tests {
             seed: 1,
             longest: 40,
         };
-        for number in 0..300 {
+        for number in 0..400 {
             let made_up = plan.made_up(number);
             let mut programs = Programs::default();
             for event in &made_up {

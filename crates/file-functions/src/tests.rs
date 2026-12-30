@@ -363,6 +363,27 @@ fn interfaces_are_read_in_order_and_a_stop_is_no_end() {
 }
 
 #[test]
+fn an_export_lookup_asks_every_spelling_of_every_function() {
+    let wanted = export_spellings();
+    assert_eq!(wanted.len(), function_names().len() * 6);
+    for name in function_names() {
+        let rest = &name[2..];
+        for prefix in PREFIXES {
+            for form in FORMS {
+                let spelling = format!("{prefix}{rest}{form}");
+                assert!(wanted.contains(&spelling.as_str()), "missing {spelling}");
+                assert_eq!(standard_name_of(&spelling), Some(*name), "{spelling}");
+            }
+        }
+    }
+    assert_eq!(
+        standard_name_of("C_Initialize@@NSS_3.4"),
+        Some("C_Initialize")
+    );
+    assert_eq!(standard_name_of("not_a_function"), None);
+}
+
+#[test]
 fn addresses_are_read_only_as_far_as_the_version_goes() {
     for layout in LAYOUTS {
         let mut words = table((2, 40), 80);

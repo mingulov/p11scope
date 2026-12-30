@@ -23,6 +23,26 @@ pub fn spellings() -> impl Iterator<Item = (String, &'static str)> {
     })
 }
 
+/// Every spelling an export lookup asks a library file for: the standard
+/// names and the other prefixes and forms under which a table can hold
+/// them. The ordinal list [`function_names`] stays C-only.
+pub fn export_spellings() -> &'static [&'static str] {
+    static SPELLINGS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+        spellings()
+            .map(|(spelling, _)| -> &'static str { Box::leak(spelling.into_boxed_str()) })
+            .collect()
+    });
+    &SPELLINGS
+}
+
+/// The standard name a symbol spelling stands for, with or without a
+/// version after an `@`. `None` for anything else.
+pub fn standard_name_of(symbol: &str) -> Option<&'static str> {
+    static INDEX: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| spellings().collect());
+    let plain = symbol.split('@').next()?;
+    INDEX.get(plain).copied()
+}
+
 /// How a function hands out a table, and with which arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GetterKind {

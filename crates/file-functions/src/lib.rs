@@ -12,7 +12,7 @@ mod table;
 
 pub use names::{
     FORMS, GETTERS, GetterKind, INTERFACE_GETTER_NAMES, PREFIXES, STANDARD_GETTER_NAMES,
-    function_id, function_names, getter_kind, spellings,
+    export_spellings, function_id, function_names, getter_kind, spellings, standard_name_of,
 };
 pub use shape::{
     FIELDS_3_0, MOST_FIELDS, OLD_FIELDS, TableShape, old_part_bytes, table_addresses, table_shape,

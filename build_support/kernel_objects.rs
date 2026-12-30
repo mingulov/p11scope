@@ -265,17 +265,19 @@ const CLANG_OBJECTS: [ClangObject; 3] = [
 /// the `PATH` `clang-18` plus the system headers. This resolves the first
 /// EXECUTABLE `clang-18` on `PATH` to an absolute path ONCE, executes that
 /// path for both the compile and the UAPI check, and records it with its
-/// realpath, its digest, the full argv, the CPU baseline, the `PATH`
-/// directories, the candidate permission bits and the object digest.
-/// Every existing `PATH` directory is watched (a new shadowing file bumps its
-/// directory), every candidate file is watched (content changes) and `PATH`
-/// itself is watched, so a compiler change shows up as a changed record,
-/// never as a silent identical build. Chmod-only flips change no mtime cargo
-/// sees; the harness catches them by comparing the recorded and live bits.
-/// All of this acts at rebuild time: the record binds the compiler that ran,
-/// not custody across invocations. Outside it: replacing the compiler during
-/// a build, `PATH` directories that do not exist yet (listed, unwatched), and
-/// executability changes by ACL or remount, which move no mtime or mode.
+/// realpath, its digest, the full argv, the CPU baseline, the candidate
+/// permission bits and the object digest.
+/// Every candidate file is watched (content changes) and `PATH` itself is
+/// watched. The `PATH` folders are not: some change on every unrelated file
+/// operation and would compile the whole crate again each time. So a new
+/// `clang-18` put into an earlier folder of the same `PATH` is seen at the next
+/// run of the build script, not at once; the objects made by the old one stay
+/// valid and their record names it. The release and the CI build from nothing.
+/// Chmod-only flips change no mtime cargo sees; the harness catches them by
+/// comparing the recorded and live bits. All of this acts at rebuild time: the
+/// record binds the compiler that ran, not custody across invocations. Outside
+/// it: replacing the compiler during a build, and executability changes by ACL
+/// or remount, which move no mtime or mode.
 pub fn build_clang_objects() {
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"));
@@ -286,18 +288,9 @@ pub fn build_clang_objects() {
     // recorded, so no PATH decoy or relative entry can split the two.
     let compiler = clang_resolve::resolve_executable_in(clang::CLANG, &path_env, &build_cwd)
         .expect("an executable clang-18 on PATH");
-    let dirs = clang_resolve::path_dirs_in(&path_env, &build_cwd);
     let candidates = clang_resolve::candidate_files_in(clang::CLANG, &path_env, &build_cwd);
-    println!("cargo:rerun-if-changed={}", compiler.display());
-    for dir in &dirs {
-        if dir.is_dir() {
-            println!("cargo:rerun-if-changed={}", dir.display());
-        }
-    }
-    for candidate in &candidates {
-        if *candidate != compiler {
-            println!("cargo:rerun-if-changed={}", candidate.display());
-        }
+    for line in clang_resolve::compiler_watch_lines(&compiler, &candidates) {
+        println!("{line}");
     }
     let realpath = compiler.canonicalize().unwrap_or_else(|_| compiler.clone());
     let target = match env::var("CARGO_CFG_TARGET_ENDIAN").as_deref() {
@@ -355,14 +348,10 @@ pub fn build_clang_objects() {
             record_argv(&mut info, "uapi", &compiler, &uapi);
         }
         info.push_str(&format!(
-            "path_env={}\nbuild_cwd={}\npath_dir_count={}\n",
+            "path_env={}\nbuild_cwd={}\n",
             path_env.to_string_lossy(),
             build_cwd.display(),
-            dirs.len(),
         ));
-        for (index, dir) in dirs.iter().enumerate() {
-            info.push_str(&format!("path_dir{index}={}\n", dir.display()));
-        }
         info.push_str(&format!("candidate_count={}\n", candidates.len()));
         for (index, candidate) in candidates.iter().enumerate() {
             let mode = candidate

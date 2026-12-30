@@ -320,13 +320,13 @@ fn candidate_modes_match_live(candidates: &[(std::path::PathBuf, u32)]) -> Resul
 }
 
 /// Watch + chmod closure (fix round 3, item 3W1F3-10): the build
-/// records the `PATH` directories it watches and the candidate
-/// permission bits it resolved; this test recomputes both from the
-/// recorded `PATH` and fails loudly on any drift. A chmod-only flip
+/// records the candidate permission bits it resolved; this test
+/// recomputes the candidates from the recorded `PATH` and fails loudly
+/// on any drift. A chmod-only flip
 /// (no mtime change, so no rebuild) leaves a stale receipt the
 /// bit comparison catches here.
 #[test]
-fn identity_build_info_watches_path_and_pins_candidate_modes() {
+fn identity_build_info_pins_candidate_modes() {
     let info = std::fs::read_to_string(concat!(
         env!("OUT_DIR"),
         "/p11scope-identity-build-info.txt"
@@ -338,26 +338,8 @@ fn identity_build_info_watches_path_and_pins_candidate_modes() {
             .unwrap_or_else(|| panic!("build info lacks {name}"))
             .to_string()
     };
-    // The recorded watch set must equal what the resolver computes
-    // from the recorded PATH + cwd (the build prints a
-    // `rerun-if-changed` for each existing one).
     let path_env = field("path_env");
     let build_cwd = std::path::PathBuf::from(field("build_cwd"));
-    let expected_dirs = clang_resolve::path_dirs_in(std::ffi::OsStr::new(&path_env), &build_cwd);
-    let dir_count: usize = field("path_dir_count")
-        .parse()
-        .expect("path_dir_count must be a number");
-    let recorded_dirs: Vec<std::path::PathBuf> = (0..dir_count)
-        .map(|i| std::path::PathBuf::from(field(&format!("path_dir{i}"))))
-        .collect();
-    assert_eq!(
-        recorded_dirs, expected_dirs,
-        "recorded PATH dirs must match the resolver's enumeration"
-    );
-    assert!(
-        !recorded_dirs.is_empty(),
-        "at least one PATH dir must be watched"
-    );
     // The recorded candidates must equal the resolver's enumeration,
     // and their live permission bits must still match.
     let expected_cands =
@@ -383,39 +365,45 @@ fn identity_build_info_watches_path_and_pins_candidate_modes() {
         .expect("recorded candidate bits must match the live files");
 }
 
-/// Rerun-line emission pin (fix round 4, item 10N): the build must
-/// print `cargo:rerun-if-changed` for every existing PATH directory
-/// and every non-selected candidate — the recorded-set test pins the
-/// receipt, but only this pin fails when the emission loop itself is
-/// deleted while receipt generation stays. Source-text pin over
-/// the build script's clang step: deleting either `println` line fails here (proven by
-/// mutation, see the report).
+/// The build watches the compiler and every other candidate file, never a
+/// `PATH` folder: a folder changes when anything in it does, and each change
+/// would compile the whole crate again.
 #[test]
-fn identity_build_emits_rerun_lines_for_path_watches() {
-    let build = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/build_support/kernel_objects.rs"
-    ))
-    .expect("read the table of kernel objects");
-    for needle in [
-        "println!(\"cargo:rerun-if-changed={}\", dir.display());",
-        "println!(\"cargo:rerun-if-changed={}\", candidate.display());",
-    ] {
-        assert!(
-            build.contains(needle),
-            "the clang step must emit rerun-if-changed for PATH watches: missing {needle:?}"
-        );
+fn compiler_watches_are_the_candidate_files_and_no_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = std::env::temp_dir().join(format!("p11scope-watches-{}", std::process::id()));
+    let (first, second, third) = (root.join("first"), root.join("second"), root.join("third"));
+    for dir in [&first, &second, &third] {
+        std::fs::create_dir_all(dir).expect("dir");
     }
+    for (file, mode) in [
+        (first.join("clang-18"), 0o644),
+        (second.join("clang-18"), 0o755),
+        (third.join("clang-18"), 0o755),
+    ] {
+        std::fs::write(&file, "#!/bin/sh\nexit 0\n").expect("file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).expect("mode");
+    }
+    let path = std::env::join_paths([&first, &second, &third]).expect("join");
+    let compiler = clang_resolve::resolve_executable_in("clang-18", &path, &root)
+        .expect("an executable candidate");
+    let candidates = clang_resolve::candidate_files_in("clang-18", &path, &root);
+    let line = |dir: &std::path::Path| {
+        format!("cargo:rerun-if-changed={}", dir.join("clang-18").display())
+    };
+    assert_eq!(
+        clang_resolve::compiler_watch_lines(&compiler, &candidates),
+        [line(&second), line(&first), line(&third)]
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Hermetic proof for the chmod window: `path_dirs_in` resolves
-/// absolute, empty (= cwd), and relative entries to absolute dirs
-/// (deduped), and the recorded-vs-live bit comparison passes
-/// unflipped but fails after a chmod-only flip.
+/// Hermetic proof for the chmod window: the recorded-vs-live bit
+/// comparison passes unflipped but fails after a chmod-only flip.
 #[test]
-fn path_dirs_and_candidate_modes_close_the_chmod_window() {
+fn candidate_modes_close_the_chmod_window() {
     use std::os::unix::fs::PermissionsExt as _;
-    let root = std::env::temp_dir().join(format!("p11scope-path-dirs-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("p11scope-chmod-bits-{}", std::process::id()));
     let first = root.join("first");
     let second = root.join("second");
     std::fs::create_dir_all(&first).expect("first dir");
@@ -425,18 +413,6 @@ fn path_dirs_and_candidate_modes_close_the_chmod_window() {
     for file in [first.join("clang-18"), second.join("clang-18")] {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).expect("mode");
     }
-    // Absolute entries resolve as-is, in order, deduped.
-    let path = std::env::join_paths([&first, &second, &first]).expect("join");
-    assert_eq!(
-        clang_resolve::path_dirs_in(&path, &root),
-        vec![first.clone(), second.clone()]
-    );
-    // Empty entries mean the cwd; relative entries join it.
-    let rel = std::env::join_paths(["", "second"]).expect("join");
-    assert_eq!(
-        clang_resolve::path_dirs_in(&rel, &root),
-        vec![root.clone(), second.clone()]
-    );
     // Unflipped bits compare clean …
     let recorded = vec![
         (first.join("clang-18"), 0o755),

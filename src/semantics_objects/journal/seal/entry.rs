@@ -541,6 +541,9 @@ impl JournalAdapter {
             };
             return SealDecision::Unmatched(evidence);
         }
+        if facts.ended_inside {
+            return SealDecision::EndedInside;
+        }
         if facts.attribution_pending || !facts.claims_cover {
             return SealDecision::Wait(
                 SealStageGate::AttributionPending,
@@ -640,7 +643,9 @@ impl JournalAdapter {
     ) -> usize {
         let keys = self.domains.image_keys().get(&image).map_or(0, Vec::len);
         match decision {
-            SealDecision::Unmatched(_) | SealDecision::Ambiguous(_) => self.taint_cost(),
+            SealDecision::Unmatched(_) | SealDecision::Ambiguous(_) | SealDecision::EndedInside => {
+                self.taint_cost()
+            }
             SealDecision::Doom { .. } => keys.saturating_mul(SEAL_DOOM_KEY_PASSES),
             SealDecision::Convert { .. } => self
                 .staged
@@ -689,6 +694,11 @@ impl JournalAdapter {
             SealDecision::Wait(gate, wait) => {
                 self.note_seal_stage(gate);
                 Err(self.wait(wait))
+            }
+            SealDecision::EndedInside => {
+                self.settle_calls_ended_inside(image, frontier);
+                self.note_seal_stage(SealStageGate::AttributionPending);
+                Err(self.wait(SealWait::AttributionPending))
             }
             SealDecision::CutExhausted => {
                 self.note_seal_stage(SealStageGate::CutExhausted);

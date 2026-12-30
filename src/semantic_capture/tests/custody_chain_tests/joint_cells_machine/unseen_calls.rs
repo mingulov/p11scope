@@ -13,8 +13,8 @@ const FREEING_CALLS: [&str; 5] = [
 ];
 
 impl EarlyCallScene {
-    /// Another thread begins the call while the first batch is given up.
-    fn another_thread_is_in(&mut self, name: &str) -> [u8; 224] {
+    /// Another thread begins the call.
+    fn another_thread_begins(&mut self, name: &str) -> [u8; 224] {
         self.now += 1;
         let pid = std::process::id();
         let (mut begin, _) = self.machine.scene.encoded(pid, 0, name, self.now);
@@ -23,6 +23,12 @@ impl EarlyCallScene {
         begin[24..32].copy_from_slice(&((u64::from(pid) << 32) | thread).to_le_bytes());
         let source = self.machine.scene.drain.source_mut();
         source.push_record(begin.to_vec());
+        begin
+    }
+
+    /// The same, and the first batch is given up meanwhile.
+    fn another_thread_is_in(&mut self, name: &str) -> [u8; 224] {
+        let begin = self.another_thread_begins(name);
         assert_eq!(drive_collecting_quiescent(&mut self.machine), "Collecting");
         let long_ago = std::time::Instant::now() - std::time::Duration::from_secs(2);
         let machine = &mut self.machine.machine;
@@ -147,4 +153,41 @@ fn the_report_says_that_a_call_was_always_running() {
     scene.use_and_publish(4);
     assert!(!scene.uses_by_key().is_empty());
     assert_ne!(reason(&scene), "call_always_running");
+}
+
+/// A thread that is cancelled inside a call returns from it never. If the call
+/// may free handles, that ends the history, for nobody knows what it did, but
+/// not the key tracking of the program. Another call costs nothing.
+#[test]
+fn a_thread_that_ends_inside_a_call_does_not_end_the_key_tracking() {
+    use p11scope_ebpf_common::object_journal::JOURNAL_REASON_EXEC_EXIT;
+    let mut wrong = Vec::new();
+    let harmless = ["C_Login", "C_FindObjects"];
+    for name in FREEING_CALLS.into_iter().chain(harmless) {
+        for same_batch in [false, true] {
+            let mut scene = EarlyCallScene::new(crate::attach::Scope::System);
+            scene.work();
+            scene.publish();
+            let begin = scene.another_thread_begins(name);
+            if !same_batch {
+                scene.use_and_publish(1);
+            }
+            let before: u64 = scene.uses_by_key().values().sum();
+            scene.it_is_abandoned(&begin, JOURNAL_REASON_EXEC_EXIT);
+            scene.publish();
+            const AFTER: u64 = 5;
+            scene.use_and_publish(AFTER as usize);
+            let after = scene.uses_by_key();
+            let told: u64 = after.values().sum();
+            let right = if harmless.contains(&name) {
+                after.len() == 1 && told == AFTER + if same_batch { 1 } else { 2 }
+            } else {
+                after.values().all(|uses| *uses <= AFTER) && told >= before + 3
+            };
+            if !right {
+                wrong.push(format!("{name} {same_batch}: {before} {after:?} {:#?}", scene.gaps()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

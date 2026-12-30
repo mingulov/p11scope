@@ -106,6 +106,10 @@ versioned separately and are opaque, exact dispatch keys.
   and no use is tied to a key before. A program that is never without a running
   call still gets no key rows while that lasts (KI-69), and the report now says
   that this is the reason.
+- A thread that ends inside a call, for example because it is cancelled, no
+  longer ends the key, session and mechanism tables of its program for the rest
+  of the capture. If the call may have closed sessions or removed keys, the key
+  history starts again.
 - `inventory` keeps the row of a program that loads a library, calls it and
   unloads it between two looks, and lives on. Before, the program had no row
   and its calls were only in a gap ("no mapping ties the caller to this

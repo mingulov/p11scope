@@ -35,6 +35,8 @@ pub(crate) struct UnfencedEnd {
 pub(crate) struct Doubt {
     pub(crate) function: String,
     pub(crate) since_ns: u64,
+    /// When that call began: until then every handle was the old one.
+    began_ns: u64,
     /// Calls taken without a proof since then, the doubtful one included.
     pub(crate) calls: u64,
 }
@@ -77,8 +79,9 @@ impl WaitingCalls {
         }
         self.seen = true;
         // It was running while the calls that wait were made, so it may have
-        // freed a handle that they used: none of them gets a key either. No
-        // handle is given out before the library has started.
+        // freed a handle that they used: none of them gets a key either, but
+        // for those that had returned before it began. No handle is given out
+        // before the library has started.
         if call.lost_beginning() && !starts_library {
             self.judge_lost_beginning(&call.facts, false);
         }
@@ -133,12 +136,24 @@ impl WaitingCalls {
             || crate::kinds::function_id(&call.function)
                 .is_some_and(|function| !call_may_free_a_handle(function, call.rv));
         if !harmless {
-            self.doubt.get_or_insert_with(|| Doubt {
+            let began_ns = call.ts_ns.saturating_sub(call.duration_ns);
+            let doubt = self.doubt.get_or_insert_with(|| Doubt {
                 function: call.function.clone(),
                 since_ns: call.ts_ns,
+                began_ns,
                 calls: 0,
             });
+            doubt.began_ns = doubt.began_ns.min(began_ns);
         }
+    }
+
+    /// The first call that waits, if its handles are still the old ones.
+    pub(super) fn front_without_doubt(&self) -> Option<&StagedCall> {
+        let head = self.calls.front()?;
+        let doubt = self.doubt.as_ref();
+        doubt
+            .is_none_or(|doubt| head.facts.ts_ns <= doubt.began_ns)
+            .then_some(head)
     }
 
     /// Whether a handle may name another key now, and since which call.

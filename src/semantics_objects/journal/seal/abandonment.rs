@@ -120,6 +120,30 @@ impl JournalAdapter {
         effects
     }
 
+    /// Drop the calls of this program that a thread ended inside of: nothing
+    /// more is heard of them, and every seal would wait for them. Nobody knows
+    /// what one that may free handles did, so the key histories of the process
+    /// end there and new ones may begin.
+    pub(in crate::semantics_objects::journal) fn settle_calls_ended_inside(
+        &mut self,
+        image: (u64, u64),
+        frontier: u64,
+    ) {
+        let gone: BTreeMap<_, _> = (self.staged.open().iter())
+            .filter(|(_, entry)| {
+                let identity = identity_of_begin(&entry.begin);
+                entry.image == image
+                    && ended_inside(entry, frontier)
+                    && !self.identity_claimed(&identity)
+            })
+            .map(|(native, entry)| (*native, entry.function))
+            .collect();
+        self.remove_open_where(|native, _| gone.contains_key(native));
+        if (gone.values()).any(|function| call_may_free_a_handle(*function, 0)) {
+            self.end_histories_of(image.0);
+        }
+    }
+
     /// Fence one void explicitly: every key's fence rises to the voided
     /// interval's upper cut, and every model-held domain records the
     /// interval as lost. Unregistered keys fence adapter-side only —

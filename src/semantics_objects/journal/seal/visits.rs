@@ -89,7 +89,9 @@ impl JournalAdapter {
                 CallAttribution::Sibling => {}
                 CallAttribution::Unclaimed => {
                     let claimed = self.identity_claimed(&identity);
-                    if claimed || admission_disposed_unclaimed(entry, audit) {
+                    if !claimed && ended_inside(entry, frontier) {
+                        facts.ended_inside = true;
+                    } else if claimed || admission_disposed_unclaimed(entry, audit) {
                         facts.note_unmatched(self.contradiction_evidence(native));
                     } else {
                         facts.attribution_pending = true;
@@ -469,4 +471,15 @@ impl JournalAdapter {
                     .is_some_and(|claims| claims.len() >= count)
             })
     }
+}
+
+/// Whether the thread of this call ended inside it: it never returned, so no
+/// claim follows.
+pub(super) fn ended_inside(entry: &OpenEntry, frontier: u64) -> bool {
+    entry.end.is_none()
+        && entry.corroborated_return.is_none()
+        && entry.abandon.is_some_and(|staged| {
+            staged.ordinal <= frontier
+                && JournalAdapter::abandon_proves_frame_dead(staged.abandon.reason())
+        })
 }

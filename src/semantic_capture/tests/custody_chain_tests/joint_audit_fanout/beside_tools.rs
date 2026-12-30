@@ -283,3 +283,41 @@ fn a_thrown_away_frame_keeps_the_end_at_a_nameless_call() {
         );
     }
 }
+
+/// A tool that has keys makes a call that is routed and then refused, because
+/// its end is not settled. That ends its own history, by name, and nothing of
+/// the signers.
+#[test]
+fn a_refused_call_of_a_tool_ends_only_its_own_keys() {
+    let mut scene = SigningScene::settled(1);
+    let tool = scene.tool_starts(true);
+    for _ in 0..6 {
+        for function in ["C_SignInit", "C_SignUpdate", "C_SignFinal"] {
+            scene.sequence += 1;
+            let sequence = scene.sequence;
+            scene.machine.scene.push(tool.id(), 0, function, sequence);
+        }
+        scene.sign(1);
+        scene.publish();
+        scene.drain();
+    }
+    scene.sequence += 1;
+    let sequence = scene.sequence;
+    let machine = &mut scene.machine.scene;
+    machine.push(tool.id(), 0, "C_CreateObject", sequence);
+    let coordinator = &mut machine.real.scene.coordinator;
+    let caller = coordinator.adapter().live_id(tool.id()).unwrap();
+    let adapter = coordinator.adapter_mut();
+    adapter.mark_leader_exit_pending(caller, Some(0));
+    for _ in 0..3 {
+        scene.signers_keep_their_keys();
+    }
+    let coordinator = &scene.machine.scene.real.scene.coordinator;
+    let gaps = coordinator.joint_capture().model().project().gaps;
+    assert_eq!(
+        gaps,
+        [(crate::semantics_objects::ObjectGap::OutcomeLost, 1)]
+    );
+    let named = format!("Some({caller:?}) semantic input refused: custody");
+    assert!(scene.rows().contains(&named), "{:#?}", scene.rows());
+}

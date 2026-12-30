@@ -12,6 +12,7 @@ mod results;
 mod visits;
 pub(crate) use counts::*;
 pub(crate) use results::*;
+use visits::ended_inside;
 
 /// One deferred adapter rejection, activated when it reaches the head
 /// of the queue (activation clears the per-void wipe record, exactly
@@ -219,6 +220,8 @@ pub(super) struct SealScanFacts {
     /// can only arrive in a later quantum.
     pub(super) barrier_in_flight_min: Option<u64>,
     pub(super) attribution_pending: bool,
+    /// See [`ended_inside`].
+    pub(super) ended_inside: bool,
     pub(super) unmatched_perm: bool,
     pub(super) unmatched_max: Option<u64>,
     pub(super) claims_cover: bool,
@@ -247,6 +250,7 @@ impl Default for SealScanFacts {
             barrier_settled: false,
             barrier_in_flight_min: None,
             attribution_pending: false,
+            ended_inside: false,
             unmatched_perm: false,
             unmatched_max: None,
             claims_cover: true,
@@ -290,6 +294,8 @@ impl SealScanFacts {
 pub(super) enum SealDecision {
     /// A staged call no claim can ever name: taint the image.
     Unmatched(Option<u64>),
+    /// A thread ended inside a call.
+    EndedInside,
     /// A gate that waits on more input.
     Wait(SealStageGate, SealWait),
     CutExhausted,

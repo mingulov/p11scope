@@ -183,8 +183,7 @@ impl JointStaging {
             }
             let terminal = self
                 .staged
-                .front()
-                .filter(|_| self.staged.doubt().is_none())
+                .front_without_doubt()
                 .and_then(|head| batch.ready_terminal(head.position));
             if let Some(step) = terminal {
                 let seal = batch.seal();

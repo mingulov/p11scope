@@ -266,14 +266,19 @@ impl PauseCoordinator {
                 false,
             );
         };
-        if exact_pid(&first) != self.pid {
-            self.begin_attempt();
-            return self.fail_cycle(
-                io,
-                PauseDiagnostic::other(PauseOtherReason::UnaccountedRecord),
-                "unaccounted discovery record in pause epoch",
-                false,
-            );
+        if exact_pid(&first) != self.pid && self.armed {
+            // Not our stop: the kernel attributes every record to the
+            // process whose hook fired, and only the owned child holds
+            // our key, so a foreign pid proves this record belongs to
+            // another run member — its loads are the member-stop
+            // backstop's to hold and the engine's to apply — and never
+            // to the owned stop this epoch awaits. Apply it as unowned
+            // and stay armed for our own stop instead of failing an
+            // epoch that never began. (A foreign record while unarmed
+            // keeps the key check below; mid-cycle foreign records
+            // still refuse further down, where a stop is in flight and
+            // its proof cannot span an unattributed gap.)
+            return self.apply_unowned(io, None);
         }
 
         if !self.armed {

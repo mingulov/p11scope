@@ -622,9 +622,10 @@
     }
 
     #[test]
-    fn unaccounted_record_counts_its_attempt() {
-        // Same defect class: a record for another pid fails the cycle
-        // before any attempt opens, so the partial must open one first.
+    fn unaccounted_record_while_unarmed_applies_without_an_attempt() {
+        // A record for another pid is not this owner's stop: with no
+        // epoch open there is nothing to misattribute it to, so it
+        // applies as unowned and counts nothing.
         let mut foreign = record(9, 0, false);
         foreign.pid_tgid = 42u64 << 32;
         let mut io = FakeIo {
@@ -634,7 +635,8 @@
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
 
         coordinator.service(&mut io).unwrap();
-        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert_eq!(coordinator.counters(), PauseCounters::default());
+        assert_eq!(io.applied.len(), 1);
     }
 
     #[test]

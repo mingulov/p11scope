@@ -215,10 +215,13 @@
     }
 
     #[test]
-    fn foreign_record_reports_unaccounted_record() {
-        let mut foreign = record(10, 0, false);
+    fn foreign_record_before_the_winner_reports_unaccounted_record() {
+        let mut foreign = record(11, 0, false);
         foreign.pid_tgid = 42u64 << 32;
-        let mut io = successful_io(vec![foreign]);
+        let mut io = successful_io(vec![
+            record(10, COALESCED_NO_HELPER_RC, true),
+            foreign,
+        ]);
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
         coordinator.arm_for_test();
 
@@ -226,6 +229,26 @@
 
         assert_partial(&coordinator);
         assert_emitted_once(&coordinator, PauseOtherReason::UnaccountedRecord);
+    }
+
+    #[test]
+    fn a_foreign_record_while_armed_applies_unowned_and_the_owned_stop_still_confirms() {
+        let mut foreign = record(9, 0, false);
+        foreign.pid_tgid = 42u64 << 32;
+        let mut io = successful_io(vec![foreign, record(10, 0, false)]);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+        assert!(coordinator.armed, "the epoch survives a foreign record");
+        assert_eq!(coordinator.counters(), PauseCounters::default());
+        assert!(coordinator.diagnostic_emit_counts.is_empty());
+        assert_eq!(io.applied.len(), 1);
+
+        coordinator.service(&mut io).unwrap();
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+        assert!(coordinator.diagnostic_emit_counts.is_empty());
+        assert_eq!(io.applied.len(), 2);
     }
 
     #[test]

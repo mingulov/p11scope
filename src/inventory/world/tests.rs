@@ -955,6 +955,34 @@ fn rewritten_library_courses() {
     );
 }
 
+/// The library's file touched or linked: same bytes, new times or link count.
+/// Both spellings play the fifteen courses.
+#[test]
+fn touched_library_courses() {
+    let mut courses = change_courses(&[], "x is touched", false);
+    for (name, _) in &mut courses {
+        *name = format!("touched-{name}");
+    }
+    let mut linked = change_courses(&[], "x is linked", false);
+    for (name, _) in &mut linked {
+        *name = format!("linked-{name}");
+    }
+    courses.extend(linked);
+    let red = red_courses(&courses);
+    assert!(red.is_empty(), "R74: a touched library costs rows: {red:?}");
+}
+
+/// The library's first name goes away; the second stays.
+#[test]
+fn first_name_gone_courses() {
+    let courses = change_courses(&[], "x loses its first name", false);
+    let red = red_courses(&courses);
+    assert!(
+        red.is_empty(),
+        "R74: losing the first name costs rows: {red:?}"
+    );
+}
+
 /// The same course played twice gives the same report.
 #[test]
 fn two_reports_of_one_course_say_the_same() {

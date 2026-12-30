@@ -61,7 +61,18 @@ impl InventoryAttachSet {
             };
         };
         let held = self.held_for(summary.key, &content, pins, id, prepared);
-        let choice = choose(&held, PassFacts::default(), || false);
+        let mut choice = choose(&held, PassFacts::default(), || false);
+        // A file that changed after this pass opened it gets no hooks now. If the known
+        // one ended for it, its hooks would leave and none come in their place, also
+        // where a container only touched it. The next pass sees which file it is.
+        if matches!(choice, FileChoice::NewBytes(_))
+            && !matches!(
+                pins.object_answer(id),
+                Ok(FileAnswer::Proven | FileAnswer::Reading)
+            )
+        {
+            choice = FileChoice::LookAgain(LookFor::Bytes);
+        }
         match choice {
             FileChoice::Known(object) => {
                 self.record_view(summary.key, object);

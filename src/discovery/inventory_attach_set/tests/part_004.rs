@@ -787,6 +787,50 @@ enum Between {
     TouchedCopy,
 }
 
+/// The pass has opened the library when a container touches it, and compares it with
+/// the known ones after that.
+#[test]
+fn a_library_touched_during_a_pass_keeps_its_hooks_until_the_next_one() {
+    use crate::discovery::identity::{
+        ScriptedAnswer, let_files_be_on_an_overlay_for_test, let_kernel_say_for_test,
+    };
+    let_kernel_say_for_test(ScriptedAnswer::OneFile);
+    for is_cgroup in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = provider(&dir, "lib.so", "first");
+        let mut set = InventoryAttachSet::new(budget(4096));
+        let policy = AdmissionPolicy::Inventory(set.budget());
+        let open = || {
+            let mut pins = real_scan_pin(&path, None, 1, "sha-first");
+            let_files_be_on_an_overlay_for_test(&mut pins);
+            pins
+        };
+        let compare = |set: &mut InventoryAttachSet, pins: &PinnedObjects| {
+            let id = pins.pinned().next().unwrap().id;
+            let module = copyup_module_for(pins, &path, id, &offsets(3), None);
+            let plan = lower(&[module], pins, policy);
+            let outcome = match is_cgroup {
+                true => prepared_pass(set, &plan, pins),
+                false => set.absorb(&plan, pins),
+            };
+            outcome.gaps.iter().any(|gap| gap.subject == CHANGED_SUBJECT)
+        };
+        assert!(!compare(&mut set, &open()));
+        let old = set.target(AttachObjectId(0)).unwrap().share();
+        let opened = open();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let mode = std::fs::metadata(&path).unwrap().permissions();
+        std::fs::set_permissions(&path, mode).unwrap();
+        assert_eq!(old.check_unchanged(), Ok(false));
+
+        let is_ended = compare(&mut set, &opened);
+        assert!(!is_ended && !old.has_ended(), "nothing comes in their place");
+        assert_eq!(set.len(), 3);
+        assert!(compare(&mut set, &open()) && old.has_ended());
+        assert_eq!(set.len(), 6, "hooked anew");
+    }
+}
+
 /// One library through a pass, a change that a reading of the counts notices,
 /// and three more passes. In the end its present hooks have to count.
 fn counted_after(between: Between, is_cgroup: bool) {

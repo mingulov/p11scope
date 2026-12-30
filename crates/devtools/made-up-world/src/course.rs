@@ -307,8 +307,9 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
         1 => lib().prop_map(Event::Replaced),
         1 => lib().prop_map(Event::Rewritten),
         1 => lib().prop_map(Event::LosesFirstName),
-        1 => lib().prop_map(Event::OnOverlay),
-        1 => lib().prop_map(Event::SecondDevice),
+        // No overlay views here: they forge device numbers and need the
+        // kernel's answer scripted per course, which random play cannot
+        // give. The directed second-device courses cover them.
         3 => time.prop_map(Event::GoesBy),
         3 => Just(Event::Late),
         1 => Just(Event::Lost),
@@ -426,7 +427,8 @@ mod tests {
 
     /// The search says all that the world can: each kind of event comes, as
     /// often as it can happen, and so does a program that is there only between
-    /// two things that p11scope does.
+    /// two things that p11scope does. The two overlay views stay out: they
+    /// need the kernel's answer scripted per course.
     #[test]
     fn made_up_courses_say_everything() {
         let mut kinds = std::collections::BTreeSet::new();
@@ -457,8 +459,8 @@ mod tests {
             });
         }
         assert!(short);
-        // All the events that there are.
-        assert_eq!(kinds.len(), 32);
+        // All the events that there are, but the two overlay views.
+        assert_eq!(kinds.len(), 30);
     }
 
     #[test]

@@ -677,10 +677,18 @@ fn refresh_retry_preserves_newer_serial_and_first_seen() {
     assert!(!engine.loader_registry.ids_for_view(view).is_empty());
     assert!(!engine.publish.plan.slots.is_empty());
     assert_eq!(engine.intake.discovery_truncated, 0);
-    // The new hook owes one look, and after it a quiet frame is idle again.
+    // The new hook owes one look; the first quiet drain settles the
+    // staged join, and after it a quiet frame is idle again.
     assert_eq!(engine.loader.pending_loader_arm_scans.len(), 1);
     let after = engine.turnover.deep_scans + 1;
     let detached = session.detached.len();
+    assert!(
+        engine
+            .drain_discovery_shallow_from(&mut session, false)
+            .unwrap(),
+        "the first quiet drain settles the staged join"
+    );
+    assert_eq!(engine.turnover.deep_scans, after);
     for _ in 0..2 {
         assert!(
             !engine

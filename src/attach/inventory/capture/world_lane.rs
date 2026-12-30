@@ -96,6 +96,10 @@ impl NativeIdentity<Pin> for WorldLane {
 }
 
 impl CaptureLane<Pin> for WorldLane {
+    fn backend(&self) -> crate::attach::AttachWay {
+        crate::attach::AttachWay::singles()
+    }
+
     fn domain(&self) -> NativeDomainId {
         self.book.domain
     }

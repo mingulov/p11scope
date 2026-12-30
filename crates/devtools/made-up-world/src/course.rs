@@ -48,6 +48,10 @@ pub enum Event {
     Ends(Who),
     /// The process goes on as another program.
     Becomes(Who),
+    /// The kernel has begun to load the next program of the process: its name
+    /// and its memory map are seen already, the record of the start comes with
+    /// the `Becomes` that follows. The process does nothing in between.
+    Loading(Who),
     /// The process starts its own program anew.
     StartsAnew(Who),
     Forks(Who, Who),
@@ -126,6 +130,7 @@ impl fmt::Display for Event {
             }
             Self::Ends(who) => write!(out, "{who} ends"),
             Self::Becomes(who) => write!(out, "{who} becomes another program"),
+            Self::Loading(who) => write!(out, "{who} is about to become another program"),
             Self::StartsAnew(who) => write!(out, "{who} starts itself anew"),
             Self::Forks(who, child) => write!(out, "{who} forks {child}"),
             Self::Unloads(who, lib) => write!(out, "{who} unloads {lib}"),
@@ -197,6 +202,7 @@ fn event(line: &str) -> Event {
         [one, "starts", "itself", "anew"] => Event::StartsAnew(who(one)),
         [one, "ends"] => Event::Ends(who(one)),
         [one, "becomes", "another", "program"] => Event::Becomes(who(one)),
+        [one, "is", "about", "to", "become", "another", "program"] => Event::Loading(who(one)),
         [one, "forks", child] => Event::Forks(who(one), who(child)),
         [one, "loads", file] => Event::Loads(who(one), lib(file)),
         [one, "unloads", file] => Event::Unloads(who(one), lib(file)),
@@ -253,6 +259,7 @@ pub fn courses(longest: usize) -> impl Strategy<Value = Vec<Event>> {
         7 => (who(), lib()).prop_map(|(who, lib)| Event::Loads(who, lib)),
         10 => who().prop_map(Event::Ends),
         5 => who().prop_map(Event::Becomes),
+        3 => who().prop_map(Event::Loading),
         6 => (who(), who()).prop_map(|(who, child)| Event::Forks(who, child)),
         3 => who().prop_map(Event::StartsAnew),
         3 => (who(), lib()).prop_map(|(who, lib)| Event::Unloads(who, lib)),
@@ -299,6 +306,7 @@ fn with_what_comes_first(course: Vec<Event>) -> Vec<Event> {
             Event::Loads(who, _)
             | Event::Ends(who)
             | Event::Becomes(who)
+            | Event::Loading(who)
             | Event::StartsAnew(who)
             | Event::Forks(who, _)
             | Event::Missed(who)
@@ -307,6 +315,9 @@ fn with_what_comes_first(course: Vec<Event>) -> Vec<Event> {
         };
         let event = if programs.possible(event) {
             event
+        } else if programs.loading(who) {
+            // It does nothing before its start is recorded.
+            Event::Becomes(who)
         } else if programs.image_of(who).is_none() {
             Event::Starts(who)
         } else {
@@ -364,7 +375,8 @@ mod tests {
                      the next record is lost\nB starts itself anew\n200 ms go by\nB ends\n\
                      A enters x\nA thread 2 enters x\nA returns\nA thread 2 jumps out\n\
                      A opens a session in x\nA closes session 1 in x\nA makes a key in x\n\
-                     A signs with mechanism 251 in x\nthe user stops p11scope\n";
+                     A signs with mechanism 251 in x\nthe user stops p11scope\n\
+                     A is about to become another program\n";
         assert_eq!(text(&course(words)), words);
     }
 
@@ -402,7 +414,7 @@ mod tests {
         }
         assert!(short);
         // All the events that there are.
-        assert_eq!(kinds.len(), 23);
+        assert_eq!(kinds.len(), 24);
     }
 
     #[test]

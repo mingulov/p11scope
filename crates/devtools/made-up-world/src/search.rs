@@ -180,10 +180,12 @@ pub struct Findings {
 
 impl Findings {
     /// Whether there is a fault that is none of these: a kind, and words that
-    /// are in its text.
-    pub fn other_than(&self, known: &[(Kind, &str)]) -> bool {
+    /// are all in its text.
+    pub fn other_than(&self, known: &[(Kind, &[&str])]) -> bool {
         self.found.keys().any(|(kind, text)| {
-            let is_it = |(known, words): &(Kind, &str)| kind == known && text.contains(words);
+            let is_it = |(known, words): &(Kind, &[&str])| {
+                kind == known && words.iter().all(|one| text.contains(one))
+            };
             !known.iter().any(is_it)
         })
     }

@@ -80,6 +80,8 @@ struct Machine {
     missed: BTreeSet<Who>,
     cut_short: BTreeSet<Who>,
     tickets: u64,
+    /// How many times something has called.
+    calls_made: u32,
     records_on: bool,
     records: VecDeque<DiscoveryRecord>,
     lost: u64,
@@ -260,6 +262,8 @@ impl World {
                 read: std::array::from_fn(rows),
                 known: run.passes_since.map(|passes| passes >= ENOUGH_PASSES),
                 ended: !running.contains(&at),
+                replaced: machine.replaced(at),
+                shown: run.seen,
                 facts: std::array::from_fn(|lib| Facts::of(image, lib)),
             }
         });
@@ -357,6 +361,14 @@ impl Machine {
         images.map(|image| self.run_of_image[*image]).collect()
     }
 
+    /// Whether the process of the run `at` went on as another program.
+    fn replaced(&self, at: usize) -> bool {
+        let run = &self.runs[at];
+        self.runs[at + 1..]
+            .iter()
+            .any(|one| one.pid == run.pid && one.start_time == run.start_time)
+    }
+
     fn run_of(&self, pid: u32) -> Option<&Run> {
         let who = Who(u8::try_from(pid.checked_sub(FIRST_PID)?).ok()?);
         self.run_for(who).map(|run| &self.runs[run])
@@ -427,6 +439,13 @@ impl Machine {
                 }
                 Change::Replaced { old, new } => {
                     self.runs_a_program(self.run_of_image[old], new);
+                    self.announces(self.runs.len() - 1);
+                }
+                Change::Loading { old, new } => {
+                    self.runs_a_program(self.run_of_image[old], new);
+                }
+                Change::Announced(image) => {
+                    self.announces(self.run_of_image[image]);
                 }
                 Change::Ended(image) => {
                     let run = self.runs[self.run_of_image[image]].clone();
@@ -469,9 +488,7 @@ impl Machine {
             ..Run::default()
         };
         self.runs.push(new);
-        let run = self.runs.len() - 1;
-        self.run_is(image, run);
-        self.announces(run);
+        self.run_is(image, self.runs.len() - 1);
     }
 
     /// The record that says that the process of `run` runs a new program.
@@ -518,7 +535,14 @@ impl Machine {
     /// EACH START COUNTS: the kernel side counts a call when it begins, as
     /// `inventory` hooks it today. A call that never returns counts too. A
     /// counter of start and end, without inner calls, changes this.
-    fn calls(&mut self, run: usize, lib: usize, times: u64) {
+    ///
+    /// Whatever the course says of their number, the calls that are made here
+    /// together count as a power of two of their own, so that a number in the
+    /// report shows which calls it holds. Only the first goes through the
+    /// kernel side; the others are added to its row.
+    fn calls(&mut self, run: usize, lib: usize, _: u64) {
+        let times = 1u64 << self.calls_made.min(62);
+        self.calls_made += 1;
         let hook = self.hooked[lib];
         self.runs[run].passes_since[lib] = 0;
         self.runs[run].calls[lib].push(Calls {
@@ -530,13 +554,16 @@ impl Machine {
             return;
         };
         let pid = self.runs[run].pid;
-        for _ in 0..times {
-            let entry = &mut Entry {
-                machine: self,
-                run,
-                lib,
-            };
-            record_caller_use_with(entry, endpoint, ENDPOINTS, pid).expect("the kernel counts it");
+        let entry = &mut Entry {
+            machine: self,
+            run,
+            lib,
+            counted_in: None,
+        };
+        record_caller_use_with(entry, endpoint, ENDPOINTS, pid).expect("the kernel counts it");
+        if let Some(row) = entry.counted_in {
+            let row = self.rows.get_mut(&row).expect("it was counted");
+            row.value.entry_count += times - 1;
         }
     }
 }
@@ -555,6 +582,8 @@ struct Entry<'a> {
     machine: &'a mut Machine,
     run: usize,
     lib: usize,
+    /// The row the call was counted in.
+    counted_in: Option<(u64, u64, u32)>,
 }
 
 impl CallerEntryIo for Entry<'_> {
@@ -596,6 +625,7 @@ impl CallerEntryIo for Entry<'_> {
             lib: self.lib,
         };
         self.machine.rows.insert(place(key), row);
+        self.counted_in = Some(place(key));
         Ok(())
     }
 
@@ -604,6 +634,7 @@ impl CallerEntryIo for Entry<'_> {
     }
 
     fn count_entry(&mut self, row: Self::Row) {
+        self.counted_in = Some(row);
         let row = self.machine.rows.get_mut(&row).expect("it was looked up");
         row.value.entry_count += 1;
     }

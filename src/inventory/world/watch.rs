@@ -149,6 +149,21 @@ impl Report {
         let modules = shown.modules.iter().map(|module| Module {
             lib: lib_of(module.id),
             ended: module.departed_use.as_ref().map(|ended| ended.entries),
+            named: module.departed_use.as_ref().map_or_else(Vec::new, |ended| {
+                let called = ended.identities.values().filter(|one| one.made_calls);
+                let names = called.filter_map(|one| {
+                    Some(Name {
+                        process: one.pid,
+                        started: one.start_time?,
+                        program: program_of(one.exe.as_ref()?),
+                    })
+                });
+                names.collect()
+            }),
+            unnamed_ended: module
+                .departed_use
+                .as_ref()
+                .is_some_and(|ended| ended.identities_saturated || ended.identities_dropped > 0),
             unidentified: module.unbound_use.as_ref().map(|unbound| {
                 let reasons = unbound.reasons.keys();
                 (

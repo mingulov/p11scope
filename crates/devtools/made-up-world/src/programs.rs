@@ -6,7 +6,7 @@
 
 use crate::course::{Event, LIBS, Lib, Thread, Who};
 use crate::library::Library;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LIBRARIES: usize = LIBS as usize;
 
@@ -59,6 +59,13 @@ pub enum Change {
         new: usize,
     },
     Ended(usize),
+    /// A process runs a new program whose start is not recorded yet.
+    Loading {
+        old: usize,
+        new: usize,
+    },
+    /// The start of that program is recorded.
+    Announced(usize),
     /// So many calls began into a library.
     Called {
         image: usize,
@@ -72,6 +79,8 @@ pub struct Programs {
     pub images: Vec<Image>,
     live: BTreeMap<Who, usize>,
     programs: u64,
+    /// The processes whose new program's start is not recorded yet.
+    loading: BTreeSet<Who>,
 }
 
 impl Programs {
@@ -82,6 +91,34 @@ impl Programs {
 
     pub fn image_of(&self, who: Who) -> Option<usize> {
         self.live.get(&who).copied()
+    }
+
+    /// Whether the start of the program that `who` runs is not recorded yet.
+    pub fn loading(&self, who: Who) -> bool {
+        self.loading.contains(&who)
+    }
+
+    /// Whether `event` is something the program of a process cannot do while it
+    /// is being loaded.
+    fn waits(&self, event: Event) -> bool {
+        let actor = match event {
+            Event::Loads(who, _)
+            | Event::Unloads(who, _)
+            | Event::Calls(who, ..)
+            | Event::Enters(who, ..)
+            | Event::Returns(who, _)
+            | Event::JumpsOut(who, _)
+            | Event::OpensSession(who, _)
+            | Event::ClosesSession(who, ..)
+            | Event::MakesKey(who, _)
+            | Event::Signs(who, ..)
+            | Event::Forks(who, _)
+            | Event::Ends(who)
+            | Event::Loading(who)
+            | Event::StartsAnew(who) => who,
+            _ => return false,
+        };
+        self.loading(actor)
     }
 
     fn add(&mut self, image: Image) -> usize {
@@ -106,10 +143,16 @@ impl Programs {
         let live = |who| self.live.get(&who).map(|at| &self.images[*at]);
         let mapped =
             |who, lib: Lib| live(who).is_some_and(|image| image.mapped[usize::from(lib.0)]);
+        if self.waits(event) {
+            return false;
+        }
         match event {
             Event::Starts(who) => live(who).is_none(),
             Event::Forks(who, child) => live(who).is_some() && live(child).is_none(),
-            Event::Becomes(who) | Event::StartsAnew(who) | Event::Ends(who) => live(who).is_some(),
+            Event::Becomes(who)
+            | Event::Loading(who)
+            | Event::StartsAnew(who)
+            | Event::Ends(who) => live(who).is_some(),
             Event::Loads(who, lib) => live(who).is_some() && !mapped(who, lib),
             Event::Unloads(who, lib)
             | Event::Calls(who, lib, _)
@@ -130,6 +173,9 @@ impl Programs {
 
     /// The course goes on by one event.
     pub fn happens(&mut self, event: Event) -> Change {
+        if self.waits(event) {
+            return Change::Nothing;
+        }
         match event {
             Event::Starts(who) if !self.live.contains_key(&who) => {
                 self.programs += 1;
@@ -146,9 +192,20 @@ impl Programs {
                 let child = self.add(image);
                 Change::Forked { parent, child }
             }
+            Event::Becomes(who) if self.loading.remove(&who) => self
+                .image_of(who)
+                .map_or(Change::Nothing, Change::Announced),
             Event::Becomes(who) if self.live.contains_key(&who) => {
                 self.programs += 1;
                 self.replace(who, self.programs)
+            }
+            Event::Loading(who) if self.live.contains_key(&who) => {
+                self.programs += 1;
+                self.loading.insert(who);
+                match self.replace(who, self.programs) {
+                    Change::Replaced { old, new } => Change::Loading { old, new },
+                    other => other,
+                }
             }
             Event::StartsAnew(who) => match self.image_of(who) {
                 Some(image) => self.replace(who, self.images[image].program),

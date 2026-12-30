@@ -82,17 +82,30 @@ struct Pair<'a> {
     rows: Vec<&'a Row>,
     /// How often the process started this program.
     starts: usize,
+    /// A look showed the library in a run of it that called.
+    shown: bool,
+    /// The process went on as another program after a run of it that called.
+    replaced: bool,
 }
 
 impl Pair<'_> {
     fn told(&self) -> u64 {
         self.rows.iter().map(|row| row.calls).sum()
     }
+
+    /// The numbers of the calls of this program, when each thing that called
+    /// has its own power of two.
+    fn made(&self) -> u64 {
+        self.calls.iter().fold(0, |bits, calls| bits | calls.times)
+    }
 }
 
 struct Judge<'a> {
     said: &'a Said,
     pairs: BTreeMap<(Name, usize), Pair<'a>>,
+    /// Each thing that called has its own power of two, so a number told says
+    /// which calls it holds.
+    numbered: bool,
     faults: Vec<Fault>,
 }
 
@@ -102,17 +115,31 @@ pub fn judge(runs: &[Ran], complete: bool, said: &Said) -> Vec<Fault> {
     let mut judge = Judge {
         said,
         pairs: BTreeMap::new(),
+        numbered: numbered(runs),
         faults: Vec::new(),
     };
     judge.what_was(runs);
     judge.what_is_told();
     judge.sums();
+    judge.ended_programs();
+    judge.whose_calls();
     judge.names(runs);
     judge.programs(complete);
     judge.verdicts();
     judge.facts(runs);
     judge.completeness();
     judge.faults
+}
+
+/// Whether each thing that called has a number of its own, a power of two.
+fn numbered(runs: &[Ran]) -> bool {
+    let mut all = 0u64;
+    let calls = runs.iter().flat_map(|run| run.calls.iter().flatten());
+    calls.into_iter().all(|one| {
+        let own = one.times.is_power_of_two() && all & one.times == 0;
+        all |= one.times;
+        own
+    })
 }
 
 /// What two reports of one course must both say, and what each says.
@@ -177,6 +204,8 @@ impl<'a> Judge<'a> {
                 pair.read += run.read[lib];
                 pair.running |= !run.ended;
                 pair.of_ended += if run.ended { run.read[lib] } else { 0 };
+                pair.shown |= run.shown[lib];
+                pair.replaced |= run.replaced;
             }
         }
     }
@@ -255,6 +284,67 @@ impl<'a> Judge<'a> {
                 );
                 self.fault(Kind::SomeoneElses, text);
             }
+        }
+    }
+
+    /// The sum of the ended programs of a library holds calls of the programs
+    /// named beside it only, and each of those made some.
+    fn ended_programs(&mut self) {
+        let mut faults = Vec::new();
+        for module in &self.said.modules {
+            let lib = module.lib;
+            for name in &module.named {
+                let pair = self.pairs.get(&(*name, lib));
+                if pair.is_none_or(|pair| pair.read == 0) {
+                    faults.push(format!(
+                        "program {} (number {}) is named for calls of library {lib}, and made \
+                         none",
+                        name.program, name.process
+                    ));
+                }
+            }
+            let Some(ended) = module.ended else { continue };
+            if module.unnamed_ended {
+                continue;
+            }
+            let named = module.named.iter();
+            let pairs = named.filter_map(|name| self.pairs.get(&(*name, lib)));
+            let others = if self.numbered {
+                ended & !pairs.fold(0, |bits, pair| bits | pair.made()) != 0
+            } else {
+                ended > pairs.map(|pair| pair.read).sum()
+            };
+            if others {
+                faults.push(format!(
+                    "library {lib}: the sum of the ended programs has {ended} calls, and some \
+                     are of programs that it does not name"
+                ));
+            }
+        }
+        for text in faults {
+            self.fault(Kind::SomeoneElses, text);
+        }
+    }
+
+    /// A row holds calls of its own program only.
+    fn whose_calls(&mut self) {
+        if !self.numbered {
+            return;
+        }
+        let mut faults = Vec::new();
+        for ((name, lib), pair) in &self.pairs {
+            for row in &pair.rows {
+                if row.calls & !pair.made() != 0 {
+                    faults.push(format!(
+                        "program {} (number {}), library {lib}: its row says {}, which holds \
+                         calls that it did not make",
+                        name.program, name.process, row.calls
+                    ));
+                }
+            }
+        }
+        for text in faults {
+            self.fault(Kind::SomeoneElses, text);
         }
     }
 
@@ -386,7 +476,18 @@ impl<'a> Judge<'a> {
             } else {
                 format!("its row says {told}")
             };
-            let text = format!("{whose}: made {read} calls, {says}; {instead}");
+            // What happened to the program, for the faults that are known.
+            let looked = if pair.shown {
+                "a look showed the library"
+            } else {
+                "no look showed the library"
+            };
+            let after = if pair.replaced {
+                "the process ran another program after"
+            } else {
+                "no other program came after"
+            };
+            let text = format!("{whose}: made {read} calls, {says}; {looked}, {after}; {instead}");
             faults.push((kind, text));
         }
         for (kind, text) in faults {

@@ -78,6 +78,10 @@ pub struct Ran {
     pub known: [bool; LIBRARIES],
     /// The program does not run any more: it ended or became another one.
     pub ended: bool,
+    /// The process went on as another program.
+    pub replaced: bool,
+    /// A look at the programs showed the library in this one while it ran.
+    pub shown: [bool; LIBRARIES],
     pub facts: [Facts; LIBRARIES],
 }
 
@@ -115,6 +119,10 @@ pub struct Module {
     pub lib: usize,
     /// The sum of the programs that ended.
     pub ended: Option<u64>,
+    /// The programs named beside that sum.
+    pub named: Vec<Name>,
+    /// Some programs of the sum are not named: there were too many.
+    pub unnamed_ended: bool,
     /// Calls of programs that were not identified, and why.
     pub unidentified: Option<(u64, Vec<String>)>,
 }

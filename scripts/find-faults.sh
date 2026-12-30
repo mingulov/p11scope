@@ -17,6 +17,11 @@
 #   A makes a key in x
 #   A signs with mechanism 1 in x
 #   A loads x                   also late, in a program that was seen before
+#   A is about to become another program
+#                               the next program is seen, its start is recorded at
+#                               the "A becomes another program" that follows
+# Whatever number a course gives, the n-th thing that calls counts 2^n calls, so
+# that a number in the report shows which calls it holds.
 # A random course also has programs that start, call and end all between two
 # things that p11scope does. A seed gives other courses than before 12-30.
 #

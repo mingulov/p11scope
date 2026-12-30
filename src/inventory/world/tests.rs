@@ -69,31 +69,43 @@ fn a_course_from_a_file() {
     assert!(faults.is_empty());
 }
 
-/// Faults of today. Who repairs one takes it out here.
-const KNOWN: [(Kind, &str); 8] = [
+/// Faults of today: a kind, and words that are all in the text. Who repairs one
+/// takes it out here.
+const KNOWN: [(Kind, &[&str]); 8] = [
     // The use of a library that has no place in the report has a gap, but not
     // the number of calls.
-    (Kind::LeftOut, "a gap has no number"),
-    (Kind::Short, "a gap has no number"),
+    (Kind::LeftOut, &["a gap has no number"]),
+    (Kind::Short, &["a gap has no number"]),
     // Calls read after the counting ended have the number, but not the process.
-    (Kind::Nameless, "in gaps that name no process"),
+    (Kind::Nameless, &["in gaps that name no process"]),
     // Calls that nobody can be proven to have made stand at the library, with
-    // their number. A process number that was used twice within one look, two
-    // program starts after the call (the binder keeps the last two), or a
-    // process that has ended after a program start.
-    (Kind::Unidentified, "exec_after_admission"),
+    // their number: the process started another program after them, before a
+    // later look found the program unchanged.
+    (
+        Kind::Unidentified,
+        &[
+            "the process ran another program after",
+            "exec_after_admission",
+        ],
+    ),
     // Calls of two programs of a process were read before the record that says
     // when the second one started.
-    (Kind::Unidentified, "exec_ambiguous"),
+    (Kind::Unidentified, &["exec_ambiguous"]),
     // A process started two programs one right after the other. The first one's
     // call showed that it began, and it was gone when p11scope looked.
-    (Kind::Unidentified, "exec_transition"),
+    (Kind::Unidentified, &["exec_transition"]),
     // Calls made while the counting ends are in a gap with their number, and
     // the row ends a moment too late for them.
-    (Kind::WrongVerdict, "told elsewhere: some"),
+    (Kind::WrongVerdict, &["told elsewhere: some"]),
     // The program became another one, or unloaded the library, before a look
     // showed the library in it. The gap has the calls and the process.
-    (Kind::TakenBack, "no mapping ties the caller to this module"),
+    (
+        Kind::TakenBack,
+        &[
+            "no look showed the library",
+            "no mapping ties the caller to this module",
+        ],
+    ),
 ];
 
 /// Made-up courses, each time the same few. `scripts/find-faults.sh` plays as
@@ -207,6 +219,48 @@ fn a_program_does_not_get_the_calls_of_the_one_before_it() {
                  A becomes another program
                  the next records come late
                  A loads x";
+    assert!(!kinds(words).contains(&Kind::SomeoneElses));
+}
+
+/// The new program of a process is seen before the record of its start: the
+/// calls of the one before it are not told at it.
+#[test]
+fn a_start_that_hangs_leaves_the_calls_with_the_program_before() {
+    let words = "B starts
+                 B loads x
+                 p11scope has published
+                 A starts
+                 A loads x
+                 A calls x 3 times
+                 p11scope has opened a program
+                 A is about to become another program
+                 A unloads x
+                 p11scope has read the counters
+                 p11scope has read the records
+                 p11scope has read the records
+                 A becomes another program
+                 A loads x
+                 A calls x 5 times
+                 p11scope has published
+                 p11scope has published";
+    assert!(!kinds(words).contains(&Kind::SomeoneElses));
+}
+
+/// The sum of the programs that ended holds the calls of those it names.
+#[test]
+fn the_sum_of_ended_programs_names_who_made_its_calls() {
+    let words = "B starts
+                 B loads x
+                 p11scope has published
+                 A starts
+                 A loads x
+                 A calls x 3 times
+                 A becomes another program
+                 A loads x
+                 p11scope has read the counters
+                 A becomes another program
+                 p11scope has published
+                 p11scope has published";
     assert!(!kinds(words).contains(&Kind::SomeoneElses));
 }
 

@@ -4,6 +4,10 @@
 
 use super::*;
 
+/// Why a report is partial when nothing proves that the last records were read.
+pub(in crate::render) const UNPROVEN_END: &str =
+    "end of capture not fully confirmed (last calls may be missing)";
+
 /// Concise text shows at most this many failure reasons per function;
 /// verbose lists every distinct code. Shared with the trace tail's
 /// per-caller roll-up, so both views bound concise reasons the same way.
@@ -49,7 +53,7 @@ pub(in crate::render) fn verdict_reason_body(ev: &Evidence, verbose: bool) -> Op
              (terminal drain unproven)"
                 .into()
         } else {
-            "end of capture not fully confirmed (last calls may be missing)".into()
+            UNPROVEN_END.into()
         });
     }
     if groups.is_empty() {

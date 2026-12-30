@@ -4,7 +4,9 @@
 //! The coverage line and the totals line that end a text report.
 
 use super::causes::{cause_fragments, missed_provider_load};
-use super::verdict::{escape_controls, identity_refusal_fragment, verdict_reason_body};
+use super::verdict::{
+    UNPROVEN_END, escape_controls, identity_refusal_fragment, verdict_reason_body,
+};
 use super::{Evidence, counted_note};
 use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
 
@@ -66,6 +68,10 @@ fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
         } else if let Some(fragment) = identity_refusal_fragment(&ev.kernel_control) {
             line.push_str("; ");
             line.push_str(&escape_controls(&fragment));
+        }
+        if !verbose && ev.end_unproven() {
+            line.push_str("; ");
+            line.push_str(UNPROVEN_END);
         }
         return line;
     }

@@ -316,6 +316,12 @@ fn owned_run_without_pause_names_the_missed_provider_load() {
     let out = scope_summary_with_verbosity("pid", &[], &ev, crate::cli::TextVerbosity::Verbose);
     assert!(out.contains(REMEDY), "{out}");
     assert!(out.contains("unprotected_live_windows"), "{out}");
+    // An end that nothing proves is named here, too.
+    ev.settle_terminal();
+    ev.drain_proven = false;
+    ev.verdict();
+    let out = scope_summary_with_verbosity("pid", &[], &ev, crate::cli::TextVerbosity::Concise);
+    assert!(out.contains(REMEDY) && out.contains("end of capture not fully confirmed"), "{out}");
     // No missed load: a bare command keeps the generic reasons.
     let mut ev = evidence();
     ev.discovery.modules.clear();

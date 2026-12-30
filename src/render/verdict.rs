@@ -27,7 +27,7 @@ pub(in crate::render) use module_gaps::{
 pub(crate) use notes::coverage_notes;
 pub(crate) use reasons::CONCISE_REASONS_PER_FUNCTION;
 pub(in crate::render) use reasons::{
-    identity_refusal_fragment, pause_loader_backstop_fold, ring_unexplained,
+    UNPROVEN_END, identity_refusal_fragment, pause_loader_backstop_fold, ring_unexplained,
     semantic_state_counter, verdict_reason_body, verdict_reasons,
 };
 pub use skip_rows::capture_skipped_out;
@@ -830,8 +830,8 @@ pub fn scope_summary_with_verbosity_and_internal(
             // or attribution-only PARTIAL) read as a quiet result here,
             // with the coverage line below carrying the verdict. Only
             // observation/semantics gaps claim "coverage incomplete".
-            let counts_complete =
-                ev.completeness == "COMPLETE" || ev.verdict_detail == VERDICT_ATTRIBUTION_ONLY;
+            let counts_complete = ev.completeness == "COMPLETE"
+                || (ev.verdict_detail == VERDICT_ATTRIBUTION_ONLY && !ev.end_unproven());
             text.push_str(if ev.facts.stopped_before_attach {
                 "Stopped before the probes were attached; no call was counted.\n"
             } else if counts_complete {

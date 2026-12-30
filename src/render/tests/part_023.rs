@@ -231,6 +231,10 @@ fn an_unproven_end_is_named_and_no_text_claims_whole_counts() {
         let (partial, text) = judged(&mut ev, &[row]);
         assert!(partial, "{text}");
         assert_eq!(text.contains("counts complete"), proven, "{text}");
+        ev.discovery.module_ambiguous = 1;
+        let quiet = report("C_GetSlotList", 0, 0, false);
+        let (_, text) = judged(&mut ev, &[quiet]);
+        assert_eq!(text.contains("coverage incomplete"), !proven, "{text}");
         assert_eq!(text.contains("end of capture not fully confirmed"), !proven, "{text}");
     }
 }

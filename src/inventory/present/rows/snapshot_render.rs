@@ -116,15 +116,11 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
     .collect();
     causes.extend(early.clone());
     let reasons: Vec<String> = causes.iter().filter_map(Cause::inventory_reason).collect();
-    if report_is_partial(&causes, false) {
+    let partial = report_is_partial(&causes, false);
+    if partial {
         let _ = writeln!(out, "coverage: partial - {}{counted}", reasons.join(", "));
     } else {
         let _ = writeln!(out, "coverage: complete{counted}");
-        let _ = writeln!(
-            out,
-            "Libraries are looked for about once a second: one that came and went between two \
-             looks is not listed."
-        );
     }
     if let Some(sentence) = early_calls_sentence(&early) {
         let _ = writeln!(out, "{sentence}");
@@ -269,6 +265,13 @@ pub(in crate::inventory_present) fn render_snapshot_inner(
         }
     }
     render_key_operation_lines(&mut out, presentation, verbose);
+    if !partial {
+        let _ = writeln!(
+            out,
+            "Libraries are looked for about once a second: one that came and went between two \
+             looks is not listed."
+        );
+    }
     // Task 7 (§17.5): one concise provider line per module with
     // completed `C_GetInfo` facts, verbose-only per-slot token and
     // per-mechanism limit lines — or one `requested, but none

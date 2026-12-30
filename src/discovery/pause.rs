@@ -22,6 +22,7 @@ mod cell;
 mod coordinator_accounting;
 mod coordinator_arm;
 mod coordinator_failure;
+mod coordinator_received;
 mod coordinator_sampling;
 mod coordinator_service;
 mod diagnostics;

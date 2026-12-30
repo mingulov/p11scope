@@ -232,11 +232,20 @@ const VIEW_A_MOUNT: u64 = 11;
 const VIEW_B_MINOR: u64 = 104;
 const VIEW_B_MOUNT: u64 = 12;
 
+/// One version of a library file.
+#[derive(Debug, Clone)]
+struct Version {
+    /// Its bytes. A version that was written over in place keeps none: its
+    /// bytes are gone, and whoever maps the file maps what is live now.
+    bytes: Vec<u8>,
+    kept: bool,
+}
+
 /// The file of one library, as the course changes it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct LibFile {
-    /// The bytes of each version, oldest first.
-    versions: Vec<Vec<u8>>,
+    /// Every version, oldest first.
+    versions: Vec<Version>,
     /// The maps view the file is reported under, if it is on an overlay.
     view: Option<(u64, u64)>,
     /// A second name (hard link) exists beside the first.
@@ -250,7 +259,10 @@ pub(super) struct LibFile {
 impl LibFile {
     fn initial(lib: u8) -> Self {
         Self {
-            versions: vec![format!("lib{lib}-v1").into_bytes()],
+            versions: vec![Version {
+                bytes: format!("lib{lib}-v1").into_bytes(),
+                kept: true,
+            }],
             view: None,
             alias: false,
             alias_version: None,
@@ -265,7 +277,14 @@ impl LibFile {
 
     pub(super) fn bytes(&self, version: u32) -> &[u8] {
         let at = usize::try_from(version - 1).expect("a version");
-        &self.versions[at]
+        &self.versions[at].bytes
+    }
+
+    /// Whether the version is still pinned as itself. A version that was
+    /// written over is gone; whoever loaded it maps what is live now.
+    fn kept(&self, version: u32) -> bool {
+        let at = usize::try_from(version - 1).expect("a version");
+        version == self.current() || self.versions[at].kept
     }
 
     pub(super) fn view(&self) -> Option<(u64, u64)> {
@@ -307,7 +326,7 @@ impl World {
         let initial: Vec<Vec<u8>> = machine
             .files
             .iter()
-            .map(|file| file.versions[0].clone())
+            .map(|file| file.versions[0].bytes.clone())
             .collect();
         let files = Arc::new(Files::new(&initial));
         Self(Rc::new(RefCell::new(machine)), files)
@@ -663,7 +682,10 @@ impl Machine {
             run.seen[lib] |= mapped[lib] && now == before;
             run.looked_after[lib] |= mapped[lib] && now == before;
         }
-        let version = self.runs[now].version;
+        let mut version = self.runs[now].version;
+        for (lib, version) in version.iter_mut().enumerate() {
+            *version = version.map(|loaded| self.pinned_version(lib, loaded));
+        }
         Found::Maps {
             mapped,
             complete_ns: complete.then_some(0),
@@ -695,14 +717,22 @@ impl Machine {
                 let lib = usize::from(lib.0);
                 let file = &mut self.files[lib];
                 let next = file.current() + 1;
-                file.versions.push(format!("lib{lib}-v{next}").into_bytes());
+                file.versions.push(Version {
+                    bytes: format!("lib{lib}-v{next}").into_bytes(),
+                    kept: true,
+                });
                 file.first_gone = false;
             }
             Event::Rewritten(lib) => {
                 let lib = usize::from(lib.0);
                 let file = &mut self.files[lib];
+                let away = usize::try_from(file.current() - 1).expect("a version");
+                file.versions[away].kept = false;
                 let next = file.current() + 1;
-                file.versions.push(format!("lib{lib}-v{next}").into_bytes());
+                file.versions.push(Version {
+                    bytes: format!("lib{lib}-v{next}").into_bytes(),
+                    kept: true,
+                });
             }
             Event::LosesFirstName(lib) => {
                 let file = &mut self.files[usize::from(lib.0)];
@@ -859,6 +889,17 @@ impl Machine {
     /// together count as a power of two of their own, so that a number in the
     /// report shows which calls it holds. Only the first goes through the
     /// kernel side; the others are added to its row.
+    /// The version a loaded one is pinned as: itself while it is kept, the
+    /// live one once its bytes were written over.
+    fn pinned_version(&self, lib: usize, loaded: u32) -> u32 {
+        let file = &self.files[lib];
+        if file.kept(loaded) {
+            loaded
+        } else {
+            file.current()
+        }
+    }
+
     /// The run loads the current version, or unloads what it had.
     fn loaded(&mut self, who: Who, lib: Lib, mapped: bool) {
         let Some(image) = self.programs.image_of(who) else {
@@ -897,6 +938,7 @@ impl Machine {
         let times = 1u64 << self.calls_made.min(62);
         let id = u8::try_from(lib).expect("a library");
         let hook = self.runs[run].version[lib]
+            .map(|loaded| self.pinned_version(lib, loaded))
             .and_then(|version| self.hooked.get(&(id, version)).copied());
         self.runs[run].passes_since[lib] = 0;
         self.runs[run].looked_after[lib] = false;

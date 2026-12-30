@@ -758,8 +758,9 @@ fn a_doubted_program_costs_no_other_program_its_row() {
 /// The fifteen courses for one file change: three program shapes times five
 /// moments. `setup` comes first (the scene), `change` is the event. Programs
 /// run at the end: ended ones fold their rows away, which would hide whether
-/// each call is in its row or in a gap with its number.
-fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
+/// each call is in its row or in a gap with its number. With `two_late` the
+/// second program starts after the change and loads what is current then.
+fn change_courses(setup: &[&str], change: &str, two_late: bool) -> Vec<(String, String)> {
     const PUBLISH: &str = "p11scope has published";
     fn fragments(shape: &str) -> (&str, &str, &str) {
         match shape {
@@ -783,15 +784,33 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
     let mut courses = Vec::new();
     for shape in ["one", "two", "second-lib"] {
         let (starts, calls1, calls2) = fragments(shape);
-        let line = |words: &[&str]| words.join("\n");
+        let line = |words: &[&str]| {
+            words
+                .iter()
+                .filter(|word| !word.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let late = two_late && shape == "two";
+        let (starts, late_starts) = match late {
+            true => ("A starts\nA loads x", "B starts\nB loads x"),
+            false => (starts, ""),
+        };
+        let (calls1, late_calls1) = match late {
+            true => ("A calls x 3 times", "B calls x 3 times"),
+            false => (calls1, ""),
+        };
         courses.push((
             format!("{shape}-before-first"),
             line(&[
                 &setup.join("\n"),
                 change,
                 starts,
+                late_starts,
                 PUBLISH,
                 calls1,
+                late_calls1,
                 PUBLISH,
                 PUBLISH,
                 calls2,
@@ -810,6 +829,9 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 PUBLISH,
                 change,
                 PUBLISH,
+                late_starts,
+                late_calls1,
+                PUBLISH,
                 calls2,
                 PUBLISH,
                 PUBLISH,
@@ -827,6 +849,9 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 change,
                 "the next look refuses x",
                 PUBLISH,
+                late_starts,
+                late_calls1,
+                PUBLISH,
                 calls2,
                 PUBLISH,
                 PUBLISH,
@@ -843,6 +868,9 @@ fn change_courses(setup: &[&str], change: &str) -> Vec<(String, String)> {
                 PUBLISH,
                 change,
                 "the next look misses A",
+                PUBLISH,
+                late_starts,
+                late_calls1,
                 PUBLISH,
                 calls2,
                 PUBLISH,
@@ -890,11 +918,28 @@ fn red_courses(courses: &[(String, String)]) -> Vec<(String, Vec<Kind>)> {
 fn second_device_number_courses() {
     use crate::discovery::identity::{ScriptedAnswer, let_kernel_say_for_test};
     let_kernel_say_for_test(ScriptedAnswer::OneFile);
-    let courses = change_courses(&["x is on an overlay"], "x gets a second device number");
+    let courses = change_courses(
+        &["x is on an overlay"],
+        "x gets a second device number",
+        false,
+    );
     let red = red_courses(&courses);
     assert!(
         red.is_empty(),
         "R69: a second device number costs rows: {red:?}"
+    );
+}
+
+/// A new file at the library's path with new bytes: the R74 scene. Running
+/// programs keep the old one; the second program starts after the change and
+/// loads the new one.
+#[test]
+fn replaced_library_courses() {
+    let courses = change_courses(&[], "x is replaced", true);
+    let red = red_courses(&courses);
+    assert!(
+        red.is_empty(),
+        "R74: a replaced library costs rows: {red:?}"
     );
 }
 

@@ -52,6 +52,7 @@ fn collection_with(
 ) -> Collection {
     let member = MemberResult {
         read_ns: None,
+        libraries: None,
         pid,
         view,
         status: MemberStatus::Scanned,

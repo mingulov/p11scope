@@ -246,6 +246,7 @@ fn coverage_line_uses_lowercase_verdict_and_omits_zero_counts() {
     assert_eq!(coverage_of(0, 0, 0), "coverage: complete");
     // Two looks and a whole report: it says what lies between looks.
     for (passes, refused, told) in [(1, 0, false), (2, 0, true), (2, 1, false)] {
+        let harness = varied_harness();
         let mut presentation =
             Presentation::capture(harness.coordinator(), "workload", passes, 2, 1);
         presentation.gaps.clear();

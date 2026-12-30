@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::discovery::caller_registry::CallerRecord;
-use crate::discovery::scan_pass::MemberOutcome;
+use crate::discovery::scan_pass::{Libraries, MemberOutcome};
 use crate::inspect_system::MemberStatus;
 use p11scope_unseen::{
     Born, ENDED_PROGRAMS_SUBJECT, LOADED_LAST_SUBJECT, UNSEEN_PROGRAMS_SUBJECT,
@@ -355,17 +355,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// How many running programs map other libraries than when they were looked
-    /// at. No look follows, so what they loaded is in no row.
-    fn changed_since_the_last_look(&self, live: &[u32]) -> u64 {
+    /// How many running programs loaded a library after their last scan. No
+    /// look follows, so it is in no row.
+    fn loaded_after_the_last_look(&self, live: &[u32]) -> u64 {
         let until = crate::clock::now() + LAST_MAPS_LIMIT;
-        let looked = &self.looked_rows.looked();
-        let changed = live.iter().filter(|pid| {
-            looked.ever(**pid)
-                && crate::discovery::scan_pass::MappedFiles::now(**pid, until)
-                    .is_some_and(|now| looked.is_changed(**pid, now))
+        let before = self.looked_rows.libraries();
+        let loaded = live.iter().filter(|pid| {
+            before.get(pid).is_some_and(|before| {
+                crate::clock::now() < until
+                    && Libraries::now(**pid).is_some_and(|now| now.has_more_than(before))
+            })
         });
-        changed.count() as u64
+        loaded.count() as u64
     }
 
     /// The report at the end of the capture: lists the scope once more, for
@@ -423,11 +424,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let reason = ended_after_read_text(ended);
             self.note_scope_gap(ENDED_PROGRAMS_SUBJECT.into(), reason);
         }
-        let moved = self.changed_since_the_last_look(&live);
-        if moved > 0 {
-            self.note_scope_gap(LOADED_LAST_SUBJECT.into(), loaded_last_text(moved));
+        let loaded = self.loaded_after_the_last_look(&live);
+        if loaded > 0 {
+            self.note_scope_gap(LOADED_LAST_SUBJECT.into(), loaded_last_text(loaded));
         }
-        named || stop_lost > 0 || ended > 0 || moved > 0
+        named || stop_lost > 0 || ended > 0 || loaded > 0
     }
 }
 

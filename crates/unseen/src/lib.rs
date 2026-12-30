@@ -48,9 +48,7 @@ pub fn loaded_last_text(programs: u64) -> String {
         1 => "1 program".to_string(),
         programs => format!("{programs} programs"),
     };
-    format!(
-        "{programs} loaded or unloaded a library after p11scope's last look; what came is not listed"
-    )
+    format!("{programs} loaded a library after p11scope's last look; it is not listed")
 }
 
 /// How many process numbers are kept of each kind, and how many the text says.

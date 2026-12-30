@@ -869,6 +869,7 @@
             .expect("a live pid earns a gap");
         MemberResult {
             read_ns: None,
+            libraries: None,
             mapping_scan_completed: false,
             application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
             complete_scan: None,

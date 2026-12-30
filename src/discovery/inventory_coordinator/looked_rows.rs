@@ -6,7 +6,9 @@
 use super::*;
 use crate::discovery::caller_registry::GapClass;
 use crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON;
-use crate::discovery::scan_pass::{LookedMembers, MappedFiles, MemberOutcome, MemberTask};
+use crate::discovery::scan_pass::{
+    Libraries, LookedMembers, MappedFiles, MemberOutcome, MemberTask,
+};
 use crate::inspect_system::MemberStatus;
 
 /// What is known of a filed row.
@@ -35,6 +37,8 @@ owned_state! {
         /// Whom the last pass read while a library came or went. One that
         /// starts is read whole by the next pass and needs no row.
         moving: BTreeSet<u32>,
+        /// What each process that still runs mapped before its last scan.
+        libraries: BTreeMap<u32, Libraries>,
     }
 }
 
@@ -46,11 +50,16 @@ impl LookedRows {
             exited_unseen: false,
             all_looked: false,
             moving: BTreeSet::new(),
+            libraries: BTreeMap::new(),
         }
     }
 
     pub(crate) fn looked(&self) -> &LookedMembers {
         &self.looked
+    }
+
+    pub(crate) fn libraries(&self) -> &BTreeMap<u32, Libraries> {
+        &self.libraries
     }
 
     /// The processes that a row names as not looked at.
@@ -106,7 +115,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             })
             .map(|(task, _, _)| (*task, catalog.seen.files.get(&task.0).copied()))
             .collect();
-        self.looked_rows.looked.note(looked);
+        let state = &mut self.looked_rows;
+        state.looked.note(looked);
+        state.libraries.extend(catalog.seen.libraries.clone());
+        state.libraries.retain(|pid, _| state.looked.ever(*pid));
     }
 
     /// Whether `pid` was looked at and maps nothing new since.

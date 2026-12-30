@@ -195,6 +195,26 @@ fn a_program_that_ended_after_it_was_read_makes_the_report_partial() {
     }
 }
 
+/// A program that still runs and loaded a library after its last scan: the
+/// report names that. This one maps more than nothing, and not more than now.
+#[test]
+fn a_library_loaded_after_the_last_look_makes_the_report_partial() {
+    use crate::discovery::scan_pass::Libraries;
+    let me = std::process::id();
+    let now = Libraries::now(me).unwrap();
+    for (before, wanted) in [(Libraries::of(&[]), 1), (now, 0)] {
+        let mut scene = Scene::system();
+        scene.read((10, 20), &[1, me]);
+        scene.0.looked_rows.libraries.insert(me, before);
+        scene.0.note_unseen_at_stop(&[1, me], 0);
+        scene.0.commit_batch(false).unwrap();
+        let rows = (scene.0.registry.gaps().iter())
+            .filter(|gap| gap.subject == p11scope_unseen::LOADED_LAST_SUBJECT)
+            .count();
+        assert_eq!(rows, wanted);
+    }
+}
+
 /// A program that a pass read does not count when it ends, whether its end
 /// is recorded after the pass, during it, or once it is off the list.
 #[test]

@@ -347,6 +347,8 @@ pub(super) struct MemberResult {
     pub(super) pid: u32,
     /// When its scan began.
     pub(super) read_ns: Option<u64>,
+    /// What it mapped then.
+    pub(super) libraries: Option<crate::discovery::scan_pass::Libraries>,
     pub(super) view: ProcessViewId,
     pub(super) status: MemberStatus,
     pub(super) work_disposition: MemberWorkDisposition,

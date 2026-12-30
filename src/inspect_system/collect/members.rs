@@ -3,6 +3,7 @@
 //! split-from: src/inspect_system/collect.rs
 
 use super::*;
+use crate::discovery::scan_pass::Libraries;
 
 /// The part of the pass's I/O allowance the comparison listing may use, as
 /// one in this many. It is an allowance of its own, on top of the pass's.
@@ -608,6 +609,8 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
     table: &mut HandleTable,
     one_shot: bool,
 ) -> MemberResult {
+    // Before the scan: what comes during it is not known to be scanned.
+    let libraries = Libraries::now(view_handle.pid());
     let pid = view_handle.pid();
     let view = view_handle.id();
     let mut gaps = Vec::new();
@@ -748,6 +751,7 @@ pub(in crate::inspect_system) fn scan_pinned_member_inner(
     };
     MemberResult {
         read_ns: started_ns,
+        libraries,
         mapping_scan_completed,
         application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
         complete_scan,
@@ -812,6 +816,7 @@ pub(in crate::inspect_system) fn member_not_scanned(
     };
     MemberResult {
         read_ns: None,
+        libraries: None,
         mapping_scan_completed: false,
         application: InspectApplicationResult::Unknown(InspectIdentityUnknown::NotExamined),
         complete_scan: None,

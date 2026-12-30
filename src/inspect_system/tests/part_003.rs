@@ -129,6 +129,7 @@ mod application {
     fn member(pid: u32) -> MemberResult {
         MemberResult {
             read_ns: None,
+            libraries: None,
             mapping_scan_completed: true,
             hints_examined: true,
             pid,

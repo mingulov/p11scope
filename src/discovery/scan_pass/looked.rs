@@ -31,15 +31,33 @@ impl MappedFiles {
         files.hash(&mut digest);
         Self::Files(digest.finish())
     }
+}
 
-    /// What the process maps now; `None` when it cannot be read before `until`.
-    pub(crate) fn now(pid: u32, until: std::time::Instant) -> Option<Self> {
-        if crate::clock::now() >= until {
-            return None;
-        }
+/// The shared objects one process can call into, each as a number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Libraries(BTreeSet<u64>);
+
+impl Libraries {
+    pub(crate) fn of(entries: &[MapEntry]) -> Self {
+        let callable = entries.iter().filter(|entry| is_caller_range(entry));
+        let number = |entry: &MapEntry| {
+            let mut digest = DefaultHasher::new();
+            (ObjectKey::of(entry), entry.raw_path.as_deref()).hash(&mut digest);
+            digest.finish()
+        };
+        Self(callable.map(number).collect())
+    }
+
+    /// What the process maps now; `None` when that cannot be read.
+    pub(crate) fn now(pid: u32) -> Option<Self> {
         let maps = std::fs::read(format!("/proc/{pid}/maps")).ok()?;
         let entries = scopekit_procfs::maps::parse_maps(&maps).ok()?;
         Some(Self::of(&entries))
+    }
+
+    /// Whether there is one that `earlier` lacks. One that went loses nothing.
+    pub(crate) fn has_more_than(&self, earlier: &Self) -> bool {
+        !self.0.is_subset(&earlier.0)
     }
 }
 
@@ -47,6 +65,8 @@ impl MappedFiles {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MapsSeen {
     pub(crate) files: BTreeMap<u32, MappedFiles>,
+    /// What each process that was scanned mapped just before its scan.
+    pub(crate) libraries: BTreeMap<u32, Libraries>,
     /// Processes that were not scanned, but every shared object they map was
     /// examined by this pass's scans of others.
     pub(crate) covered: BTreeSet<u32>,
@@ -83,15 +103,6 @@ impl LookedMembers {
         now.is_some() && self.of_pid(pid).any(|then| then == now)
     }
 
-    /// Whether `pid` maps other files `now` than when it was looked at. What
-    /// was not read then says nothing.
-    pub(crate) fn is_changed(&self, pid: u32, now: MappedFiles) -> bool {
-        let known: Vec<_> = (self.of_pid(pid).flatten())
-            .filter(|then| matches!(then, MappedFiles::Files(_)))
-            .collect();
-        !known.is_empty() && !known.contains(&now)
-    }
-
     /// Whether any pass has looked at `pid`, whatever it maps now.
     pub(crate) fn ever(&self, pid: u32) -> bool {
         self.of_pid(pid).next().is_some()
@@ -121,16 +132,6 @@ mod tests {
         };
         assert!(holds(files, files));
         assert!(!holds(files, Some(MappedFiles::Files(2))));
-        let changed = |then, now| {
-            let mut looked = LookedMembers::default();
-            looked.note([(task, then)]);
-            looked.is_changed(pid, now)
-        };
-        assert!(changed(files, MappedFiles::Files(2)));
-        assert!(!changed(files, MappedFiles::Files(1)));
-        for unknown in [None, Some(MappedFiles::Unreadable)] {
-            assert!(!changed(unknown, MappedFiles::Files(1)), "{unknown:?}");
-        }
         assert!(!holds(None, files), "not read when it was looked at");
         assert!(!holds(files, None), "not read now");
         assert!(!holds(None, None));
@@ -141,5 +142,19 @@ mod tests {
             Some(MappedFiles::Unreadable)
         ));
         assert!(!LookedMembers::default().still_holds(pid, files));
+    }
+
+    #[test]
+    fn only_a_library_that_came_is_more_than_before() {
+        let set = |numbers: &[u64]| Libraries(numbers.iter().copied().collect());
+        let before = set(&[1, 2]);
+        assert!(set(&[1, 2, 3]).has_more_than(&before));
+        assert!(set(&[1, 3]).has_more_than(&before), "one came, one went");
+        assert!(!set(&[1, 2]).has_more_than(&before));
+        assert!(!set(&[1]).has_more_than(&before), "one went");
+        let me = std::process::id();
+        let now = Libraries::now(me).unwrap();
+        assert!(now.has_more_than(&set(&[])), "this test maps the C library");
+        assert!(Libraries::now(u32::MAX).is_none());
     }
 }

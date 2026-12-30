@@ -3,7 +3,7 @@
 //! split-from: src/inspect_system/assemble.rs
 
 use super::*;
-use crate::discovery::scan_pass::{MappedFiles, MapsSeen};
+use crate::discovery::scan_pass::{Libraries, MappedFiles, MapsSeen};
 
 /// What C1b concluded for the unselected members, plus the objects whose
 /// sweep matching was refused or dropped (their gaps).
@@ -180,10 +180,16 @@ pub(in crate::inspect_system) fn maps_seen(
     attributed: Option<&Attributed>,
 ) -> MapsSeen {
     let mut seen = MapsSeen::default();
+    let scanned = collection.members.iter();
+    seen.libraries = scanned
+        .filter_map(|member| Some((member.pid, member.libraries.clone()?)))
+        .collect();
     for (pid, entries) in &collection.sweep {
         let files = if collection.sweep_unavailable.contains(pid) {
             MappedFiles::Unreadable
         } else {
+            // One that no scan read, because scans of others cover its files.
+            (seen.libraries.entry(*pid)).or_insert_with(|| Libraries::of(entries));
             MappedFiles::of(entries)
         };
         seen.files.insert(*pid, files);

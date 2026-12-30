@@ -29,6 +29,8 @@ use std::{
 mod bpf_stage;
 #[path = "build_support/bpf_tools.rs"]
 mod bpf_tools;
+#[path = "build_support/bpf_watches.rs"]
+mod bpf_watches;
 #[path = "build_support/clang.rs"]
 mod clang;
 #[path = "build_support/clang_resolve.rs"]
@@ -192,33 +194,20 @@ fn main() {
         "P11SCOPE_JOURNAL_OUTPUTS",
         if production_journal { "journal-v1" } else { "" },
     );
-    for input in [
-        "crates/ebpf/src",
-        "crates/ebpf/native",
-        "crates/ebpf/Cargo.toml",
-        "crates/ebpf/Cargo.lock",
-        "crates/ebpf/rust-toolchain.toml",
-        "crates/ebpf-common/src",
-        "crates/ebpf-common/Cargo.toml",
-        "build_support",
-    ] {
+    // File watches, never directory watches: the seed restamps directories,
+    // which would rerun this script (and rebuild the crate) in every new
+    // worktree. See build_support/bpf_watches.rs.
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"));
+    for input in bpf_watches::rerun_if_changed(&manifest_dir)
+        .unwrap_or_else(|error| panic!("BPF watch list: {error}"))
+    {
         println!("cargo:rerun-if-changed={input}");
     }
     // The identity build resolves clang-18 via PATH and records the hit.
-    for name in [
-        "P11SCOPE_BPF_STAGE_ROOT",
-        "P11SCOPE_PREPARED_BPF_CARGO",
-        "P11SCOPE_PREPARED_BPF_RUSTC",
-        "CARGO_HOME",
-        "HOME",
-        "PATH",
-        "LD_LIBRARY_PATH",
-    ] {
+    for name in bpf_watches::ENV_NAMES {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_WIDE_DETAILED_2112");
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES");
     // The Inventory validator pins the DISCOVERY size this build compiled
     // (8 MiB, or 4 KiB here), so the small-ring build loads again.
     emit_cfg("p11scope_small_discovery_ring", config.small_discovery_ring);

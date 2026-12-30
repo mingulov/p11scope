@@ -832,10 +832,11 @@ PY
   # run's observer never sees them. A program that died early already
   # failed its ledger wait above.
   ofi_end() {
-    local pid
+    local pid rc=0
     for pid in "$@"; do
-      if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid"; fi
+      if [ -n "${CHILDREN[$pid]:-}" ]; then terminate "$pid" || rc=1; fi
     done
+    return $rc
   }
   # ofi_run SHAPE: run watches the shape's programs alone. The loops are
   # milliseconds long, so the programs wait at gates until run captures.
@@ -963,7 +964,7 @@ PY
         waitfor "$top/pm-s3.f.wl" '^LEDGER ' "$pb" "$LEDGER_TICKS" 1 || return 1
         ;;
     esac
-    ofi_end "$pa" ${pb:+$pb}
+    ofi_end "$pa" ${pb:+$pb} || return 1
     if finish "$prof" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
     if finish "$met" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
     [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || return 1
@@ -1026,7 +1027,8 @@ PY
   # confirms one program per pass and must find them all living.
   if finish "$tr" "$EXIT_TICKS"; then rc1=$LAST_EXIT; fi
   if finish "$iv" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
-  ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf"
+  ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf" \
+    || { result "$cell" 0 'shared prog cleanup failed' failed; return 1; }
   [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || { result "$cell" 0 "shared observers rc=$rc1/$rc2" failed; return 1; }
   ofi_mark shared
   publish_output "$cell.trace.txt" && publish_output "$cell.inventory.json" || { result "$cell" 0 'shared output copy failed' failed; return 1; }

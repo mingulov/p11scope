@@ -94,7 +94,8 @@ In 0.8.4 such a call no longer costs the program its rows. What stays:
 - A program that is never without a running call, as a server with many busy
   threads, still gets no key and no session row while that lasts, and rows from
   that time can be missing for good. The key history goes on only at a moment
-  when none of the program's calls is running. 0.8.3 does the same.
+  when none of the program's calls is running. The report then says `partial`
+  and how many calls were counted without key details. 0.8.3 does the same.
 
 <a id="ki-60"></a>
 ### KI-60: Writing over a library file during a capture can break programs

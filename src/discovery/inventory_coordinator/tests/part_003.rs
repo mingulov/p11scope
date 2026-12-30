@@ -17,7 +17,7 @@ fn prearm_mapped_requires_matching_digest() {
         .pinned()
         .next()
         .expect("one pinned object");
-    let (key, sha256) = (summary.key, summary.sha256.to_string());
+    let sha256 = summary.sha256.to_string();
     let identity = summary.identity;
     assert!(!sha256.is_empty(), "the pin carries a proven digest");
     coordinator.absorb_prearm_plan(1_000);

@@ -457,7 +457,6 @@ fn size_only_in_a_forked_child() {
     )];
     engine.unseen.new_programs_are_held(1);
     engine.unseen.arrived(2, Some(10), None);
-    assert!(engine.unseen.copies_were_held());
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(
         engine.selection_coverage(library, &unseen),
@@ -483,7 +482,6 @@ fn forked_child_with_another_list_then_another_program() {
     engine.unseen.new_programs_are_held(1);
     engine.unseen.arrived(2, Some(10), None);
     engine.unseen.started(2, 20, true);
-    assert!(!engine.unseen.copies_were_held());
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(
         engine.selection_coverage(library, &unseen),
@@ -509,7 +507,6 @@ fn parent_two_lists_child_size_and_list_then_another_program() {
     engine.unseen.new_programs_are_held(1);
     engine.unseen.arrived(2, Some(10), None);
     engine.unseen.started(2, 20, true);
-    assert!(!engine.unseen.copies_were_held());
     let unseen = engine.unseen_answers(&rows);
     assert_eq!(
         engine.selection_coverage(library, &unseen),

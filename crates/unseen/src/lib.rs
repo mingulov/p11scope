@@ -500,9 +500,6 @@ impl UnseenPrograms {
             self.lives.remove(&pid);
         }
         self.ended -= 1;
-        if let Some(hold) = &mut self.hold {
-            hold.forget(pid, &life);
-        }
         if missed {
             self.overflow = true;
             self.note_end_without_time();
@@ -875,7 +872,6 @@ impl UnseenPrograms {
         let in_hand = in_hand();
         let (listed, ended) = (&self.listed_since, &mut self.ended);
         let (overflow, awaited) = (&mut self.overflow, &mut self.awaited);
-        let hold = &mut self.hold;
         self.lives.retain(|pid, lives| {
             let since = listed.get(pid).copied().unwrap_or(last);
             lives.retain(|life| {
@@ -884,9 +880,6 @@ impl UnseenPrograms {
                     return true;
                 }
                 *ended -= 1;
-                if let Some(hold) = hold {
-                    hold.forget(*pid, life);
-                }
                 // The record of this end can still be on its way.
                 if life.end.is_none() {
                     if awaited.len() < MAX_RUNNING || awaited.contains_key(pid) {

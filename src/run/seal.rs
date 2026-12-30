@@ -608,7 +608,8 @@ pub(crate) fn evidence_for(
     ev.facts.counts_only = !include_selection;
     let doubted = ev.semantic_unverified_slots > 0
         || !ev.aliased.is_empty()
-        || ev.discovery.module_ambiguous > 0;
+        || ev.discovery.module_ambiguous > 0
+        || reports.iter().any(render::completeness::is_unnamed);
     ev.calls_behind_doubts = doubted.then(|| render::completeness::RowDoubts::of(reports));
     ev.facts.members_not_held = engine.members_not_held();
     ev.calls_before_hooks = render::early_calls_line(&ev);

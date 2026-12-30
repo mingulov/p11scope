@@ -117,6 +117,19 @@ pub struct RowDoubts {
     aliased_calls: u64,
     /// Calls of functions that two provider files claim.
     shared_calls: u64,
+    /// Calls of functions that have no name at all. A name that is only
+    /// unconfirmed is not counted here: it is told, and no more.
+    #[serde(skip_serializing_if = "none_counted")]
+    unnamed_calls: u64,
+}
+
+fn none_counted(calls: &u64) -> bool {
+    *calls == 0
+}
+
+/// Whether nothing authorized a name for the row's function.
+pub(crate) fn is_unnamed(row: &SlotReport) -> bool {
+    row.names.is_empty() || row.names == [crate::plan::UNKNOWN_FUNCTION_NAME]
 }
 
 impl RowDoubts {
@@ -133,8 +146,15 @@ impl RowDoubts {
             if row.module_ambiguous {
                 doubts.shared_calls = doubts.shared_calls.saturating_add(calls);
             }
+            if is_unnamed(row) {
+                doubts.unnamed_calls = doubts.unnamed_calls.saturating_add(calls);
+            }
         }
         doubts
+    }
+
+    pub(crate) fn unnamed_calls(&self) -> u64 {
+        self.unnamed_calls
     }
 
     pub(crate) fn unread_calls(&self) -> u64 {

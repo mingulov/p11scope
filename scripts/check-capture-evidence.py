@@ -3631,7 +3631,8 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False):
         wanted.add("calls_behind_doubts")
         doubts = evidence["calls_behind_doubts"]
         require(isinstance(doubts, dict), f"invalid calls_behind_doubts: {doubts!r}")
-        exact_keys(doubts, CALLS_BEHIND_DOUBTS_KEYS, "calls_behind_doubts")
+        exact_keys(doubts, CALLS_BEHIND_DOUBTS_KEYS | ({"unnamed_calls"} & set(doubts)),
+                   "calls_behind_doubts")
         require(all(type(value) is int and value >= 0 for value in doubts.values()),
                 f"invalid calls_behind_doubts: {doubts!r}")
     if "excluded_modules" in evidence:
@@ -4894,6 +4895,8 @@ def expected_gap_classes(evidence):
             ("aliased", bool(evidence["aliased"]) and calls_behind(evidence, "aliased_calls")),
             ("module_ambiguous",
              evidence["module_ambiguous"] > 0 and calls_behind(evidence, "shared_calls")),
+            ("unnamed_functions",
+             (evidence.get("calls_behind_doubts") or {}).get("unnamed_calls", 0) > 0),
             ("module_unresolved_slots",
              evidence.get("module_unresolved_counted_slots",
                           evidence["module_unresolved_slots"]) > 0),

@@ -583,7 +583,7 @@ pub(super) fn unattributed_provider_line(
         ""
     };
     // The counts are claimed exact only when nothing was lost or unseen.
-    let counts = if ev.gap_classes.observation.causes.is_empty() {
+    let counts = if ev.gap_classes.observation.causes.is_empty() && !ev.end_unproven() {
         "counts since probes attached are exact, "
     } else {
         ""

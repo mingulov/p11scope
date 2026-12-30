@@ -10,6 +10,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Added
 
+- A report is partial when a function without a name was called, also in
+  metrics mode, and a report whose end is not proven says so beside every other
+  reason and no longer calls its counts complete.
 - `scripts/p11scope-manifest.py` writes a manifest from the symbols of a
   library or program and of its separate debug file, without loading it: all
   `C_*`, `NSC_*` and `FC_*` functions, or the getters when nothing else

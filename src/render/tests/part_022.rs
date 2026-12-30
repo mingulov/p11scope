@@ -160,7 +160,8 @@ fn evidence_with_every_field() -> Evidence {
     ev.kept_hooks.push("x".into());
     ev.counted_until_ns = Some(1);
     ev.child_programs_not_included = Some(None);
-    ev.calls_behind_doubts = Some(Default::default());
+    let nameless = report(crate::plan::UNKNOWN_FUNCTION_NAME, 1, 0, false);
+    ev.calls_behind_doubts = Some(completeness::RowDoubts::of(&[nameless]));
     ev.calls_before_hooks = Some("x".into());
     ev.discovery_retry_classes.insert("x".into(), 1);
     ev.pin_omission_notes.push(PinOmissionNote {

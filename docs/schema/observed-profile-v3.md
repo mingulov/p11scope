@@ -1507,7 +1507,9 @@ trace evidence object.
   `unread_calls` (the arguments were not read), `aliased_calls` (the address
   has more than one name) and `shared_calls` (two provider files claim the
   function). `semantic_unverified_slots`, `aliased` and `module_ambiguous`
-  are gap causes only when their number here is not zero.
+  are gap causes only when their number here is not zero. `unnamed_calls`
+  is present when calls fell on a function that has no name at all; the cause
+  `unnamed_functions` follows it, in every mode.
 - `gap_classes` is `{observation, attribution, semantics, open_calls,
   settlement, stdout_data_sink}`. Each of the first three is `{status,
   causes}`: `causes` lists, in a fixed order, the evidence fields that put the

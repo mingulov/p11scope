@@ -95,7 +95,7 @@ impl Evidence {
         let classes = self.gap_classes();
         let lost = !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty();
         let named = classes.attribution.causes.is_empty();
-        let unproven_end = self.facts.sealed && !self.drain_proven;
+        let unproven_end = self.end_unproven();
         let causes: Vec<Cause> = [
             &classes.observation,
             &classes.attribution,
@@ -119,6 +119,11 @@ impl Evidence {
             VERDICT_CLEAN_BUT_UNPROVEN
         });
         self.gap_classes = classes;
+    }
+    /// The capture ended and nothing proves that its last records were read.
+    /// Every text that claims whole counts asks here.
+    pub(crate) fn end_unproven(&self) -> bool {
+        self.facts.sealed && !self.drain_proven
     }
     /// Every verdict gate, each in exactly one class (review answer (a)).
     /// `completeness` is `COMPLETE` only when all three cause lists are
@@ -341,6 +346,15 @@ impl Evidence {
             a,
             "module_ambiguous",
             self.discovery.module_ambiguous > 0 && called(RowDoubts::shared_calls),
+        );
+        // A call of a function nobody named says nothing about what was
+        // done, in every command; an unconfirmed name is only told.
+        cause(
+            a,
+            "unnamed_functions",
+            self.calls_behind_doubts
+                .as_ref()
+                .is_some_and(|rows| rows.unnamed_calls() > 0),
         );
         cause(
             a,

@@ -623,6 +623,7 @@ pub(super) fn cause_fragments(
                 "provider file not confirmed from a second source",
                 "provider files not confirmed from a second source",
             ),
+            "unnamed_functions" => "calls of functions that have no name".to_string(),
             "interface_selection.selection_count_only" => {
                 "function list counted without names".to_string()
             }

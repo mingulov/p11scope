@@ -70,7 +70,8 @@ fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
         return line;
     }
     let classes = &ev.gap_classes;
-    if classes.observation.causes.is_empty()
+    if !ev.end_unproven()
+        && classes.observation.causes.is_empty()
         && classes.semantics.causes.is_empty()
         && !classes.attribution.causes.is_empty()
     {

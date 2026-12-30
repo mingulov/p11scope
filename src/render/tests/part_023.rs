@@ -176,3 +176,41 @@ fn a_library_used_before_its_hooks_is_partial_and_one_mapped_before_is_not() {
         }
     }
 }
+
+/// A called function without a name is a loss in every command; one that was
+/// not called, or whose name is only unconfirmed, is told and no more.
+#[test]
+fn a_called_function_without_a_name_is_partial_in_every_command() {
+    for counts_only in [false, true] {
+        for (name, calls, partial) in [
+            (crate::plan::UNKNOWN_FUNCTION_NAME, 9, true),
+            (crate::plan::UNKNOWN_FUNCTION_NAME, 0, false),
+            ("C_GetSlotList", 9, false),
+        ] {
+            let mut ev = evidence();
+            ev.facts.counts_only = counts_only;
+            let (got, text) = judged(&mut ev, &[counted_row(name, calls)]);
+            let case = format!("{counts_only} {name} {calls}\n{text}");
+            assert_eq!(got, partial, "{case}");
+            assert_eq!(text.contains("have no name"), partial, "{case}");
+        }
+    }
+}
+
+/// An end that nothing proves is named beside every other reason, and no text
+/// claims whole counts then.
+#[test]
+fn an_unproven_end_is_named_and_no_text_claims_whole_counts() {
+    for proven in [true, false] {
+        let mut ev = evidence();
+        ev.settle_terminal();
+        ev.drain_proven = proven;
+        ev.discovery.module_ambiguous = 1;
+        let mut row = report("C_GetSlotList", 3, 0, false);
+        row.module_ambiguous = true;
+        let (partial, text) = judged(&mut ev, &[row]);
+        assert!(partial, "{text}");
+        assert_eq!(text.contains("counts complete"), proven, "{text}");
+        assert_eq!(text.contains("end of capture not fully confirmed"), !proven, "{text}");
+    }
+}

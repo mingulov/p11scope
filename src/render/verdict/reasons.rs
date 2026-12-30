@@ -43,7 +43,7 @@ pub(in crate::render) fn verdict_reason_body(ev: &Evidence, verbose: bool) -> Op
         })
     })
     .collect();
-    if groups.is_empty() && !ev.drain_proven {
+    if ev.end_unproven() {
         groups.push(if verbose {
             "end of capture not fully confirmed - last calls may be missing \
              (terminal drain unproven)"

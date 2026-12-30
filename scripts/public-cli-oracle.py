@@ -721,15 +721,22 @@ def trace_judge(report_text, expected, *, cell=None, workload_children=()):
     # programs finish their setup calls before the observer exists, and
     # a wide scope prints `capturing:` before its arming finishes, so
     # the observer sometimes names that pre-attach use
-    # (used_before_hooks) and sometimes proves exact for the same
-    # complete stream. Admit exactly that one cause; the caller's
-    # per-pid per-function ledger tally is the backstop (it fails the
-    # cell when any watched call is missing), and every hard check
-    # below (drain, loss identity, aggregates, LOST) runs unchanged.
+    # (used_before_hooks) or starved first scans (discovery
+    # unavailable skips, one or two seen) and sometimes proves exact
+    # for the same complete stream. Admit exactly those two causes,
+    # every skip pinned to its entry; the caller's per-pid
+    # per-function ledger tally is the backstop (it fails the cell
+    # when any watched call is missing), and every hard check below
+    # (drain, loss identity, aggregates, LOST) runs unchanged.
+    starved_skip = {"name": "discovery subject", "reason": "discovery unavailable"}
     ok_setup_use = (
         cell == "one-file-identity"
         and observation.get("status") == "lossy"
-        and causes == ["used_before_hooks"])
+        and (causes == ["used_before_hooks"]
+             or (causes == ["skipped"]
+                 and isinstance(skip_entries, list) and len(skip_entries) >= 1
+                 and all(entry == starved_skip for entry in skip_entries)
+                 and evidence.get("modules_skipped") == [])))
     fork_signature = trace_fork_signature(evidence, cell, expected, workload_children)
     ok_trace_fork = fork_signature is not None
     require(ok_exact or ok_ambient or ok_trace_fork or ok_setup_use,
@@ -2190,11 +2197,14 @@ def one_file_identity_judge(celldir):
              for name in NAMES}
     trace_judge(trace_text, total, cell="one-file-identity")
     per_pid = {}
-    setup_use = False
+    setup_use = ""
     for line in trace_text.splitlines():
         if line.startswith("EVIDENCE "):
             obs = json.loads(line[len("EVIDENCE "):]).get("gap_classes", {}).get("observation", {})
-            setup_use = obs.get("causes") == ["used_before_hooks"]
+            if obs.get("causes") == ["used_before_hooks"]:
+                setup_use = " (pre-attach setup use admitted)"
+            elif obs.get("causes") == ["skipped"]:
+                setup_use = " (starved first scan admitted)"
         prefix = TRACE["CALL_PREFIX_RE"].match(line)
         if prefix is None:
             continue
@@ -2211,7 +2221,7 @@ def one_file_identity_judge(celldir):
             require(per_pid.get((pid, name), 0) == attempts[name],
                     f"trace pid {pid}: {name} want {attempts[name]}, "
                     f"got {per_pid.get((pid, name), 0)}")
-    detail.append("trace exact per pid" + (" (pre-attach setup use admitted)" if setup_use else ""))
+    detail.append("trace exact per pid" + setup_use)
     # Inventory watches all shapes at once: exact per caller.
     inventory = parse(read(top / "inventory.json"))
     by_id = {row["id"]: row["pid"] for row in inventory["callers"]}

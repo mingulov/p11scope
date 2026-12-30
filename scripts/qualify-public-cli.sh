@@ -763,7 +763,8 @@ one_file_identity_cell() {
     result "$cell" 1 'no btrfs in this guest: the cell needs its btrfs shape; the mainline legs prove every shape'
     return 0
   fi
-  local started=$SECONDS
+  local started=$SECONDS phase=$SECONDS
+  ofi_mark() { echo "one-file-identity phase $1 took $((SECONDS-phase))s" >&2; phase=$SECONDS; }
   local top=$OUT/$cell.d
   local CG=/sys/fs/cgroup/p11scope-qual-one-file-identity-$$
   local S1=$top/s1 S2=$top/btrfs S3=$top/bind
@@ -968,13 +969,20 @@ PY
     [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || return 1
     publish_output "$cell.profile-$shape.json" && publish_output "$cell.metrics-$shape.json" || return 1
   }
+  ofi_mark setup
   # The three shapes alone, then all shapes at once.
   ofi_run s1 || { result "$cell" 0 'run s1 failed' failed; return 1; }
+  ofi_mark run-s1
   ofi_run s2 || { result "$cell" 0 'run s2 failed' failed; return 1; }
+  ofi_mark run-s2
   ofi_run s3 || { result "$cell" 0 'run s3 failed' failed; return 1; }
+  ofi_mark run-s3
   ofi_pm s1 5 || { result "$cell" 0 'profile+metrics s1 failed' failed; return 1; }
+  ofi_mark pm-s1
   ofi_pm s2 4 || { result "$cell" 0 'profile+metrics s2 failed' failed; return 1; }
+  ofi_mark pm-s2
   ofi_pm s3 4 || { result "$cell" 0 'profile+metrics s3 failed' failed; return 1; }
+  ofi_mark pm-s3
   # Shared trace+inventory over all shapes in the one cgroup.
   ofi_overlays || { result "$cell" 0 'shared overlay setup failed' failed; return 1; }
   local tout iout
@@ -1020,6 +1028,7 @@ PY
   if finish "$iv" "$EXIT_TICKS"; then rc2=$LAST_EXIT; fi
   ofi_end "$pa" "$pb" "$pc" "$pe" "$pd" "$pf"
   [ "$rc1" = 0 ] && [ "$rc2" = 0 ] || { result "$cell" 0 "shared observers rc=$rc1/$rc2" failed; return 1; }
+  ofi_mark shared
   publish_output "$cell.trace.txt" && publish_output "$cell.inventory.json" || { result "$cell" 0 'shared output copy failed' failed; return 1; }
   # Both paired observers watched the same calls: each report judges the same logs.
   for shape in s1 s2 s3; do

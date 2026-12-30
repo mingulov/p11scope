@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! A getter that was called more often than its answer was seen: a forked child
 //! got a list that has no hooks.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use p11scope_ebpf_common::{
     CounterMode, DISCOVERY_KIND_FUNCTION_LIST_RETURN, DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN,
@@ -11,6 +11,9 @@ use p11scope_ebpf_common::{
 
 use super::ScriptedSession;
 use super::{Engine, SelectionCoverageVerdict, observed_exec_record, selection_output_engines};
+use crate::discovery::engine::{
+    DiscoveryRecordOutcome, PendingViewRetirements, QueuedDiscoveryRecord,
+};
 use crate::discovery::identity::PinnedObjectId;
 use crate::metrics::{ArgumentReads, SlotReport};
 use crate::plan::{AttachKey, ModuleId};
@@ -646,4 +649,35 @@ fn a_getter_with_two_names_needs_the_hook_of_one() {
     let kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
     answer(&mut engine, "NSC_GetFunctionList", kind, 1);
     assert!(engine.unseen_answers(&[both]).is_empty());
+}
+
+/// The record of a size question reaches the count through the dispatch of
+/// the records of the kernel, and is no loss.
+#[test]
+fn a_dispatched_size_question_is_counted_and_is_no_loss() {
+    let (mut engine, _, _) = covered_library();
+    let mut record = observed_exec_record(engine.view_table.views()[0].pid(), CALLED);
+    record.kind = DISCOVERY_KIND_INTERFACE_LIST_SIZE;
+    record.symbol_id = engine.inputs.hooks().id("C_GetInterfaceList").unwrap();
+    let outcome = engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut ScriptedSession::default(),
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert!(matches!(outcome, DiscoveryRecordOutcome::Applied { .. }));
+    assert_eq!(engine.selection.size_questions.values().sum::<u64>(), 1);
+    let skips = &engine.publish.counters.object_skips;
+    assert!(
+        (skips.iter()).all(|skip| skip.subject != "live discovery record"),
+        "no loss: {skips:?}"
+    );
 }

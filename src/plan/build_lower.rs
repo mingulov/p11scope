@@ -450,7 +450,10 @@ pub(super) fn lower_scanned_with(
     // guard) or an unproved forward (a forgery plants exactly that
     // mismatch) leaves the export unhooked.
     {
-        let mut targeted: BTreeSet<u64> = targets.iter().map(|target| target.file_offset).collect();
+        let mut targeted: BTreeSet<(PinnedObjectId, u64)> = targets
+            .iter()
+            .map(|target| (target.object, target.file_offset))
+            .collect();
         let mut own_entries: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         let mut verified_foreign: BTreeSet<&str> = BTreeSet::new();
         let mut named_entries: BTreeSet<&str> = BTreeSet::new();
@@ -494,7 +497,7 @@ pub(super) fn lower_scanned_with(
             if getter_kind(name).is_some() || standard_name_of(name).is_none() {
                 continue;
             }
-            if !targeted.insert(*file_offset) {
+            if !targeted.insert((module.object, *file_offset)) {
                 continue;
             }
             let same_function = own_entries

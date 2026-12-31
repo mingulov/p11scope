@@ -99,3 +99,32 @@ fn an_export_place_that_does_not_fit_is_a_named_loss() {
         shared.modules_skipped
     );
 }
+
+/// A place is an object and an offset in it: a table entry that leads into
+/// another library says nothing about the same offset in this one.
+#[test]
+fn an_export_is_hooked_beside_a_foreign_entry_at_its_offset() {
+    let mut module = module_with_an_export_place();
+    let table = &mut module.scanned.tables[0];
+    let position = table
+        .entries
+        .iter()
+        .position(|entry| entry.name == "C_GetInfo")
+        .expect("C_GetInfo entry");
+    table.entries[position].object = ObjectKey {
+        inode: 43,
+        ..TEST_OBJECT
+    };
+    table.entries[position].object_path = "/opt/other.so".into();
+    table.entries[position].file_offset = 0x9000;
+    module.entry_objects[0][position] = PinnedObjectId(43);
+    let plan = build_from_sources(std::slice::from_ref(&module), &[], &PinnedObjects::empty());
+    let placed: Vec<u32> = plan
+        .slots
+        .iter()
+        .filter(|slot| slot.file_offset == 0x9000)
+        .map(|slot| slot.object.0)
+        .collect();
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    assert!(placed.contains(&module.object.0), "{placed:?}");
+}

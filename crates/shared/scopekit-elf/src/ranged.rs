@@ -337,7 +337,7 @@ impl RangedPin {
         if RangedPin::of(&after) != *self {
             return Err("file changed during read; scattered proof unproven".into());
         }
-        Ok(after.len())
+        Ok(after.size())
     }
 }
 

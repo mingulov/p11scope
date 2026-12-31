@@ -372,18 +372,14 @@ impl CaptureInputs {
         pins.give_up_rewritten(key);
     }
 
-    /// Whether the last released file has hooks again; `unhooked` are the
-    /// listed files that have none. True once.
+    /// Whether the last released file has hooks again, as `hooked` says of
+    /// its path. True once.
     pub(in crate::discovery::engine) fn released_are_hooked(
         &mut self,
-        unhooked: &[PathBuf],
+        hooked: impl Fn(&Path) -> bool,
     ) -> bool {
         let had = !self.released.is_empty();
-        self.released.retain(|path| {
-            unhooked
-                .iter()
-                .any(|other| target_paths_equal(&path.to_string_lossy(), &other.to_string_lossy()))
-        });
+        self.released.retain(|path| !hooked(path));
         had && self.released.is_empty()
     }
 

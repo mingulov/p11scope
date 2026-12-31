@@ -467,6 +467,7 @@ fn with_module_only_a_rewritten_file_loses_its_old_hooks() {
     let library = engine.inputs.module_hints[0].clone();
     engine.inputs.module_only = vec![library.clone()];
     engine.loader.pending_loader_arm_scans.clear();
+    let key = engine.publish.modules[0].scanned.key;
     append_to(&library);
     assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
     assert!(active_slots(&engine).is_empty());
@@ -474,7 +475,7 @@ fn with_module_only_a_rewritten_file_loses_its_old_hooks() {
     assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
     assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_LEFT_REASON));
     wait_until(&mut engine, &mut session, |engine| {
-        engine.rewritten_files.is_empty_for_test()
+        engine.rewritten_files.next_reading(key).is_none()
     });
     // Nothing more is done in the passes after it.
     assert!(!engine.owes_a_look());

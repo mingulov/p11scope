@@ -149,13 +149,7 @@ impl Engine {
                         self.withdraw_gap(&row);
                     }
                 }
-                let unhooked = self.unhooked_staged_files();
-                if self.inputs.released_are_hooked(&unhooked) {
-                    self.withdraw_gap(&Skipped {
-                        subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
-                        reason: crate::report_reasons::REWRITTEN_FILE_LEFT_REASON.into(),
-                    });
-                }
+                self.withdraw_the_left_row();
                 Ok(true)
             }
             Ok(_) => Ok(false),

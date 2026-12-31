@@ -187,6 +187,14 @@ impl RewrittenFiles {
         self.files.get(&key).and_then(|file| file.due)
     }
 
+    /// Makes the last reading of `key` one of long ago.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn age_for_test(&mut self, key: ObjectKey) {
+        if let Some(file) = self.files.get_mut(&key) {
+            file.read_at = file.read_at.saturating_sub(LONGEST_PAUSE);
+        }
+    }
+
     #[cfg(test)]
     pub(in crate::discovery::engine) fn is_empty_for_test(&self) -> bool {
         self.files.is_empty()
@@ -382,14 +390,23 @@ impl Engine {
                 crate::report_reasons::REWRITTEN_FILE_LEFT_REASON,
             );
         }
+        if let Some(now) = crate::attach::monotonic_ns() {
+            self.give_up_rewritten_files(session, now);
+        }
+        changed
+    }
+
+    /// The pins of the rewritten files whose turn it is and whose old hooks
+    /// are off. What is known of how often each was written stays.
+    fn give_up_rewritten_files(&mut self, session: &dyn EngineSession, now: u64) {
+        self.rewritten_files.files.retain(|_, file| {
+            file.due.is_some() || now.saturating_sub(file.read_at) < LONGEST_PAUSE
+        });
         let keys: Vec<ObjectKey> = self.rewritten_files.files.keys().copied().collect();
-        let Some(now) = crate::attach::monotonic_ns() else {
-            return changed;
-        };
         for key in keys {
             let file = &self.rewritten_files.files[&key];
             // A file that is written again and again waits longer.
-            if file.due.is_some_and(|due| due > now) {
+            if file.due.is_none_or(|due| due > now) {
                 continue;
             }
             // Hooks that follow a loader count nothing of the file, and their
@@ -403,11 +420,39 @@ impl Engine {
             self.learn.forget_run_modules_of(key);
             self.inputs.release_staged(key);
             self.publish.admit_rewritten(key);
-            if let Some(mut file) = self.rewritten_files.files.remove(&key) {
+            if let Some(file) = self.rewritten_files.files.get_mut(&key) {
                 self.publish.note_replaced(std::mem::take(&mut file.known));
+                file.was_read(now);
+                file.ends();
+                file.slots.clear();
+                file.objects.clear();
+                file.modules.clear();
             }
         }
-        changed
+    }
+
+    /// Takes back the row that says rewritten files are not counted, once no
+    /// file waits and each one that was given up has hooks again.
+    pub(in crate::discovery::engine) fn withdraw_the_left_row(&mut self) {
+        if (self.rewritten_files.files.values()).any(|file| file.due.is_some()) {
+            return;
+        }
+        let plan = self.publish.plan();
+        let hooked = |path: &std::path::Path| {
+            let mut modules = plan.modules.iter();
+            modules.any(|module| {
+                std::path::Path::new(&module.path) == path
+                    && plan.slots.iter().any(|slot| {
+                        plan.is_active(slot.index) && slot.module_ids.contains(&module.id)
+                    })
+            })
+        };
+        if self.inputs.released_are_hooked(hooked) {
+            self.withdraw_gap(&Skipped {
+                subject: crate::render::REWRITTEN_FILE_SUBJECT.into(),
+                reason: crate::report_reasons::REWRITTEN_FILE_LEFT_REASON.into(),
+            });
+        }
     }
 
     /// The files whose hooks may be in other bytes.

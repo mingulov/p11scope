@@ -847,7 +847,7 @@ fn a_matched_module_name_keeps_the_gap_of_a_host_file_that_cannot_be_read() {
         .expect("a writer");
     let mut engine = capture_of_matched_names(std::slice::from_ref(&hint));
     assert!(gaps_about(&engine, &hint) > 0);
-    assert_eq!(engine.unhooked_staged_files(), [hint.clone()]);
+    assert_eq!(engine.unhooked_staged_files(), std::slice::from_ref(&hint));
     tick_once(&mut engine);
     assert!(gaps_about(&engine, &hint) > 0);
     drop(writer);
@@ -867,7 +867,7 @@ fn a_matched_module_name_still_hooks_a_host_file_that_appears_later() {
     let mut engine = capture_of_matched_names(std::slice::from_ref(&hint));
     assert_eq!(gaps_about(&engine, &hint), 0);
     std::fs::copy(tabled_library(dir.path()), &hint).expect("the provider appears");
-    assert_eq!(engine.unhooked_staged_files(), [hint.clone()]);
+    assert_eq!(engine.unhooked_staged_files(), std::slice::from_ref(&hint));
     tick_once(&mut engine);
     assert!(has_hooks(&engine, &hint));
 }

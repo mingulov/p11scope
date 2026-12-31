@@ -23,23 +23,6 @@ fn time_per_tick() -> std::time::Duration {
     turn_time::of_this_test()
 }
 
-#[cfg(test)]
-pub(in crate::discovery::engine) mod turn_time {
-    use std::{cell::Cell, time::Duration};
-
-    thread_local! {
-        static TIME: Cell<Duration> = const { Cell::new(Duration::from_secs(5)) };
-    }
-
-    pub(super) fn of_this_test() -> Duration {
-        TIME.get()
-    }
-
-    pub(in crate::discovery::engine) fn set(time: Duration) {
-        TIME.set(time);
-    }
-}
-
 /// A file that would have to be read again after a rest goes on for so many
 /// ticks before another one has its turn.
 const TICKS_BEFORE_A_REST: u8 = 4;
@@ -382,5 +365,22 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(in crate::discovery::engine) mod turn_time {
+    use std::{cell::Cell, time::Duration};
+
+    thread_local! {
+        static TIME: Cell<Duration> = const { Cell::new(Duration::from_secs(5)) };
+    }
+
+    pub(super) fn of_this_test() -> Duration {
+        TIME.get()
+    }
+
+    pub(in crate::discovery::engine) fn set(time: Duration) {
+        TIME.set(time);
     }
 }

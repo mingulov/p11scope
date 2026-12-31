@@ -149,14 +149,19 @@ fn a_new_file_with_the_number_of_a_deleted_one_was_not_written() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("lib.so");
     std::fs::write(&path, "old").unwrap();
-    let new = FileId::of(&File::open(&path).unwrap()).unwrap();
-    let born = new
-        .born
+    let reading = scopekit_identity::file::reading::read_open_file(
+        &File::open(&path).unwrap(),
+    )
+    .unwrap();
+    let new = reading.identity();
+    let born = reading
+        .birth()
         .expect("this file system tells when a file was made");
-    let deleted = FileId {
-        born: Some(born - Duration::from_secs(1)),
-        ..new
-    };
+    let deleted = scopekit_identity::file::keys::StatFileId::from_word(
+        new.dev.word(),
+        new.ino,
+        Some(born - Duration::from_secs(1)),
+    );
     lock(&guard().unwrap().written).push(Written {
         file: deleted,
         since: None,
@@ -175,11 +180,11 @@ fn a_new_file_with_the_number_of_a_deleted_one_was_not_written() {
 #[test]
 fn a_written_file_is_the_same_file() {
     let library = Library::new();
-    let before = FileId::of(&library.hooked.file);
+    let before = file_id_of(&library.hooked.file);
     std::thread::sleep(Duration::from_millis(20));
     std::fs::write(&library.path, "other bytes, and more").unwrap();
     assert!(before.is_some());
-    assert_eq!(FileId::of(&File::open(&library.path).unwrap()), before);
+    assert_eq!(file_id_of(&File::open(&library.path).unwrap()), before);
 }
 
 /// p11scope drops a hook itself, as at its end, and the kernel takes long: a
@@ -235,7 +240,7 @@ fn a_file_that_stays_open_for_writing_gets_no_hook() {
     let next = library.opened_again();
     assert!(is_being_written(&next.hooked.file));
     let guard = GUARD.get().unwrap();
-    let own = FileId::of(&library.hooked.file).unwrap();
+    let own = file_id_of(&library.hooked.file).unwrap();
     let is_named = |since: Option<Instant>| {
         let mut written = lock(&guard.written);
         let it = written.iter_mut().find(|it| it.file == own).unwrap();

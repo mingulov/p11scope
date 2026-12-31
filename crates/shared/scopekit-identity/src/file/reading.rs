@@ -126,6 +126,10 @@ impl FileReading {
         }
     }
 
+    #[allow(
+        clippy::useless_conversion,
+        reason = "the link count has 32 bits on aarch64"
+    )]
     fn of_stat(stat: &libc::stat) -> Self {
         let mode = stat.st_mode;
         Self {
@@ -136,7 +140,7 @@ impl FileReading {
             mtime: (stat.st_mtime, stat.st_mtime_nsec),
             kind: FileKind::of_mode(mode),
             mode,
-            links: stat.st_nlink,
+            links: u64::from(stat.st_nlink),
         }
     }
 }

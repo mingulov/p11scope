@@ -73,6 +73,10 @@ env:
   CI_TOOL_LLVM_COV: 0.9.1
   CI_TOOL_AUDIT: 0.22.2
   CI_TOOL_DENY: 0.20.2
+  # One compiler process builds all library tests. With these two it needs
+  # 10.6 GiB instead of 12.9 on a hosted runner of 16 (measured 2026-12-31).
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
 # The hosted checks, three runners at most: lint then the contract shards, the
 # tests then the BPF comparison, and the script checks. Coverage is in
 # coverage.yml. Every job repeats the same pinned setup: toolchains, apt

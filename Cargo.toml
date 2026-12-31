@@ -103,8 +103,9 @@ aya-obj = { path = "third-party/src/aya-obj-0.3.0-p2" }
 
 [profile.test]
 # Tests pin/identify their own executable as a fixture object. Even line
-# tables exceed the product's 256 MiB cap as the suite grows, so strip debug
-# info only. ELF symbols and LLVM coverage maps remain; backtraces lose
-# file:line detail. Product build profiles and object limits are unchanged.
-debug = "line-tables-only"
+# tables exceed the product's 256 MiB cap as the suite grows, so none are made:
+# that saves the compiler 1.5 GiB on the library tests. ELF symbols and LLVM
+# coverage maps remain (coverage.yml asks for line tables itself); backtraces
+# lose file:line detail. Product build profiles and object limits are unchanged.
+debug = false
 strip = "debuginfo"

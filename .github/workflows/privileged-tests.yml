@@ -60,6 +60,10 @@ env:
   # checks refuse anything else.
   BPF_EXPECT_COUNTER_OBJECTS: "1"
   BPF_EXPECT_JOURNAL: "1"
+  # One compiler process builds all library tests. With these two it needs
+  # 10.6 GiB instead of 12.9 on a hosted runner of 16 (measured 2026-12-31).
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
 jobs:
   # One short job decides what has to run. scripts/ci/reuse-groups.json names
   # each group's paths; a group whose key an earlier run stored is covered.

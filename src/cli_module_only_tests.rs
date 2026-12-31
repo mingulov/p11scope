@@ -245,3 +245,32 @@ fn validate_module_only_excludes_refuses_conflicts() {
     assert!(validate_module_only_excludes(&[], std::slice::from_ref(&real)).is_ok());
     assert!(validate_module_only_excludes(&[real], &[PathBuf::from("other.so")]).is_ok());
 }
+
+/// A `--module` path is read before the first call only when it is
+/// absolute, so a relative one is made absolute as it is read; a bare
+/// name stays a name to match.
+#[test]
+fn a_relative_module_path_becomes_absolute() {
+    let Command::Profile(a) = parse(argv(&[
+        "profile",
+        "--system",
+        "--module",
+        "./lib.so",
+        "--module",
+        "sub/../lib.so",
+        "--module",
+        "libname.so",
+    ]))
+    .unwrap() else {
+        panic!("profile must parse");
+    };
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(
+        a.modules,
+        vec![
+            here.join("lib.so"),
+            here.join("sub/../lib.so"),
+            PathBuf::from("libname.so")
+        ]
+    );
+}

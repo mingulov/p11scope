@@ -80,7 +80,7 @@ pub(super) fn capture_option(
     args: &mut impl Iterator<Item = OsString>,
 ) -> Result<bool, CliError> {
     match arg {
-        "--module" => common.modules.push(require_path(args, "--module")?),
+        "--module" => common.modules.push(require_module(args)?),
         "--exclude-module" => common
             .exclude_modules
             .push(require_path(args, "--exclude-module")?),

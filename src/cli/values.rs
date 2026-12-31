@@ -31,6 +31,19 @@ pub(super) fn require_os_value(
         .ok_or_else(|| usage_err(format!("{flag} requires a value")))
 }
 
+/// A `--module` value. A relative path (not a bare name, which stays a name
+/// to match) becomes absolute here, so the file is read before the first
+/// call. Links are not resolved.
+pub(super) fn require_module(
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<PathBuf, CliError> {
+    let path = require_path(args, "--module")?;
+    if !path.as_os_str().as_encoded_bytes().contains(&b'/') {
+        return Ok(path);
+    }
+    Ok(std::path::absolute(&path).unwrap_or(path))
+}
+
 pub(super) fn require_path(
     args: &mut impl Iterator<Item = OsString>,
     flag: &str,

@@ -207,7 +207,7 @@ fn hinted_cgroup_rescan_keeps_healthy_members_proven_beside_a_replaced_member() 
     // unproven and carries the replaced-file gap on its own caller.
     let dir = tempfile::tempdir().unwrap();
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let source = manifest.join("crates/discover/tests/fixture/version_matrix.c");
+    let source = manifest.join("tests/fixtures/discover/version_matrix.c");
     let provider = gcc(
         dir.path(),
         "scoped-provider.so",

@@ -133,7 +133,7 @@ def dashboards(binary, root):
                  str(FIXTURES / "catalog-driver.c"), "-ldl"], timeout=30))
     for provider in providers:
         success(run(["cc", "-shared", "-fPIC", "-DLEGACY_MINOR=40", "-o", str(provider),
-                     str(SOURCE / "crates/discover/tests/fixture/version_matrix.c")], timeout=30))
+                     str(SOURCE / "tests/fixtures/discover/version_matrix.c")], timeout=30))
     ready = root / "provider.ready"
     target = subprocess.Popen([str(driver), "--ready", str(ready), "--sleep", "120",
                                *map(str, providers)], stdin=subprocess.DEVNULL,

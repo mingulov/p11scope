@@ -53,7 +53,7 @@ impl FixtureBuild {
             .prefix(&format!("t8-live256-{tag}-"))
             .tempdir()
             .expect("disk-backed TMPDIR must accept the fixture dir");
-        let matrix = manifest_dir().join("crates/discover/tests/fixture/version_matrix.c");
+        let matrix = manifest_dir().join("tests/fixtures/discover/version_matrix.c");
         let early = dir.path().join("early.so");
         compile(
             &early,

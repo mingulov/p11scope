@@ -231,9 +231,9 @@ fi
 canary_build_step workload gcc "$TARGET_CC_FLAG" -std=c11 -O0 -Wall -Wextra -o "$WORK/canary_workload" \
     scripts/fixtures/canary_workload.c -ldl -pthread
 canary_build_step matrix-provider gcc "$TARGET_CC_FLAG" -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 \
-    -o "$WORK/matrix-provider.so" crates/discover/tests/fixture/version_matrix.c
+    -o "$WORK/matrix-provider.so" tests/fixtures/discover/version_matrix.c
 canary_build_step privacy-provider gcc "$TARGET_CC_FLAG" -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 -DPRIVACY_BLOCKS=1 \
-    -o "$WORK/privacy-provider.so" crates/discover/tests/fixture/version_matrix.c
+    -o "$WORK/privacy-provider.so" tests/fixtures/discover/version_matrix.c
 CANARY_WORKLOAD=$WORK/canary_workload
 MATRIX_PROVIDER=$WORK/matrix-provider.so
 PRIVACY_PROVIDER=$WORK/privacy-provider.so

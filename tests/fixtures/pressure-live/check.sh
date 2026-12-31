@@ -24,7 +24,7 @@ command -v python3 >/dev/null || { echo 'check.sh: python3 unavailable' >&2; exi
 # Build. The tiny matrix provider is the same input the existing unprivileged
 # late-provider cell compiles; only the flags here are this prep's choice.
 gcc -shared -fPIC -DMATRIX_INTERFACES=1 -o "$WORK/early.so" \
-  "$REPO/crates/discover/tests/fixture/version_matrix.c" || fail 'provider build'
+  "$REPO/tests/fixtures/discover/version_matrix.c" || fail 'provider build'
 cp "$WORK/early.so" "$WORK/late.so" || fail 'late provider copy'
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$WORK/driver" "$HERE/driver.c" -ldl || fail 'driver build'
 if gcc -std=c11 -O2 -Wall -Wextra -Werror -static -o "$WORK/head" "$HERE/static-head.c" 2>/dev/null; then

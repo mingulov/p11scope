@@ -373,7 +373,7 @@ fn detailed_arm_refuses_ticketless_stash_seed_end_to_end() {
 }
 
 /// Build knobs of the stamped legacy-only fixture
-/// (`crates/discover/tests/fixture/legacy3x_provider.c`).
+/// (`tests/fixtures/discover/legacy3x_provider.c`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StampedLegacyKnob {
     /// The Fedora SoftHSM 2.7 shape: no getter, first tail failure at 70.
@@ -424,7 +424,7 @@ fn scan_stamped_legacy_fixture_with(
     let dir = tempfile::tempdir().unwrap();
     let so = dir.path().join(format!("{tag}.so"));
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/legacy3x_provider.c");
+        .join("tests/fixtures/discover/legacy3x_provider.c");
     let minor_define = format!("-DSTAMP_MINOR={minor}");
     let mut gcc = Command::new("gcc");
     gcc.args(["-shared", "-fPIC", "-O1", "-o"])

@@ -608,7 +608,7 @@ fn scripted_entries_flow_from_a_scan_built_edge_through_commit_to_json() {
     let provider = gcc(
         &dir,
         "f1-p1.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );

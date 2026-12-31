@@ -565,7 +565,7 @@ pub(crate) fn cgroup_provider_scene() -> (
     let provider = gcc(
         dir.path(),
         "scoped-provider.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );

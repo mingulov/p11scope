@@ -234,14 +234,14 @@ fn inject_provider_mutation_case(invoke_getter: bool, hinted: bool) {
     let v1 = gcc(
         dir,
         "mut-v1.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );
     let v2 = gcc(
         dir,
         "mut-v2.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=41"],
         &[],
     );

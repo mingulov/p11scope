@@ -32,7 +32,7 @@ fn compile(dir: &Path, name: &str, source: &Path, defines: &[&str]) -> PathBuf {
 
 fn build_fixture(dir: &Path, name: &str, defines: &[&str]) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+        .join("tests/fixtures/discover/version_matrix.c");
     compile(dir, name, &source, defines)
 }
 

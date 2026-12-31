@@ -803,7 +803,7 @@ class CapacityFixtureTests(unittest.TestCase):
             directory = Path(temporary)
             provider, driver = directory / "provider.so", directory / "driver"
             subprocess.run(["gcc", "-shared", "-fPIC", "-DCAPACITY_UNIQUE=3", "-o", str(provider),
-                            str(ROOT / "crates/discover/tests/fixture/version_matrix.c")], check=True, timeout=30)
+                            str(ROOT / "tests/fixtures/discover/version_matrix.c")], check=True, timeout=30)
             subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(driver),
                             str(ROOT / "tests/fixtures/catalog-driver.c"), "-ldl"], check=True, timeout=30)
             ledger = directory / "surface.jsonl"

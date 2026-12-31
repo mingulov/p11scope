@@ -77,7 +77,7 @@ impl ProviderFixture {
             Command::new("gcc")
                 .args(["-shared", "-fPIC", "-DMATRIX_INTERFACES=0", "-o"])
                 .arg(&library)
-                .arg(root.join("crates/discover/tests/fixture/version_matrix.c"))
+                .arg(root.join("tests/fixtures/discover/version_matrix.c"))
                 .status()
                 .unwrap()
                 .success()

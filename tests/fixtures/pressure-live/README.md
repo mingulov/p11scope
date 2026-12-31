@@ -38,7 +38,7 @@ late owner and a genuine fresh head after the retained prefix").
 
 ```sh
 gcc -shared -fPIC -DMATRIX_INTERFACES=1 -o /var/tmp/p11scope-ws-tmp/pl/early.so \
-  crates/discover/tests/fixture/version_matrix.c
+  tests/fixtures/discover/version_matrix.c
 cp /var/tmp/p11scope-ws-tmp/pl/early.so /var/tmp/p11scope-ws-tmp/pl/late.so
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o /var/tmp/p11scope-ws-tmp/pl/driver \
   tests/fixtures/pressure-live/driver.c -ldl

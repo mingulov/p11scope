@@ -259,7 +259,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
     gcc_fixture(
         &provider,
         &["-shared", "-fPIC", "-DMATRIX_INTERFACES=1"],
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         WHAT,
     );
     let live = manifest.join("tests/fixtures/exit-mapping");

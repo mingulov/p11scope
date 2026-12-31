@@ -177,7 +177,7 @@ fn a_scoped_handoff_stays_while_nothing_can_be_told_and_commits_later() {
     let provider = gcc(
         build.path(),
         "scoped-provider.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );

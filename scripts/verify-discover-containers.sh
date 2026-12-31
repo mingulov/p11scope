@@ -372,7 +372,7 @@ GLIBC_RUN_ID=$(create_owned --name "$GLIBC_RUN" \
   n=$(grep -c "\"name\": \"C_" /tmp/m.json)
   test "$n" = 68 || { echo "expected 68 function records, got $n"; exit 1; }
   gcc -shared -fPIC -DLEGACY_MAJOR=2 -DLEGACY_MINOR=40 -DMATRIX_INTERFACES=1 \
-      -o /tmp/matrix.so /src/crates/discover/tests/fixture/version_matrix.c
+      -o /tmp/matrix.so /src/tests/fixtures/discover/version_matrix.c
   run_discover --module /tmp/matrix.so -o /tmp/matrix.json
   jq -e -f /src/scripts/fixtures/discover-manifest.jq /tmp/matrix.json >/dev/null
   echo "ubuntu glibc: SoftHSM 68 + fixture 68/92/104 + alternate/null names OK"')
@@ -442,7 +442,7 @@ MUSL_BUILD_ID=$(create_owned --name "$MUSL_BUILD" \
   n=$(grep -c "\"name\": \"C_" /tmp/m.json)
   test "$n" = 68 || { echo "expected 68 function records, got $n"; exit 1; }
   gcc -shared -fPIC -DLEGACY_MAJOR=2 -DLEGACY_MINOR=40 -DMATRIX_INTERFACES=1 \
-      -o /tmp/matrix.so /src/crates/discover/tests/fixture/version_matrix.c
+      -o /tmp/matrix.so /src/tests/fixtures/discover/version_matrix.c
   run_discover --module /tmp/matrix.so -o /tmp/matrix.json
   jq -e -f /src/scripts/fixtures/discover-manifest.jq /tmp/matrix.json >/dev/null
   echo "alpine musl-dynamic: SoftHSM 68 + fixture 68/92/104 + alternate/null names OK"')

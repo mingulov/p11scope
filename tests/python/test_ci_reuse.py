@@ -501,7 +501,7 @@ class Table(unittest.TestCase):
         for workflow, group, path in (
                 ("privileged-tests", "installed", "tests/inventory_identity.rs"),  # target:test list
                 ("privileged-tests", "kernels", "tests/run_tree.rs"),  # --test
-                ("privileged-tests", "installed", "crates/discover/tests/fixture/version_matrix.c"),
+                ("privileged-tests", "installed", "tests/fixtures/discover/version_matrix.c"),
                 ("ci", "bpf_noninterference", "scripts/_loader.py"),  # import
                 ("ci", "bpf_noninterference", "scripts/offline-dependencies.py")):  # file name
             with self.subTest(path=path):

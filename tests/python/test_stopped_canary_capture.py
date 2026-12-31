@@ -2715,9 +2715,9 @@ class StoppedCanaryCaptureTests(unittest.TestCase):
         for argv in (["cc", "-m64", "-std=c11", "-pthread", "-o", str(cls.program),
                       str(ROOT / 'scripts/fixtures/canary_workload.c'), "-ldl"],
                      ["cc", "-m64", "-shared", "-fPIC", "-DPRIVACY_FIXTURE=1", "-o", str(cls.matrix),
-                      str(ROOT / 'crates/discover/tests/fixture/version_matrix.c')],
+                      str(ROOT / 'tests/fixtures/discover/version_matrix.c')],
                      ["cc", "-m64", "-shared", "-fPIC", "-DPRIVACY_FIXTURE=1", "-DPRIVACY_BLOCKS=1",
-                      "-o", str(cls.blocked), str(ROOT / 'crates/discover/tests/fixture/version_matrix.c')]):
+                      "-o", str(cls.blocked), str(ROOT / 'tests/fixtures/discover/version_matrix.c')]):
             subprocess.run(argv, check=True, capture_output=True, timeout=20)
         stub_source = Path(cls.build.name) / 'watchdog_stub.c'
         stub_source.write_text(WATCHDOG_STUB_C)

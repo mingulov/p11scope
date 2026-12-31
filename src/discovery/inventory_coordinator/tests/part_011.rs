@@ -267,7 +267,7 @@ fn cgroup_passes_re_read_a_changed_file() {
     let provider = gcc(
         dir.path(),
         "scoped-provider.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );
@@ -536,7 +536,7 @@ fn scoped_driver_child_inherits_no_observer_fds() {
     let provider = gcc(
         dir.path(),
         "scoped-provider.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );
@@ -747,7 +747,7 @@ fn build_scoped_pair(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     let provider = gcc(
         dir,
         "scoped-provider.so",
-        &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+        &manifest.join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
         &[],
     );

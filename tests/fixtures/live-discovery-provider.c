@@ -5,7 +5,7 @@
  * Written for this campaign; it adapts the reviewed research behaviour of
  * preserved/2026-09-15-spike-slice1b2/slice1b2-loader-host/fixture-provider.c
  * (formerly spike/slice1b2-loader-host/) and
- * crates/discover/tests/fixture/version_matrix.c in source form only. No
+ * tests/fixtures/discover/version_matrix.c in source form only. No
  * research binary and no historical campaign row is an input here.
  *
  * One source, exactly two reviewed byte identities:

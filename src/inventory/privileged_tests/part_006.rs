@@ -497,7 +497,7 @@ impl IdentitySweep {
         let provider = Self::gcc(
             dir.path(),
             so_name,
-            &Self::manifest("crates/discover/tests/fixture/version_matrix.c"),
+            &Self::manifest("tests/fixtures/discover/version_matrix.c"),
             &["-shared", "-fPIC", &minor_flag],
             &[],
         )?;

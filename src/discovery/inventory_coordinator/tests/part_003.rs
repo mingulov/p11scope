@@ -206,7 +206,7 @@ impl CountManifestFixture {
         let provider = gcc(
             dir.path(),
             "private-tail.so",
-            &source.join("crates/discover/tests/fixture/version_matrix.c"),
+            &source.join("tests/fixtures/discover/version_matrix.c"),
             &["-shared", "-fPIC", "-DCAPACITY_UNIQUE=32"],
             &[],
         );
@@ -586,7 +586,7 @@ fn count_manifest_full_and_tail_share_the_scan_inspection_cache() {
         fixture._dir.path(),
         "full-copy.so",
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("crates/discover/tests/fixture/version_matrix.c"),
+            .join("tests/fixtures/discover/version_matrix.c"),
         &["-shared", "-fPIC", "-DCAPACITY_UNIQUE=68"],
         &[],
     );

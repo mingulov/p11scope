@@ -343,7 +343,7 @@ fn compile(source: &Path, output: &Path, arguments: &[String]) {
 #[test]
 fn helper_stdout_remains_manifest_json() {
     let temp = tempfile::tempdir().unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover");
     let dependency = temp.path().join("helper.so");
     let provider = temp.path().join("provider.so");
     compile(

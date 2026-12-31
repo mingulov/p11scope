@@ -17,8 +17,8 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn build_and_load_fixture(dir: &Path) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c");
     let library = dir.join("initial-provider.so");
     assert!(
         Command::new("gcc")

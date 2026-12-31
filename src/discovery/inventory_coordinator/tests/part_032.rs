@@ -72,7 +72,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         let provider = gcc(
             build.path(),
             "scoped-provider.so",
-            &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+            &manifest.join("tests/fixtures/discover/version_matrix.c"),
             &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
             &[],
         );

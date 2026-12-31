@@ -428,7 +428,7 @@ impl ScopedNativeScene {
         cmd.args(["-shared", "-fPIC", "-DLEGACY_MINOR=41"])
             .arg("-o")
             .arg(&out)
-            .arg(manifest.join("crates/discover/tests/fixture/version_matrix.c"));
+            .arg(manifest.join("tests/fixtures/discover/version_matrix.c"));
         assert!(
             cmd.status().unwrap().success(),
             "gcc failed for scoped-provider-b.so: {cmd:?}"

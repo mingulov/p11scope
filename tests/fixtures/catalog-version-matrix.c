@@ -3,7 +3,7 @@
 /* Catalog-only three-table surface. Full mode gives each retained 3.0 target
  * its actual standard export; partial mode keeps only the three getters.
  * The shared ABI matrix remains unchanged for its oversized/sparse tests. */
-#include "../../crates/discover/tests/fixture/version_matrix.c"
+#include "../../tests/fixtures/discover/version_matrix.c"
 
 #ifndef CATALOG_PARTIAL_EXPORTS
 #define CATALOG_PARTIAL_EXPORTS 0

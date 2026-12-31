@@ -106,7 +106,7 @@ def build_fixtures(root):
         ["gcc", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(driver),
          str(source / "tests/fixtures/catalog-driver.c"), "-ldl"],
         ["gcc", "-shared", "-fPIC", "-DLEGACY_MINOR=40", "-o", str(provider),
-         str(source / "crates/discover/tests/fixture/version_matrix.c")],
+         str(source / "tests/fixtures/discover/version_matrix.c")],
     ]:
         result = subprocess.run(command, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stderr.decode("utf-8", "replace")

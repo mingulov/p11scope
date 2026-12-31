@@ -1161,11 +1161,11 @@ class MatrixContract(unittest.TestCase):
             ("workload", ["gcc", f"-m{bits}", "-std=c11", "-O0", "-Wall", "-Wextra", "-o", str(work / "canary_workload"),
                 "scripts/fixtures/canary_workload.c", "-ldl", "-pthread"]),
             ("matrix-provider", ["gcc", f"-m{bits}", "-shared", "-fPIC", "-Wall", "-Wextra", "-DPRIVACY_FIXTURE=1",
-                "-o", str(work / "matrix-provider.so"), "crates/discover/tests/fixture/version_matrix.c"]),
+                "-o", str(work / "matrix-provider.so"), "tests/fixtures/discover/version_matrix.c"]),
             ("privacy-provider", ["gcc", f"-m{bits}", "-shared", "-fPIC", "-Wall", "-Wextra", "-DPRIVACY_FIXTURE=1", "-DPRIVACY_BLOCKS=1",
-                "-o", str(work / "privacy-provider.so"), "crates/discover/tests/fixture/version_matrix.c"]),
+                "-o", str(work / "privacy-provider.so"), "tests/fixtures/discover/version_matrix.c"]),
         ])
-        sources = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
+        sources = ("scripts/fixtures/canary_workload.c", "tests/fixtures/discover/version_matrix.c",
                    "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
         producer_sources = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
                             "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs",
@@ -2976,7 +2976,7 @@ int main(int argc, char **argv) {
                 [compiler, f"-m{bits}", "-O0", "-pthread", str(ROOT / "scripts/fixtures/canary_workload.c"),
                  "-ldl", "-o", str(inputs / "canary_workload")],
                 *[[compiler, f"-m{bits}", "-shared", "-fPIC", "-DPRIVACY_FIXTURE=1", *flags,
-                   str(ROOT / "crates/discover/tests/fixture/version_matrix.c"), "-o", str(inputs / name)]
+                   str(ROOT / "tests/fixtures/discover/version_matrix.c"), "-o", str(inputs / name)]
                   for name, flags in (("matrix-provider.so", []), ("privacy-provider.so", ["-DPRIVACY_BLOCKS=1"]))],
             ]
             for argv in commands: subprocess.run(argv, check=True, capture_output=True, timeout=20)

@@ -42,7 +42,7 @@ fn fixture_source(rel: &str) -> PathBuf {
 }
 
 fn matrix_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture/version_matrix.c")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c")
 }
 
 fn gcc(dir: &Path, out: &str, source: &Path, args: &[&str], libs: &[&str]) -> PathBuf {

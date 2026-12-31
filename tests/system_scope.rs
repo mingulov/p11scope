@@ -27,8 +27,8 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn build_fixture(dir: &Path, name: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c");
     let library = dir.join(format!("{name}.so"));
     assert!(
         Command::new("gcc")
@@ -286,8 +286,8 @@ fn system_scope_over_the_scan_cap_records_the_bound() {
 /// Fixture variant with distinct bytes but the identical driven surface
 /// (`-O2` codegen, same `MATRIX_INTERFACES=0`).
 fn build_fixture_variant(dir: &Path, name: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c");
     let library = dir.join(format!("{name}.so"));
     assert!(
         Command::new("gcc")

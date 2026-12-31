@@ -330,7 +330,7 @@ fn big_data_cgroup_scene(
     .unwrap();
     // The blob rides with a real hook implementation, so the driver's
     // `--call` surface succeeds exactly as on the small provider.
-    let matrix = manifest.join("crates/discover/tests/fixture/version_matrix.c");
+    let matrix = manifest.join("tests/fixtures/discover/version_matrix.c");
     let provider = gcc_fixture(
         dir.path(),
         "big-data.so",

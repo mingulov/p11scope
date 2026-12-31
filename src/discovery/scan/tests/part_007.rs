@@ -720,7 +720,7 @@ fn raw_metadata_preserves_a_real_elf_zero_fill_table_in_the_last_file_page() {
             .arg(&path)
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/crates/discover/tests/fixture/version_matrix.c"
+                "/tests/fixtures/discover/version_matrix.c"
             ))
             .status()
             .unwrap()

@@ -691,9 +691,9 @@ def canary_commands(work, mode, bits, build_mode):
         ("workload", ["gcc", f"-m{bits}", "-std=c11", "-O0", "-Wall", "-Wextra", "-o", str(work / "canary_workload"),
             "scripts/fixtures/canary_workload.c", "-ldl", "-pthread"]),
         ("matrix-provider", ["gcc", f"-m{bits}", "-shared", "-fPIC", "-Wall", "-Wextra", "-DPRIVACY_FIXTURE=1",
-            "-o", str(work / "matrix-provider.so"), "crates/discover/tests/fixture/version_matrix.c"]),
+            "-o", str(work / "matrix-provider.so"), "tests/fixtures/discover/version_matrix.c"]),
         ("privacy-provider", ["gcc", f"-m{bits}", "-shared", "-fPIC", "-Wall", "-Wextra", "-DPRIVACY_FIXTURE=1", "-DPRIVACY_BLOCKS=1",
-            "-o", str(work / "privacy-provider.so"), "crates/discover/tests/fixture/version_matrix.c"]),
+            "-o", str(work / "privacy-provider.so"), "tests/fixtures/discover/version_matrix.c"]),
     ])
     return commands
 

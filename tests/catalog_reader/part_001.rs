@@ -67,7 +67,7 @@ struct FixtureSet {
 
 fn build_fixtures(dir: &Path, corroborated: bool) -> FixtureSet {
     let matrix = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+        .join("tests/fixtures/discover/version_matrix.c");
     let called_matrix = fixture_source("catalog-version-matrix.c");
     let export_mode = if corroborated {
         "-DCATALOG_PARTIAL_EXPORTS=0"

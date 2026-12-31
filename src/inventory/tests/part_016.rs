@@ -615,7 +615,7 @@ fn inventory_takes_the_places_of_a_manifest_without_a_process() {
     let dir = private_tempdir();
     let library = dir.path().join("private-tail.so");
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+        .join("tests/fixtures/discover/version_matrix.c");
     let built = std::process::Command::new("gcc")
         .args(["-shared", "-fPIC", "-DCAPACITY_UNIQUE=32"])
         .arg(source)

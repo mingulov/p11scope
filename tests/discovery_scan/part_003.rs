@@ -522,7 +522,7 @@ fn separate_process_scans_cannot_renew_the_capture_byte_budget() {
 /// object.
 fn build_padded_fixture(dir: &Path, name: &str, pad_bytes: u64) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+        .join("tests/fixtures/discover/version_matrix.c");
     let pad = dir.join(format!("{name}-pad.c"));
     std::fs::write(
         &pad,

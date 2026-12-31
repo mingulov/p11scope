@@ -340,7 +340,7 @@ fn cgroup_passes_carry_large_table_facts_and_reach_a_later_provider() {
             let compiled = gcc(
                 dir.path(),
                 "scoped-provider-build.so",
-                &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+                &manifest.join("tests/fixtures/discover/version_matrix.c"),
                 &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
                 &[],
             );
@@ -420,7 +420,7 @@ fn cgroup_pass_scans_haskoki_sized_data_and_reaches_its_provider() {
             let compiled = gcc(
                 dir.path(),
                 "scoped-provider-build.so",
-                &manifest.join("crates/discover/tests/fixture/version_matrix.c"),
+                &manifest.join("tests/fixtures/discover/version_matrix.c"),
                 &["-shared", "-fPIC", "-DLEGACY_MINOR=40"],
                 &[],
             );

@@ -449,7 +449,7 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$WORK/freeze-policy-maps" \
 echo "=== policy-map immutability control with live dynamic maps ==="
 ##############################################################################
 gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 \
-    -o "$WORK/freeze-provider.so" crates/discover/tests/fixture/version_matrix.c
+    -o "$WORK/freeze-provider.so" tests/fixtures/discover/version_matrix.c
 gcc -std=c11 -O0 -Wall -Wextra -o "$WORK/freeze-workload" \
     scripts/fixtures/canary_workload.c -ldl -pthread
 "$WORK/freeze-build/release/p11scope-discover" \
@@ -547,9 +547,9 @@ echo "=== gap 1/5: aliasing ==="
 # to find it — matching crates/discover/tests/fixture_provider.rs.
 mkdir -p "$WORK/g1"
 gcc -shared -fPIC -Wl,-soname,helper.so -o "$WORK/g1/helper.so" \
-    crates/discover/tests/fixture/helper.c
+    tests/fixtures/discover/helper.c
 gcc -shared -fPIC -o "$WORK/g1/provider.so" \
-    crates/discover/tests/fixture/provider.c "$WORK/g1/helper.so" \
+    tests/fixtures/discover/provider.c "$WORK/g1/helper.so" \
     -Wl,-rpath,"$WORK_ABS/g1"
 gcc -O0 -o "$WORK/g1_workload" "$FIX/alias_workload.c"
 
@@ -673,7 +673,7 @@ echo "gap 3b flag-set ring event-loss/count-authority evidence OK"
 echo "=== gap 4/5: START insertion loss (one-entry map, live concurrency) ==="
 ##############################################################################
 gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 -DPRIVACY_BLOCKS=1 \
-    -o "$WORK/g4_provider.so" crates/discover/tests/fixture/version_matrix.c
+    -o "$WORK/g4_provider.so" tests/fixtures/discover/version_matrix.c
 gcc -O0 -Wall -Wextra -pthread -o "$WORK/privacy_stack_workload" \
     "$FIX/privacy-stack-workload.c" -ldl
 "$DISCOVER" --module "$WORK_ABS/g4_provider.so" -o "$WORK/g4_manifest.json"
@@ -704,7 +704,7 @@ echo "gap 4 exact evidence OK"
 echo "=== gap 5/5: RV update loss (one-entry map, distinct completed slots) ==="
 ##############################################################################
 gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 \
-    -o "$WORK/g5_provider.so" crates/discover/tests/fixture/version_matrix.c
+    -o "$WORK/g5_provider.so" tests/fixtures/discover/version_matrix.c
 "$DISCOVER" --module "$WORK_ABS/g5_provider.so" -o "$WORK/g5_manifest.json"
 
 rm -f "$WORK/g5_go" "$WORK/g5_observed.json" "$WORK/g5_profile.log"

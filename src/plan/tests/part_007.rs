@@ -266,7 +266,7 @@ fn provisional_plan(object: PinnedObjectId) -> AttachPlan {
 fn interface_only_helper_inventory_reaches_count_only_selection_plan() {
     let dir = tempfile::tempdir().unwrap();
     let fixtures =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover");
     let helper = dir.path().join("helper.so");
     let provider = dir.path().join("provider.so");
     assert!(

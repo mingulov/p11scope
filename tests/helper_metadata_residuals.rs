@@ -23,7 +23,7 @@ fn provider(name: &str, defines: &[&str]) -> PathBuf {
             .arg(&path)
             .arg(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("crates/discover/tests/fixture/metadata_provider.c")
+                    .join("tests/fixtures/discover/metadata_provider.c")
             )
             .args(defines)
             .status()

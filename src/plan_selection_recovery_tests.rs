@@ -43,7 +43,7 @@ impl Fixture {
             .arg(&path)
             .arg(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("crates/discover/tests/fixture/selection_recovery.c"),
+                    .join("tests/fixtures/discover/selection_recovery.c"),
             )
             .args(defines);
         if defines.contains(&"-DSELECT_BAD=3") {
@@ -453,7 +453,7 @@ fn two_selected_providers_share_one_dependency_slot_without_sole_owner_s1() {
             .arg(&path)
             .arg(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("crates/discover/tests/fixture/selection_recovery.c")
+                    .join("tests/fixtures/discover/selection_recovery.c")
             )
             .arg(fixture.directory.path().join("backend.so"))
             .arg(format!("-Wl,-rpath,{}", fixture.directory.path().display()))

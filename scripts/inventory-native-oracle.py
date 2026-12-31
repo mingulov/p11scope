@@ -7496,7 +7496,7 @@ def capacity_prepare(directory, population, demand=8192, custody=None):
         if population not in ("boundary", "growth", "owners", "refusal"):
             raise ValueError("unknown capacity population")
         full_unique = 1 if population == "owners" else 68
-        template = compile_fixture("full.so", "crates/discover/tests/fixture/version_matrix.c",
+        template = compile_fixture("full.so", "tests/fixtures/discover/version_matrix.c",
                                    ["-shared", "-fPIC", f"-DCAPACITY_UNIQUE={full_unique}"])
         offsets = enumerate_surface(template, "full")
         if len(set(offsets)) != full_unique:
@@ -7511,7 +7511,7 @@ def capacity_prepare(directory, population, demand=8192, custody=None):
         for index in range(count):
             copy_provider(template, offsets, index)
         if remainder:
-            tail = compile_fixture("tail.so", "crates/discover/tests/fixture/version_matrix.c",
+            tail = compile_fixture("tail.so", "tests/fixtures/discover/version_matrix.c",
                                    ["-shared", "-fPIC", f"-DCAPACITY_UNIQUE={remainder}"])
             tail_offsets = enumerate_surface(tail, "tail")
             if len(set(tail_offsets)) != remainder:

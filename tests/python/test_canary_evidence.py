@@ -3815,11 +3815,11 @@ class MatrixBuildFlagsTests(unittest.TestCase):
         for script in self.BUILD_SCRIPTS:
             joined = re.sub(r"\\\n[ \t]*", " ", self.script_text(script))
             for line in joined.splitlines():
-                if "crates/discover/tests/fixture/version_matrix.c" not in line:
+                if "tests/fixtures/discover/version_matrix.c" not in line:
                     continue
                 target = re.findall(
                     r'-o "\$WORK/([A-Za-z0-9_-]+)\.so" '
-                    r"crates/discover/tests/fixture/version_matrix\.c",
+                    r"tests/fixtures/discover/version_matrix\.c",
                     line,
                 )
                 self.assertEqual(len(target), 1, line.strip())

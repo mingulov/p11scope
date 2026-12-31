@@ -43,7 +43,7 @@ fn discover_fixture(mode: &str) -> PathBuf {
         DISCOVER_FIXTURE_ID.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover");
     let helper = dir.join("helper.so");
     let provider = dir.join("provider.so");
     let mut helper_command = Command::new("gcc");
@@ -109,7 +109,7 @@ fn compatibility_fixture(name: &str, defines: &[String]) -> PathBuf {
             .arg(&provider)
             .arg(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("crates/discover/tests/fixture/version_matrix.c")
+                    .join("tests/fixtures/discover/version_matrix.c")
             )
             .args(defines)
             .status()

@@ -80,7 +80,7 @@ fn native_semantic_scan_manifest_rejects_before_sinks() {
 }
 
 fn matrix_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture/version_matrix.c")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c")
 }
 
 /// Kills owned fixture pids on drop, so a failed assert cannot leak

@@ -84,8 +84,8 @@ struct FixtureSet {
 }
 
 fn build_fixtures(dir: &Path) -> FixtureSet {
-    let matrix = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+    let matrix =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c");
     let driver = gcc(
         dir,
         "driver",

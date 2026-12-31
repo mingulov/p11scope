@@ -55,7 +55,7 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            "scripts/inventory-provider-info-oracle.py", "scripts/ci/result_row.py",
            # Read by check-capture-evidence.py's self-test, which parses the
            # version-matrix fixture to pin the derived canary expectation.
-           "crates/discover/tests/fixture/version_matrix.c",
+           "tests/fixtures/discover/version_matrix.c",
            "tests/fixtures/public-cli/gated.c", "tests/fixtures/public-cli/mt.c",
            "tests/fixtures/public-cli/prearm-first-use.c", "tests/fixtures/public-cli/cgroup-fork.c",
            "tests/fixtures/public-cli/chain-parent.c", "tests/fixtures/public-cli/mt_mixed.c",
@@ -70,7 +70,7 @@ _NATIVE = ("scripts/inventory-native-oracle.py", "scripts/qualify-cgroup-trace.p
            _PIN, "tests/fixtures/public-cli/inventory-ledger.c", "tests/fixtures/catalog-driver.c",
            # Shared PKCS#11 types the ledger fixture includes.
            "tests/fixtures/pkcs11-types.h",
-           "crates/discover/tests/fixture/version_matrix.c")
+           "tests/fixtures/discover/version_matrix.c")
 # The canary object inputs release-matrix-contract.py hashes and stages for
 # --object-input (sources, runtime sources, producer sources).
 CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/lib.sh",
@@ -89,7 +89,7 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
     "docs/schema/reasons-v3.json",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",
     "scripts/fixtures/canary_workload.c", "scripts/fixtures/privacy-stack-workload.c")
-CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
+CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "tests/fixtures/discover/version_matrix.c",
     "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
 CANARY_PRODUCER_SOURCES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
     "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "build_support/kernel_objects.rs", "src/lib.rs")

@@ -249,7 +249,7 @@ fn unloaded_provider_view_stays_pinned_by_dirty_history() {
 /// variance, not surface variance, distinguishes the build).
 fn system_scope_build_fixture_variant(dir: &Path, name: &str) -> PathBuf {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+        .join("tests/fixtures/discover/version_matrix.c");
     let library = dir.join(format!("{name}.so"));
     assert!(
         std::process::Command::new("gcc")

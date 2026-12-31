@@ -69,7 +69,7 @@ fn fixture_source(rel: &str) -> PathBuf {
 }
 
 fn matrix_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture/version_matrix.c")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c")
 }
 
 /// Kill owned fixture PIDs (reaped by init after the observer exits).

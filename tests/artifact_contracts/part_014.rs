@@ -607,7 +607,7 @@ aggregate-only-metrics default metrics"
             "-DPRIVACY_FIXTURE=1",
             "-o",
             provider.to_str().unwrap(),
-            "crates/discover/tests/fixture/version_matrix.c",
+            "tests/fixtures/discover/version_matrix.c",
         ],
     );
     run_ok(

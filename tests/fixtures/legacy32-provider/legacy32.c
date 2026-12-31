@@ -23,7 +23,7 @@
  *     67, so a 104-slot read of the {3,2} declared extent fails
  *     structurally at ordinal 68 instead of decoding ambient bytes.
  *
- * Derived in structure from crates/discover/tests/fixture/version_matrix.c
+ * Derived in structure from tests/fixtures/discover/version_matrix.c
  * (version word + ordered function-pointer table + C_GetFunctionList),
  * but this is a loadable provider with working session/digest/find stubs
  * for every function tests/fixtures/public-cli/gated.c calls, so the

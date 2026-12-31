@@ -492,7 +492,7 @@ TRACE_TERMINAL_KEYS = {
 # The thirteen manifest surfaces are DERIVED from the fixture's own interface
 # definitions, not a bare (walk, count) pin. MATRIX_FIXTURE_TABLES and
 # MATRIX_FIXTURE_INTERFACES transcribe the canary build of
-# crates/discover/tests/fixture/version_matrix.c (MATRIX_INTERFACES=1,
+# tests/fixtures/discover/version_matrix.c (MATRIX_INTERFACES=1,
 # SINGLE_INTERFACE=0, default 2.40 legacy, unflagged anonymous page-edge
 # name); derive_matrix_manifest_records() applies the producer's own rules
 # (pkcs11_abi::select version selection, discover.rs interface_records
@@ -502,7 +502,7 @@ TRACE_TERMINAL_KEYS = {
 # there. Interface[9] ("Vendor Pretend" over the anchorless tbad) never
 # corroborates: it is asserted absent from surfaces as a negative and
 # counted once in vendor_interfaces instead.
-MATRIX_FIXTURE_PATH = "crates/discover/tests/fixture/version_matrix.c"
+MATRIX_FIXTURE_PATH = "tests/fixtures/discover/version_matrix.c"
 # Fixture table key -> (major, minor, getter anchors, shares legacy words).
 # t240 fills from the same stubs[] array as legacy, so a (2,40) snapshot of
 # either equals the legacy_240 comparison row in corroborates_standard.
@@ -1139,7 +1139,7 @@ def fixture_bytes_comparison_has_no_normaliser(source_text):
 def matrix_fixture_transcription_matches_source():
     """The transcription above is exactly the canary build of the fixture.
 
-    Parses crates/discover/tests/fixture/version_matrix.c strictly: build
+    Parses tests/fixtures/discover/version_matrix.c strictly: build
     defaults, name bytes, fill versions/anchors/assignments, and the
     thirteen out[] rows of the multi-interface branch. Any drift fails
     loudly here so the derived expectation is consciously re-pinned,

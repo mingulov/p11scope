@@ -52,7 +52,7 @@ fn mt_sign_source() -> PathBuf {
 }
 
 fn capacity_matrix_source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture/version_matrix.c")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c")
 }
 
 fn softhsm_path() -> Result<String> {

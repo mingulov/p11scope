@@ -437,7 +437,7 @@ class DualBuildCallerTests(unittest.TestCase):
         # command line, selects outputs, exports and validates the bundle.
         for name in ("scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c",
                      "scripts/native/dump-task-storage.bpf.c", "scripts/fixtures/canary_workload.c",
-                     "crates/discover/tests/fixture/version_matrix.c", "scripts/release-matrix-contract.py",
+                     "tests/fixtures/discover/version_matrix.c", "scripts/release-matrix-contract.py",
                      "scripts/runner_inputs.py",
                      "build.rs", "build_support/kernel_objects.rs", "src/lib.rs"):
             destination = self.repo / name
@@ -752,7 +752,7 @@ if "--object-pilot" in args:
                 [compiler, f"-m{bits}", "-O0", "-pthread", str(ROOT / "scripts/fixtures/canary_workload.c"),
                  "-ldl", "-o", str(inputs / "canary_workload")],
                 *[[compiler, f"-m{bits}", "-shared", "-fPIC", "-DPRIVACY_FIXTURE=1", *flags,
-                   str(ROOT / "crates/discover/tests/fixture/version_matrix.c"), "-o", str(inputs / name)]
+                   str(ROOT / "tests/fixtures/discover/version_matrix.c"), "-o", str(inputs / name)]
                   for name, flags in (("matrix-provider.so", []), ("privacy-provider.so", ["-DPRIVACY_BLOCKS=1"]))],
             ):
                 subprocess.run(argv, check=True, capture_output=True, timeout=20)

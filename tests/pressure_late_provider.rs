@@ -60,8 +60,8 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn build_fixture(dir: &Path, name: &str) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/discover/tests/fixture/version_matrix.c");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/discover/version_matrix.c");
     let library = dir.join(format!("{name}.so"));
     assert!(
         Command::new("gcc")

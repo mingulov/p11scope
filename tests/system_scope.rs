@@ -186,9 +186,10 @@ fn system_scope_is_one_of_three_and_mutually_exclusive() {
     ));
 }
 
-/// Two independent engines snapshot the machine: the first sees only the
-/// first child, and a second engine constructed after the later child
-/// starts sees both providers. Same-engine refresh coverage lives in
+/// Two independent engines snapshot the machine. Both libraries are named, so
+/// both have their hooks from the start, the second one before its program
+/// starts; a second engine constructed after that sees no third library.
+/// Same-engine refresh coverage lives in
 /// `system_scope_refresh_admits_later_generation_in_same_engine`; this
 /// test keeps the provider-module smoke assertions for separate snapshots.
 /// No cgroup path is involved anywhere.
@@ -217,8 +218,8 @@ fn system_scope_separate_snapshots_discover_later_process() {
         "first child must be discovered: {paths:?}"
     );
     assert!(
-        !paths.iter().any(|path| path.ends_with("system-second.so")),
-        "nothing maps the second provider yet: {paths:?}"
+        paths.iter().any(|path| path.ends_with("system-second.so")),
+        "a named library is there before any program loads it: {paths:?}"
     );
 
     let _child_b = spawn_loaded(&driver, &second);
@@ -606,7 +607,8 @@ fn system_scope_restricted_procfs_cross_uid_cell() {
         "the workload privately maps {expected_inode} for mx-d.so"
     );
 
-    let engine = Engine::discover(&system_args(vec![provider], None), &Scope::System, None)
+    // Not named: a named library is read from its file, whoever loads it.
+    let engine = Engine::discover(&system_args(Vec::new(), None), &Scope::System, None)
         .expect("system discovery tolerates an unscannable member");
     assert!(
         !engine

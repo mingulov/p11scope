@@ -249,23 +249,24 @@ fn assert_module_joined(engine: &Engine, pid: u32, object: &Path) {
     );
 }
 
-fn assert_module_absent(engine: &Engine, object: &Path) {
+/// A library that is named gets its places before any program loads it.
+fn assert_module_waits(engine: &Engine, object: &Path) {
     let name = file_name(object);
-    assert!(
-        !engine
-            .discovery()
-            .modules
-            .iter()
-            .any(|module| module.path.ends_with(&name)),
-        "nothing maps {name} yet"
+    let discovery = engine.discovery();
+    let named = discovery
+        .modules
+        .iter()
+        .find(|module| module.path.ends_with(&name))
+        .unwrap_or_else(|| panic!("{name} is named"));
+    assert_eq!(
+        named.sha256.as_deref(),
+        Some(sha256_file(object).as_str()),
+        "{name}: the places are those of this file"
     );
+    let slots = &engine.plan().slots;
     assert!(
-        !engine
-            .plan()
-            .slots
-            .iter()
-            .any(|slot| slot.object_path.ends_with(&name)),
-        "no slot targets unmapped {name}"
+        slots.iter().any(|slot| slot.object_path.ends_with(&name)),
+        "{name} waits for its first program with its hooks"
     );
 }
 
@@ -292,8 +293,8 @@ fn pressure_late_provider_admission_with_physical_joins() {
     let hints = vec![early.clone(), late.clone(), early_copy.clone()];
 
     // Phase 1 (startup): a sustained retained population on the early
-    // provider. Hints name all three objects, but admission follows live
-    // mappings: the late provider and the copy must stay absent.
+    // provider. All three objects are named, so the late provider and the
+    // copy have their places too, although no program has loaded them.
     let mut children = Vec::with_capacity(RETAINED_CHILDREN + 2);
     for _ in 0..RETAINED_CHILDREN {
         children.push(spawn_loaded(&driver, &early));
@@ -307,8 +308,8 @@ fn pressure_late_provider_admission_with_physical_joins() {
         "startup snapshot must finish, took {t_startup:?}"
     );
     assert_module_joined(&engine1, early_pid, &early);
-    assert_module_absent(&engine1, &late);
-    assert_module_absent(&engine1, &early_copy);
+    assert_module_waits(&engine1, &late);
+    assert_module_waits(&engine1, &early_copy);
     let attempted1 = engine1.plan().entries_seen;
     let admitted1 = engine1.plan().slots.len();
     assert!(admitted1 > 0, "startup admits attachable slots");

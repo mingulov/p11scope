@@ -24,6 +24,7 @@ use p11scope::attach::{BackendSelection, Scope};
 use p11scope::cli::{CaptureArgs, Kind, ScopeArg};
 use p11scope::discovery::engine::Engine;
 use p11scope::discovery::hooks::HookRegistry;
+use p11scope::plan::Slot;
 use p11scope::process::{ProcessView, ProcessViewId};
 use sha2::{Digest as _, Sha256};
 use std::ffi::OsString;
@@ -474,6 +475,13 @@ fn discover(pid: u32, hint: &Path) -> Engine {
     Engine::discover(&args_for(pid, hint), &Scope::Pid(pid), Some(view)).unwrap()
 }
 
+/// Beside its table a named library has its exported getters, which are only
+/// counted.
+fn is_exported_getter(slot: &Slot) -> bool {
+    let getter = |name: &String| REGISTRY_FACTORIES.contains(&name.as_str());
+    !slot.semantic_authorized && slot.names.iter().all(getter)
+}
+
 /// The endpoint's module is a discovered module whose `{dev, ino}` is the
 /// kernel's rendering of the executing mapping and whose digest is the
 /// fixture's bytes; the plan attaches the exact endpoint offset.
@@ -518,12 +526,9 @@ fn assert_endpoint_admitted(
         "the executed endpoint (file offset 0x{offset:x}) is one planned slot"
     );
     if authorized {
+        let mut slots = engine.plan().slots.iter();
         assert!(
-            engine
-                .plan()
-                .slots
-                .iter()
-                .all(|slot| slot.semantic_authorized),
+            slots.all(|slot| slot.semantic_authorized || is_exported_getter(slot)),
             "a layout-proven table authorizes every slot"
         );
     } else {
@@ -591,7 +596,7 @@ fn assert_interface_linkage_authority(engine: &Engine, object: &Path) {
         .plan()
         .slots
         .iter()
-        .filter(|slot| slot.object_path.ends_with(&name))
+        .filter(|slot| slot.object_path.ends_with(&name) && !is_exported_getter(slot))
         .collect();
     assert_eq!(owned.len(), 104, "standard table has 104 endpoints");
     for slot in owned {
@@ -620,7 +625,7 @@ fn assert_count_only_table(engine: &Engine, object: &Path) {
 }
 
 /// The explicit no-table record for `object`, from the held child's own view.
-fn assert_no_table_record(engine: &Engine, object: &Path) {
+fn assert_no_table_record(engine: &Engine, object: &Path, exported: &[&str]) {
     let name = file_name(object);
     assert!(
         engine
@@ -631,14 +636,15 @@ fn assert_no_table_record(engine: &Engine, object: &Path) {
         "{name} is owed an explicit no-table record: {:?}",
         engine.plan().skipped
     );
-    assert!(
-        !engine
-            .plan()
-            .slots
-            .iter()
-            .any(|slot| slot.object_path.ends_with(&name)),
-        "{name} has no table to attach"
-    );
+    // Without a table only the functions that a named library exports are
+    // counted, and nothing more is said about them.
+    let slots = engine.plan().slots.iter();
+    let slots: Vec<_> = slots
+        .filter(|slot| slot.object_path.ends_with(&name))
+        .collect();
+    let names: Vec<_> = slots.iter().flat_map(|slot| &slot.names).collect();
+    assert_eq!(names, exported, "{name} has no table to attach");
+    assert!(slots.iter().all(|slot| !slot.semantic_authorized));
 }
 
 /// Supported-shape control: a file-backed provider with standard factories
@@ -676,8 +682,8 @@ fn e16_control_file_backed_provider_is_admitted_with_validated_identity() {
 }
 
 /// Direct exports with no factory and no table: the executed code is
-/// file-backed in the hinted object, and discovery leaves it explicitly
-/// unknown (a no-table record), never silently absent.
+/// file-backed in the named object. Discovery counts it and says that it
+/// knows no table (a no-table record).
 #[test]
 fn e16_direct_exports_without_table_are_explicitly_unknown() {
     let dir = scratch("direct");
@@ -697,7 +703,17 @@ fn e16_direct_exports_without_table_are_explicitly_unknown() {
     let engine = discover(held.ready.pid, &provider);
     assert_eq!(held.go("C_GenerateRandom"), 3);
     assert_eq!(held.witness_count("direct C_GenerateRandom"), 3);
-    assert_no_table_record(&engine, &provider);
+    assert_no_table_record(
+        &engine,
+        &provider,
+        &[
+            "C_GenerateRandom",
+            "C_Initialize",
+            "C_GetInfo",
+            "C_Finalize",
+            "C_GetSlotList",
+        ],
+    );
     held.release();
 }
 
@@ -763,7 +779,7 @@ fn e16_jit_anonymous_code_is_not_admitted() {
             .all(|module| module.ino != 0),
         "no anonymous mapping becomes a module"
     );
-    assert_no_table_record(&engine, &driver);
+    assert_no_table_record(&engine, &driver, &[]);
     held.release();
 }
 
@@ -858,7 +874,9 @@ fn e16_linked_table_with_forged_entry_stays_count_only() {
         "the self-published interface record is decoded: {:?}",
         engine.plan().surfaces
     );
-    assert_eq!(engine.plan().slots.len(), 104);
+    // The table, and beside it what the library exports elsewhere: its three
+    // getters and its own function for the forged entry.
+    assert_eq!(engine.plan().slots.len(), 104 + 4);
     for slot in &engine.plan().slots {
         assert_eq!(slot.names.len(), 1, "{slot:?}");
         assert_ne!(slot.names, ["unknown"], "{slot:?}");
@@ -870,7 +888,7 @@ fn e16_linked_table_with_forged_entry_stays_count_only() {
         .slots
         .iter()
         .partition(|slot| slot.object_path.ends_with(&name));
-    assert_eq!(own.len(), 103, "one entry aims outside");
+    assert_eq!(own.len(), 103 + 4, "one entry aims outside");
     assert_eq!(foreign.len(), 1, "the forged outlier: {foreign:?}");
     held.release();
 }

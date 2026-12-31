@@ -16,7 +16,7 @@
       },
       "lane": "task/v080-ff-flake-nomod",
       "mode": "intermittent",
-      "reason": "a stopped browser child exits before its stopping file is proven, so member-stop intake files a first-use skip row (mid-flight or learned-first-use) that trips the structural check while zero rows and zero probes hold",
+      "reason": "a stopped browser child exits before its stopping file is proven, so member-stop intake files a first-use skip row (mid-flight or learned-first-use) that trips the structural check while the hooked library has no call",
       "last_green_sha": "7d96600cc1ca053164679e06be0eb69597794e97",
       "evidence": "spark-v072-hosts-fedora-browser-races.report.md"
     },

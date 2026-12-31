@@ -93,16 +93,17 @@ _GAPS_ATTACHED_FLOOR = frozenset({
 _GAPS_ATTACHED_ABSENT = frozenset({
     "loader_discovery", "unprotected_live_windows",
 })
-#: Never-mapped cells: the structural discovery/slots/skipped shape (no
-#: module, no slots, discovery subject skipped). Detach history would hide
-#: behind the same cause, so the skipped records must all be structural
-#: (checked separately); run-mode adds spawn-window caveats.
-_GAPS_NEVER_MAPPED = frozenset({"discovery", "slots", "skipped"})
+#: Never-mapped cells: the named library is hooked from its file before any
+#: program loads it, so "no library found" and "no functions watched" are
+#: failures here. Detach history would hide behind a skipped subject, so the
+#: skipped records must all be structural (checked separately); run-mode adds
+#: spawn-window caveats.
+_GAPS_NEVER_MAPPED = frozenset({"skipped"})
 #: Run-tree (v0.7.0): the owned browser's short-lived descendants
 #: retire between admission passes, so run-mode never-mapped cells
 #: honestly disclose pid_descendant_gaps. Same spawn-window caveat
 #: class as the other run-mode additions: the asserted property (no
-#: module ever mapped — zero rows, zero probes, structural skips)
+#: module ever mapped — no call, hooks set, structural skips)
 #: is unchanged.
 _GAPS_NEVER_MAPPED_RUN = _GAPS_NEVER_MAPPED | frozenset({
     "unprotected_live_windows", "pause_partial", "loader_discovery",
@@ -117,13 +118,14 @@ _GAPS_NEVER_MAPPED_RUN = _GAPS_NEVER_MAPPED | frozenset({
 #: legs, semantic_unverified_slots is 0 and no gap cause remains. The pin
 #: is exact on purpose: a standard-layout regression reads
 #: attribution_only and any observation loss reads concrete_gap, and both
-#: must fail loud. Never-mapped cells always carry the structural
-#: discovery gap, so concrete_gap only. _VERDICTS_ATTACHED keeps the
+#: must fail loud. A never-mapped cell has its hooks from the library's
+#: file and no call; run-mode gaps may come on top, and the gap check
+#: names each one it allows. _VERDICTS_ATTACHED keeps the
 #: pre-standard-layout pair for the twin builder's synthetic docs, which
 #: carry verdict_detail attribution_only and no scan evidence.
 _VERDICTS_ATTACHED = ("attribution_only", "concrete_gap")
 _VERDICTS_ATTACHED_VERIFIED = ("clean_proven",)
-_VERDICTS_NEVER_MAPPED = ("concrete_gap",)
+_VERDICTS_NEVER_MAPPED = ("attribution_only", "concrete_gap")
 
 #: Private-token operations no PINBOUND flow may ever reach: login plus
 #: signing setup and signing (init and one-shot share the boundary).
@@ -191,7 +193,7 @@ FF_NOMOD_KNOWN_SIGNATURE = {"cell": "FF-NOMOD", "branch": "unproven_resume_intak
 #: FF-NOMOD (KI-25): a stopped child exits before the proving read, so
 #: intake records a first-use gap instead of withdrawing the stop
 #: (src/discovery/member_stop.rs intake_member_stop). Both shapes keep
-#: the never-mapped property (zero rows, zero probes).
+#: the never-mapped property (no call although the library is hooked).
 FF_NOMOD_KNOWN_SKIPS = frozenset({
     ("discovery subject", oracle.MID_FLIGHT_REASON),
     ("learned provider file", oracle.LEARNED_FIRST_USE_REASON),
@@ -214,17 +216,17 @@ def known_failure_signature(cell, report, failures, allowed_gaps):
     """The ledger signature for a known report shape, else None.
 
     Pure classifier over the parsed report plus the assembled failure
-    list: the FF-NOMOD shape matches only when zero rows and zero probes
-    hold and EVERY failure is the named intake disclosure. Any
+    list: the FF-NOMOD shape matches only when the library is hooked, no
+    row has a call and EVERY failure is the named intake disclosure. Any
     additional failure, however small, returns None so the cell stays
     red. Unknown oracle wording also fails closed (None) instead of
     guessing. CR-RUN-NODELAY has no branch: KI-26 is prose-only until
     v0.8.0 records the exact scan-reason set.
     """
     if cell == "FF-NOMOD":
-        if (oracle.evidence(report).get("attached_probes", 0) or 0) != 0:
+        if (oracle.evidence(report).get("attached_probes", 0) or 0) == 0:
             return None
-        if len(report.get("functions") or []) != 0:
+        if not oracle.nothing_called(report):
             return None
         skipped = oracle.evidence(report).get("skipped") or []
         known = [record for record in skipped
@@ -455,12 +457,12 @@ class BrowserCells(unittest.TestCase):
         """Common oracle: schema, identity, counts, loss, gaps, earned verdict.
 
         ``attached`` pins the probe state: True (hooked the mapped module),
-        False (never hooked — the module stayed unmapped), None (either).
+        False (never hooked), None (either).
         ``allowed_gaps`` names the observation gap causes that provably do
         not affect this cell's asserted property (per-cell table above);
         every other cause fails. ``qualify_nomod_link_loss`` routes the
         gap check through the FF-NOMOD qualification (sole named link
-        loss with zero probes and zero rows); only the FF-NOMOD cell
+        loss, hooks set and no call); only the FF-NOMOD cell
         sets it. ``qualify_run_floor_skipped`` routes the skipped
         check through the run-floor qualification (structural records
         plus run-tree timing: mid-flight subjects and the single
@@ -713,7 +715,7 @@ class BrowserCells(unittest.TestCase):
 
     @gate("firefox")
     def test_ff_nomod_observes_nothing(self):
-        """FF-NOMOD: unregistered provider; the browser maps nothing, zero rows."""
+        """FF-NOMOD: unregistered provider; hooked from its file, never called."""
         store, _cred = self.seed()
         with tls_server.FlowServer(use_tls=False) as flow:
             result = cells.run_direct(
@@ -723,7 +725,7 @@ class BrowserCells(unittest.TestCase):
             self.assertGreaterEqual(flow.requests_served, 1, "flow server saw no request")
         self.assertEqual(result.flow.get("observer_exit"), 0)
         self.assertGreater(result.screenshot_bytes, 0, "no screenshot bytes")
-        self.check_report(result, store, zero=True, attached=False,
+        self.check_report(result, store, zero=True, attached=True,
                           allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                           allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                           s1={"sessions_zero": True},
@@ -2427,17 +2429,17 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         evidence = self._twin_evidence(
-            attached_probes=0,
+            attached_probes=136,
             verdict_detail="concrete_gap",
             gap_classes={"observation": {
                 "status": "lossy",
-                "causes": ["discovery", "slots", "skipped",
+                "causes": ["skipped",
                            "pid_descendant_gaps"],
             }},
         )
         result = self._twin_result("TWIN-NEVER-MAPPED-RUN", [], evidence)
         with patch.object(oracle, "sha256_of", return_value=sha):
-            self.check_report(result, store, zero=True, attached=False,
+            self.check_report(result, store, zero=True, attached=True,
                               allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                               allowed_verdicts=_VERDICTS_NEVER_MAPPED)
 
@@ -2460,13 +2462,13 @@ class BrowserCells(unittest.TestCase):
         """The live FF-NOMOD residual shape: structural/run-mode causes.
 
         Mirrors the observed-profile evidence of the mid-flow link-loss
-        residual (zero rows, zero probes): every cause but the named
+        residual (no call, hooks set): every cause but the named
         link loss is in _GAPS_NEVER_MAPPED_RUN; ``extra_causes`` plants
         hostile additions.
         """
         return {
             "status": "lossy",
-            "causes": ["discovery", "slots", "skipped",
+            "causes": ["skipped",
                        "task_uprobe_link_losses", "pause_partial",
                        "loader_discovery", "pid_descendant_gaps",
                        *extra_causes],
@@ -2475,61 +2477,63 @@ class BrowserCells(unittest.TestCase):
     def test_nomod_qualified_link_loss_accepted(self):
         """FF-NOMOD twin: the sole named link loss is qualified (ruling).
 
-        Zero rows, zero attached probes, and no other gap cause: the
+        Rows without a call, the library hooked, and no other gap cause: the
         task-level exit-tracking loss on a run-tree member does not
         touch the asserted never-mapped property, so the cell passes.
         """
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         evidence = self._twin_evidence(
-            attached_probes=0,
+            attached_probes=136,
             verdict_detail="concrete_gap",
             gap_classes={"observation": self._twin_nomod_observation()},
         )
-        result = self._twin_nomod_result("TWIN-NOMOD-LINK-LOSS", [], evidence)
+        result = self._twin_nomod_result(
+            "TWIN-NOMOD-LINK-LOSS",
+            [self._twin_row(["C_FindObjects"], 0, sha)], evidence)
         with patch.object(oracle, "sha256_of", return_value=sha):
-            self.check_report(result, store, zero=True, attached=False,
+            self.check_report(result, store, zero=True, attached=True,
                               allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                               allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                               s1={"sessions_zero": True},
                               qualify_nomod_link_loss=True)
 
-    def test_nomod_qualified_link_loss_rejects_attached(self):
-        """FF-NOMOD twin: the qualification needs zero attached probes."""
+    def test_nomod_qualified_link_loss_rejects_unhooked(self):
+        """FF-NOMOD twin: the qualification needs the library hooked."""
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         evidence = self._twin_evidence(
-            attached_probes=1,
+            attached_probes=0,
             verdict_detail="concrete_gap",
             gap_classes={"observation": self._twin_nomod_observation()},
         )
-        result = self._twin_nomod_result("TWIN-NOMOD-ATTACHED", [], evidence)
+        result = self._twin_nomod_result("TWIN-NOMOD-UNHOOKED", [], evidence)
         with patch.object(oracle, "sha256_of", return_value=sha):
             with self.assertRaises(AssertionError):
-                self.check_report(result, store, zero=True, attached=False,
+                self.check_report(result, store, zero=True, attached=True,
                                   allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                                   allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                                   s1={"sessions_zero": True},
                                   qualify_nomod_link_loss=True)
 
     def test_nomod_qualified_link_loss_rejects_rows(self):
-        """FF-NOMOD twin: the qualification needs zero rows.
+        """FF-NOMOD twin: the qualification needs every row without a call.
 
-        The planted row carries no calls, so the zero-count check would
-        pass on its own: only the gate's zero-rows prong fails the cell.
+        The call stands at another library, so the zero-count check of
+        this one would pass: only the gate's own check fails the cell.
         """
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
-        rows = [self._twin_row(["C_FindObjects"], 0, sha)]
+        rows = [self._twin_row(["C_FindObjects"], 1, "1" * 64)]
         evidence = self._twin_evidence(
-            attached_probes=0,
+            attached_probes=136,
             verdict_detail="concrete_gap",
             gap_classes={"observation": self._twin_nomod_observation()},
         )
         result = self._twin_nomod_result("TWIN-NOMOD-ROWS", rows, evidence)
         with patch.object(oracle, "sha256_of", return_value=sha):
             with self.assertRaises(AssertionError):
-                self.check_report(result, store, zero=True, attached=False,
+                self.check_report(result, store, zero=True, attached=True,
                                   allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                                   allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                                   s1={"sessions_zero": True},
@@ -2540,7 +2544,7 @@ class BrowserCells(unittest.TestCase):
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         evidence = self._twin_evidence(
-            attached_probes=0,
+            attached_probes=136,
             verdict_detail="concrete_gap",
             gap_classes={"observation": self._twin_nomod_observation(
                 ["in_flight_at_end"])},
@@ -2548,7 +2552,7 @@ class BrowserCells(unittest.TestCase):
         result = self._twin_nomod_result("TWIN-NOMOD-EXTRA", [], evidence)
         with patch.object(oracle, "sha256_of", return_value=sha):
             with self.assertRaises(AssertionError):
-                self.check_report(result, store, zero=True, attached=False,
+                self.check_report(result, store, zero=True, attached=True,
                                   allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                                   allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                                   s1={"sessions_zero": True},
@@ -2586,13 +2590,13 @@ class BrowserCells(unittest.TestCase):
         """
         def gate_report(**overrides):
             report = {
-                "functions": [],
+                "functions": [{"names": ["C_GetInfo"], "calls": 0}],
                 "evidence": {
-                    "attached_probes": 0,
+                    "attached_probes": 136,
                     "gap_classes": {
                         "observation": {
                             "status": "lossy",
-                            "causes": ["discovery", "slots", "skipped",
+                            "causes": ["skipped",
                                        "task_uprobe_link_losses"],
                         },
                     },
@@ -2602,24 +2606,26 @@ class BrowserCells(unittest.TestCase):
             report.update(overrides)
             return report
 
-        allowed = {"discovery", "slots", "skipped"}
+        allowed = {"skipped"}
         self.assertEqual(
             oracle.check_observation_gaps_nomod_qualified(
                 gate_report(), allowed), [])
         hostile = {
-            "attached": gate_report(evidence={"attached_probes": 1,
+            "unhooked": gate_report(evidence={"attached_probes": 0,
                 "gap_classes": {"observation": {
                     "status": "lossy",
-                    "causes": ["discovery", "slots", "skipped",
+                    "causes": ["skipped",
                                "task_uprobe_link_losses"]}}}),
-            "rows": gate_report(functions=[{"names": ["C_GetInfo"]}]),
-            "extra": gate_report(evidence={"attached_probes": 0,
+            "rows": gate_report(functions=[{"names": ["C_GetInfo"], "calls": 1}]),
+            "open": gate_report(functions=[
+                {"names": ["C_GetInfo"], "calls": 0, "in_flight": 1}]),
+            "extra": gate_report(evidence={"attached_probes": 136,
                 "gap_classes": {"observation": {
                     "status": "lossy",
-                    "causes": ["discovery", "slots", "skipped",
+                    "causes": ["skipped",
                                "task_uprobe_link_losses",
                                "in_flight_at_end"]}}}),
-            "missing": gate_report(evidence={"attached_probes": 0,
+            "missing": gate_report(evidence={"attached_probes": 136,
                                              "gap_classes": {}}),
         }
         for label, report in hostile.items():
@@ -2638,9 +2644,9 @@ class BrowserCells(unittest.TestCase):
         return matches[0]
 
     def _twin_nomod_known_result(self, name, skipped):
-        """Zero-row, zero-probe FF-NOMOD twin with allowed gaps throughout."""
+        """Hooked FF-NOMOD twin without a call, with allowed gaps throughout."""
         evidence = self._twin_evidence(
-            attached_probes=0,
+            attached_probes=136,
             verdict_detail="concrete_gap",
             gap_classes={"observation": {
                 "status": "lossy",
@@ -2648,12 +2654,13 @@ class BrowserCells(unittest.TestCase):
             }},
             skipped=skipped,
         )
-        return self._twin_nomod_result(name, [], evidence)
+        rows = [self._twin_row(["C_FindObjects"], 0, "0" * 64)]
+        return self._twin_nomod_result(name, rows, evidence)
 
     def _check_nomod_cell(self, result, store, sha):
         """Run the FF-NOMOD oracle exactly as the live cell calls it."""
         with patch.object(oracle, "sha256_of", return_value=sha):
-            self.check_report(result, store, zero=True, attached=False,
+            self.check_report(result, store, zero=True, attached=True,
                               allowed_gaps=_GAPS_NEVER_MAPPED_RUN,
                               allowed_verdicts=_VERDICTS_NEVER_MAPPED,
                               s1={"sessions_zero": True},
@@ -2721,12 +2728,12 @@ class BrowserCells(unittest.TestCase):
         self.assertIs(type(raised.exception), AssertionError)
         self.assertFalse(hasattr(raised.exception, "p11scope_signature"))
 
-    def test_ff_nomod_known_skip_plus_probe_stays_generic(self):
-        """KI-25 twin: the known row plus an attached probe stays generic."""
+    def test_ff_nomod_known_skip_without_hooks_stays_generic(self):
+        """KI-25 twin: the known row without hooks stays generic."""
         sha = "0" * 64
         store = SimpleNamespace(lib=Path("/not-opened/provider.so"))
         evidence = self._twin_evidence(
-            attached_probes=1,
+            attached_probes=0,
             verdict_detail="concrete_gap",
             gap_classes={"observation": {
                 "status": "lossy",
@@ -6491,7 +6498,7 @@ class ClassifierMutationTests(unittest.TestCase):
 
 
 
-    def ff_report(self, probes=0, rows=(), skipped=()):
+    def ff_report(self, probes=136, rows=(), skipped=()):
         return {"functions": list(rows),
                 "evidence": {"attached_probes": probes, "skipped": list(skipped)}}
 
@@ -6502,9 +6509,9 @@ class ClassifierMutationTests(unittest.TestCase):
 
 
     def test_ff_probes_guard_kills(self):
-        mutant = self.mutate('if (oracle.evidence(report).get("attached_probes", 0) or 0) != 0:',
+        mutant = self.mutate('if (oracle.evidence(report).get("attached_probes", 0) or 0) == 0:',
                              "if False:")
-        report = self.ff_report(probes=1, skipped=[
+        report = self.ff_report(probes=0, skipped=[
             {"name": "learned provider file", "reason": oracle.LEARNED_FIRST_USE_REASON}])
         failures = [self.ff_skip_failure("learned provider file",
                                          oracle.LEARNED_FIRST_USE_REASON)]
@@ -6513,8 +6520,8 @@ class ClassifierMutationTests(unittest.TestCase):
                          FF_NOMOD_KNOWN_SIGNATURE)
 
     def test_ff_rows_guard_kills(self):
-        mutant = self.mutate('if len(report.get("functions") or []) != 0:', "if False:")
-        report = self.ff_report(rows=[{"names": ["C_GetInfo"]}], skipped=[
+        mutant = self.mutate("if not oracle.nothing_called(report):", "if False:")
+        report = self.ff_report(rows=[{"names": ["C_GetInfo"], "calls": 1}], skipped=[
             {"name": "discovery subject", "reason": oracle.MID_FLIGHT_REASON}])
         failures = [self.ff_skip_failure("discovery subject", oracle.MID_FLIGHT_REASON)]
         self.assertIsNone(known_failure_signature("FF-NOMOD", report, failures, ()))

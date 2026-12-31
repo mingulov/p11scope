@@ -145,6 +145,17 @@ def check_zero_counts(counts: dict[str, int],
     return failures
 
 
+def nothing_called(report: dict[str, Any]) -> bool:
+    """No row of any library has a finished or an open call.
+
+    A library that is hooked from its file has a row for each function,
+    also when no program loads it, so empty rows are the healthy shape.
+    """
+    return all(isinstance(row, dict) and row.get("calls") == 0
+               and not row.get("in_flight") and not row.get("pending_returns")
+               for row in report.get("functions") or [])
+
+
 def check_absent(counts: dict[str, int], names: tuple[str, ...],
                  open_entries: dict[str, int] | None = None) -> list[str]:
     """Named functions were never called (boundary pins amid noisy traffic).
@@ -309,9 +320,9 @@ def check_observation_gaps(report: dict[str, Any], allowed) -> list[str]:
 #: The one gap cause the never-mapped-run cell (FF-NOMOD) qualifies
 #: through the gate below (controller ruling 2026-11-09): task-level
 #: exit tracking for run-tree members lives in the shared link registry
-#: beside zero module probes, so a mid-flow teardown race can count a
-#: link loss while the asserted property (no module ever mapped — zero
-#: rows, zero probes) still holds.
+#: beside the module's hooks, so a mid-flow teardown race can count a
+#: link loss while the asserted property (no program loads the hooked
+#: library: no call in any row) still holds.
 NOMOD_QUALIFIED_LINK_LOSS = "task_uprobe_link_losses"
 
 
@@ -320,9 +331,9 @@ def check_observation_gaps_nomod_qualified(report: dict[str, Any], allowed) -> l
 
     Behaves exactly like check_observation_gaps except that a sole
     ``task_uprobe_link_losses`` cause beyond ``allowed`` passes when the
-    asserted never-mapped property is intact: zero attached probes AND
-    zero function rows. Any other gap cause, any attached probe, or any
-    row falls back to the fail-closed verdict, as does a missing
+    asserted never-mapped property is intact: the library is hooked AND
+    no row has a call. Any other gap cause, a missing hook, or any call
+    falls back to the fail-closed verdict, as does a missing
     ``gap_classes.observation`` block. Only the FF-NOMOD cell takes this
     path; every other cell keeps calling check_observation_gaps.
     """
@@ -335,8 +346,8 @@ def check_observation_gaps_nomod_qualified(report: dict[str, Any], allowed) -> l
     allowed_set = set(allowed)
     extra = [cause for cause in causes if cause not in allowed_set]
     if (len(extra) == 1 and extra[0] == NOMOD_QUALIFIED_LINK_LOSS
-            and (evidence(report).get("attached_probes", 0) or 0) == 0
-            and len(report.get("functions") or []) == 0):
+            and (evidence(report).get("attached_probes", 0) or 0) > 0
+            and nothing_called(report)):
         return []
     for cause in causes:
         if cause not in allowed_set:

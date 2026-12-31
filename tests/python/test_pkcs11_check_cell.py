@@ -611,7 +611,17 @@ class TerminalVerdictTests(unittest.TestCase):
 
     def test_dropped_cause_fails(self):
         observed = {"evidence": pinned_evidence("smoke", "c")}
-        observed["evidence"]["gap_classes"]["attribution"]["causes"] = []
+        observed["evidence"]["gap_classes"]["observation"]["causes"] = [
+            "loader_discovery"]
+        ok, detail = _COMPARE.terminal_verdict_check(
+            observed, "smoke", "c")
+        self.assertFalse(ok, detail)
+        self.assertIn("gap_classes.observation.causes", detail)
+
+    def test_a_list_that_the_library_file_does_not_confirm_fails(self):
+        observed = {"evidence": pinned_evidence("smoke", "c")}
+        observed["evidence"]["gap_classes"]["attribution"]["causes"] = [
+            "discovery_uncorroborated"]
         ok, detail = _COMPARE.terminal_verdict_check(
             observed, "smoke", "c")
         self.assertFalse(ok, detail)
@@ -1097,7 +1107,7 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             "loader_benign_hits": None,
             "gap_causes": {
                 "observation": ["loader_discovery", "skipped"],
-                "attribution": ["discovery_uncorroborated"],
+                "attribution": [],
                 "semantics": [],
             },
             "skipped": [{"name": "discovery subject",

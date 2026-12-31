@@ -1605,7 +1605,7 @@ class ProductionBrowserLedgerTests(unittest.TestCase):
         "        store = SimpleNamespace(lib=Path('/not-opened/provider.so'))\n"
         "        sha = '0' * 64\n"
         "        evidence = helper._twin_evidence(\n"
-        "            attached_probes=0,\n"
+        "            attached_probes=136,\n"
         "            verdict_detail='concrete_gap',\n"
         "            gap_classes={'observation': helper._twin_nomod_observation()})\n"
         "        result = helper._twin_nomod_result('FF-NOMOD', [], evidence)\n"

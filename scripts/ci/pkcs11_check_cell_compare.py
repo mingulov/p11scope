@@ -453,7 +453,7 @@ EXPECTED_TERMINAL = {
     ("smoke", "c"): (
         "PARTIAL", "concrete_gap",
         {"observation": ["loader_discovery", "skipped"],
-         "attribution": ["discovery_uncorroborated"],
+         "attribution": [],
          "semantics": []},
         [("discovery subject", DISCOVERY_UNAVAILABLE),
          ("discovery subject", DISCOVERY_UNAVAILABLE)],

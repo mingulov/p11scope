@@ -23,8 +23,8 @@ rather than a userspace intention.
 
 A capture no longer needs a manifest at all: it discovers providers by reading
 the target's own mapped memory. `p11scope-manifest/6` remains a separate,
-**optional** discovery *input* schema produced by the offline helper
-`p11scope-discover`, for a provider whose table the scan cannot read. It keeps a
+**optional** discovery *input* schema produced by the offline script
+`p11scope-manifest`, for a provider whose table the scan cannot read. It keeps a
 GNU build-ID when present and the whole-file SHA-256 that the observer matches
 against the pinned object at attach; the schema also carries the
 `provenance_objects` closure, which the observer reads only for the
@@ -765,9 +765,9 @@ JSON rows carry the numeric id (`mechanism`) beside the name.  The per-id table 
 observations count in `evidence.mechanism_id_overflow` and force
 `PARTIAL`.
 
-The observer and `p11scope inspect` make zero PKCS #11 calls. Only the explicit
-offline `p11scope-discover` helper loads a provider and makes exactly ten
-pre-initialization `C_GetInterface` calls. Selection evidence is therefore a
+The observer, `p11scope inspect` and the explicit offline `p11scope-manifest`
+script make zero PKCS #11 calls. The script only reads provider files.
+Selection evidence is therefore a
 bounded observation of application calls, or an optional offline manifest
 fact; it is never created by probing the observed process.
 

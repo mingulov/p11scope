@@ -108,7 +108,6 @@ fn rust_version_declarations_track_the_release_compiler() {
     );
     for manifest in [
         "Cargo.toml",
-        "crates/discover/Cargo.toml",
         "crates/manifest/Cargo.toml",
         "crates/shared/scopekit-uprobe-multi/Cargo.toml",
     ] {

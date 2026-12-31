@@ -17,7 +17,7 @@ One long pid-scope metrics capture, reusing the system-scope harness
 `system-scope-ts.py`, `system-scope-receipt.py`,
 `system-scope-workload.c`, `system-scope-measure.py`):
 
-- The installed observer (`--installed`, with `p11scope-discover`
+- The installed observer (`--installed`, with `p11scope-manifest`
   alongside) is pinned by SHA-256 before the run, copied into the
   evidence directory, and re-pinned after it.
 - The owned workload fires paced `C_GenerateRandom` calls across the

@@ -229,7 +229,7 @@ instruction can crash the program that runs it, and other programs that use the
 same library file, also programs that p11scope does not watch. It can then even
 say that its own probes are not the cause.
 
-A manifest that `p11scope-discover` made for exactly this file is safe. p11scope
+A manifest that `p11scope-manifest` made for exactly this file is safe. p11scope
 refuses it for any other build of the library. Do not use a manifest that was
 changed by hand or that another tool made.
 
@@ -618,7 +618,7 @@ tool in the same capture. Measured with Haskoki 0.7.0.0 and three runs of
 `pkcs11-tool`, each about 0.15 seconds long: 3 calls shown of 36 made. The
 report said partial and named the file.
 
-`p11scope run`, and `profile --system` with a file from `p11scope-discover`
+`p11scope run`, and `profile --system` with a file from `p11scope-manifest`
 (`--manifest`), counted all 36 calls of the same three runs.
 
 Since: v0.8.1 behaved the same. Fixed in: 0.8.3.
@@ -2040,7 +2040,7 @@ Longer captures seal and show per-key rows with no flag since
 v0.7.0, and `--cgroup` captures attempt the seal since v0.7.0
 (previously it never ran there). Broad inventory continues with
 mechanisms and API results either way. A manifest built with the
-offline helper (`p11scope-discover --module <path> -o manifest.json`)
+offline script (`p11scope-manifest <path> -o manifest.json`)
 and passed as `--manifest manifest.json` lets a short run read per-key
 rows. The gap names the seal state
 when the run ends first.
@@ -4845,10 +4845,10 @@ a silent drop.
   table that the linker put beside the code (a program with a fixed address,
   linked with `-z noseparate-code`) is found.
 - Disclosure: the `discovery skipped` line above, which ends with the
-  `p11scope-discover` command that observes the provider, and the
+  `p11scope-manifest` command that reads the provider file, and the
   0-probe attach count.
-- A manifest built with the offline helper (`p11scope-discover
-  --module <path> -o manifest.json`) and passed as `--manifest
+- A manifest built with the offline script (`p11scope-manifest
+  <path> -o manifest.json`) and passed as `--manifest
   manifest.json` on the capture command supplies validated targets to
   Detailed captures, inventory's ordinary count plan and
   its optional S1 lane. Count inputs must match a provider mapped in the
@@ -4920,8 +4920,8 @@ a silent drop.
   - under `metrics`, a `C_GetInterface` getter is not hooked (a named
     gap); calls reached only through its table are not counted;
   - a getter record still queued when its process exits is a named loss.
-- Kernels/conditions: all kernels; programs `p11scope-discover` cannot
-  load, mainly ones with a statically linked provider.
+- Kernels/conditions: all kernels; programs whose provider is statically
+  linked (no separate library file holds the functions).
 - Disclosure: the observation and attribution causes above, in text and
   JSON.
 - Workaround: none; tables complete in file data attach at start
@@ -5157,7 +5157,7 @@ a silent drop.
 - Disclosure: the `unknown` reason, `unknown_edges`, `refused`, and the
   `semantic capture loss` / `same-file double-load detected` gaps where
   they apply.
-- Workaround: attested semantic capture (`p11scope-discover` + `--manifest`)
+- Workaround: attested semantic capture (`p11scope-manifest` + `--manifest`)
   for `profile`/`trace` semantics.
 - Planned: v0.3.0 (C6: semantics, churn and capacity; Task 3 Stage B for
   the live feed).
@@ -5231,18 +5231,9 @@ Release binaries are x86-64 only; AArch64 and cgroup v1 remain outside scope.
 
 ### Helper runs vendor code unsandboxed (DR-64)
 
-- What the user sees: `p11scope-discover` executes provider code in its own
-  unprivileged process with capabilities cleared and `no_new_privs` set.
-  Elevated invocations clear supplementary groups when changing identity;
-  ordinary non-root invocations may retain their non-root groups. It reads
-  through a preopened `/proc/self/mem` descriptor and keeps dumpability
-  disabled while provider code runs. This is not a seccomp/Landlock jail.
-- Kernels/conditions: all helper runs.
-- Disclosure: usage attested-capture workflow; helper must match the
-  provider ABI/libc and never carries capabilities or set-id.
-- The helper runs vendor code unsandboxed as an ordinary user.
-- Planned: v0.3.0 owner decision (jail policy; hostile-provider tests if
-  pursued).
+Fixed in: 0.8.4. The `p11scope-discover` helper is gone; manifests come
+from `p11scope-manifest`, which only reads the provider file and never loads
+or runs provider code, so there is no execution left to sandbox.
 
 ## Packaging
 

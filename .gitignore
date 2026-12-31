@@ -14,7 +14,6 @@ __pycache__/
 /.superpowers/
 # Root build outputs (history already carries one committed binary).
 /p11scope
-/p11scope-discover
 /.worktrees/
 
 # Reconstructed third-party inputs. Keep sources.json and patch files tracked.

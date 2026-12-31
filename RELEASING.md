@@ -29,10 +29,8 @@ describing an old CI run as an exact-new-commit result.
 
 ## Version and schema-identifier rules
 
-- The product version lives in two manifests: the root `Cargo.toml` and
-  `crates/discover/Cargo.toml` carry the release version and must agree
-  (`scripts/package-release.py` refuses to package when they differ). Every
-  other crate is internal and stays `0.0.0`.
+- The product version lives in the root `Cargo.toml`. Every other crate
+  is internal and stays `0.0.0`.
 - Report schema identifiers are versioned separately from the product. They
   are opaque, exact dispatch keys: the apparent major/minor spelling grants
   no compatibility, and a consumer dispatches on the exact string. A release
@@ -65,9 +63,8 @@ describing an old CI run as an exact-new-commit result.
   gated identity, so the gates that ran on the candidate still cover it.
   The tree must be clean, including untracked files:
   `git status --porcelain=v1 --untracked-files=all` prints nothing.
-- Confirm the versions: `Cargo.toml` and `crates/discover/Cargo.toml` both
-  say the release version (`0.5.0`). The other crates are internal and stay
-  `0.0.0`.
+- Confirm the version: `Cargo.toml` says the release version (`0.5.0`).
+  The other crates are internal and stay `0.0.0`.
 - Set the version heading in `CHANGELOG.md` to `## [0.5.0]` (drop
   ` - UNRELEASED`). Put the actual
   publication date in the GitHub release. Every tracked text change must land
@@ -102,7 +99,7 @@ describing an old CI run as an exact-new-commit result.
 
 The `pkcs11-types`/`pkcs11-module` crates come from crates.io (there is no
 Git dependency left to keep fetchable). The released version in every
-manifest that names them (`Cargo.toml`, `crates/discover/Cargo.toml`,
+manifest that names them (`Cargo.toml`,
 `crates/ebpf-common/Cargo.toml`) must match both lockfiles (`Cargo.lock`,
 `crates/ebpf/Cargo.lock`), including the registry checksums:
 
@@ -305,13 +302,10 @@ restart unrelated qualification for every fix.
 the FULL static observer (default features, musl, `+crt-static`, build-host
 paths remapped), with `--capture-mode p0` selecting the P0 variant
 (`--no-default-features --features stub-object-attributes`) for the
-verifier-budget lane; it builds the discover helper for
-glibc and musl in digest-pinned containers, and runs the canary, attach and hostile-target
-smokes against the packaged binaries. The helper lane
-(`scripts/verify-discover-containers.sh`) pins `rust:1.99.1-bookworm`,
-`rust:1.99.1-alpine3.22` and the `ubuntu:noble-20260810` run image by digest.
-The Rust images follow the release compiler as soon as the registry has them; on
-2026-12-25 it had none for 1.101.0, so the helper is still built with 1.99.1.
+verifier-budget lane, and runs the canary, attach and hostile-target
+smokes against the packaged binaries. Manifests come from
+`scripts/p11scope-manifest.py`, which ships in the packages straight from the
+source tree.
 FULL and P0 official bytes embed the journal object and the birth marker, and the official build strips caller switches.
 Qualify the packaged FULL bytes on the release candidate before publishing.
 
@@ -360,16 +354,6 @@ The driver checks the host tool selection before building:
   `mise exec -- env -u CARGO_HOME -u RUSTUP_HOME -u RUSTUP_TOOLCHAIN scripts/build-release.sh /var/tmp/p11scope-release/v0.5.0`.
   A custom Cargo or rustup home requires a separate build environment.
 
-The discover helper lane creates one dedicated Docker bridge with automatic
-subnet allocation, records its identity and subnet, and removes it after its
-owned containers. Its containers must resolve and reach the Ubuntu and Alpine
-package archives. This avoids relying on Docker's default bridge, whose subnet
-can overlap the host's DNS network (for example, WSL2 NAT at `172.17.x.x`
-against `172.17.0.0/16`). No Docker daemon restart is needed. If network setup
-or package access still fails, retain the failed receipt and inspect the
-recorded network and the host's resolver configuration before retrying, or use the
-`release-preview` CI job.
-
 The driver accepts an optional `--capture-mode full|p0` before the evidence-root
 argument (default `full`); the single-argument invocation keeps working. The
 evidence root is an absent absolute path whose parent is an existing private
@@ -386,13 +370,11 @@ Use `--jobs N` before the evidence-root argument to select a Cargo build budget
 of 1 through 16 jobs, for example `--jobs 2`. Only canonical decimal integers
 are accepted; duplicate, missing and out-of-range values fail before the
 driver creates its receipt or starts work. The selected budget reaches the
-sealed host builds, nested BPF builds and both owned discover-helper build
-containers. The standalone helper driver accepts the same option before
-`--lane14-facts ABSENT_ARTIFACTS_FILE`.
+sealed host builds and nested BPF builds.
 
 Omitting `--jobs` keeps Cargo's existing scheduler defaults. Inherited
 `CARGO_BUILD_JOBS` is removed by the release seal; select the option explicitly.
-The parent receipt and helper facts record `build_jobs` as the selected integer
+The parent receipt records `build_jobs` as the selected integer
 or `cargo-default` when omitted. The upper bound is a policy limit, not a CPU
 or memory reservation: follow the build host's lane and concurrency rules.
 This option does not change target directories or Docker daemon settings.
@@ -404,10 +386,8 @@ as `0`. The marker alone is not a success verdict. `facts.log`, `stdout.log`,
 `stderr.log` and `artifacts/` form the builder receipt; keep it intact through
 packaging and verification. Completed build caches and temporary full logs do
 not require permanent retention once active work no longer needs them.
-The binaries are in `work/dist/`: `p11scope` (static musl observer),
-`p11scope-discover-glibc`, `p11scope-discover-musl`, and `p11scope-discover`
-(a copy of the glibc helper). The duplicate is for the smoke lane; package
-the explicitly named glibc and musl outputs. The builder binds the four files
+The binary is in `work/dist/`: `p11scope` (static musl observer).
+The builder binds it
 to `artifacts/release-artifacts.sha256` with
 `scripts/release-artifacts.py record` and re-verifies the binding before it
 publishes `status`.
@@ -434,16 +414,14 @@ that ran in the final release notes.
 
 ## 6. Package the release assets
 
-`scripts/package-release.py` makes three versioned tarballs from the official
-binaries:
-`p11scope-0.5.0-x86_64-linux-musl.tar.gz`,
-`p11scope-discover-0.5.0-x86_64-linux-gnu.tar.gz`, and
-`p11scope-discover-0.5.0-x86_64-linux-musl.tar.gz`. Each archive has one
-same-named top-level directory containing an executable named `p11scope` or
-`p11scope-discover` (mode `0755`), project GPL license texts, `notices/`, and
-`RELEASE.json` with curated build provenance. The glibc and musl helpers
-must remain separately labeled: each is dynamically linked and must match the
-provider's ABI and C library. Generate and verify the notices from the actual
+`scripts/package-release.py` makes one versioned tarball from the official
+binary:
+`p11scope-0.5.0-x86_64-linux-musl.tar.gz`.
+The archive has one
+same-named top-level directory containing `p11scope` and `p11scope-manifest`
+(mode `0755`), project GPL license texts, `notices/`, and
+`RELEASE.json` with curated build provenance.
+Generate and verify the notices from the actual
 locked dependency graph, including the statically linked Rust crates and musl
 libc. Retain license texts in the bundle even though the source export also
 contains them. The packager also builds the system packages

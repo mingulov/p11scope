@@ -13,10 +13,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const SCOPE_DIRS: [&str; 13] = [
+const SCOPE_DIRS: [&str; 12] = [
     "src",
     "tests",
-    "crates/discover",
     "crates/ebpf",
     "crates/ebpf-common",
     "crates/file-functions",

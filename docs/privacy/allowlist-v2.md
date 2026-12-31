@@ -6,10 +6,9 @@ This version extends [`allowlist-v1.md`](allowlist-v1.md); every v1 decoder,
 exclusion, hostile-pointer rule, and offline inventory-name exception remains
 unchanged. No arbitrary-buffer or secret decoder is added.
 
-The observer and `p11scope inspect` make zero PKCS #11 calls. Only the explicit
-offline `p11scope-discover` helper loads a provider and makes exactly ten
-pre-initialization `C_GetInterface` calls. The observer never launches that
-helper and never executes provider code.
+The observer, `p11scope inspect` and the explicit offline `p11scope-manifest`
+script make zero PKCS #11 calls. The script only reads provider files. The
+observer never launches that script and never executes provider code.
 
 ## Newly allowed finite evidence
 
@@ -34,7 +33,7 @@ helper and never executes provider code.
 | Counter banks | In counter builds only (opt-in build flags; ordinary FULL, P0 and inventory captures never create them): per-endpoint cells holding entered/returned/error counts, plus per-(endpoint, return value) counts. Timestamp and latency builds add per-endpoint totals and maxima (latency adds 32 buckets), fed by one kernel-clock read per entry and return; the counts flavor reads no clock. No argument, pointer or user-memory read feeds any of them. | Aggregate counter maps only, kept for the capture; the key is endpoint and return value, never mechanism or identity. |
 
 The existing offline exception remains narrow: `p11scope inspect` and an
-explicit `p11scope-discover` inventory may display provider interface names
+explicit `p11scope-manifest` run may display provider interface names
 because they are discovery tools. Profile, metrics, trace lines, and terminal
 trace evidence never publish those bytes. Unknown, unterminated, or aliased
 bytes become only `other` or `unreadable`; even exact `PKCS 11` bytes are

@@ -611,7 +611,6 @@ dependencies = [
  "jsonschema",
  "libc",
  "object",
- "p11scope-discover",
  "p11scope-ebpf-common",
  "p11scope-file-functions",
  "p11scope-made-up-world",
@@ -640,24 +639,6 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-width",
-]
-
-[[package]]
-name = "p11scope-discover"
-version = "0.8.3"
-dependencies = [
- "cryptoki-sys",
- "libc",
- "libloading 0.9.0",
- "p11scope-manifest",
- "pkcs11-module",
- "scopekit-elf",
- "scopekit-heldfile",
- "scopekit-hostenv",
- "scopekit-identity",
- "scopekit-procfs",
- "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -216,11 +216,8 @@ exports. Other valid targets stay unknown and count-only; arbitrary memory is
 not established as an API table by its size or header alone. Naming does not
 grant mechanism, object or interface-selection semantics.
 
-The observer and `p11scope inspect` make zero PKCS #11 calls. The explicit
-offline `p11scope-discover` helper calls the available getter and enumeration
-exports and makes ten bounded `C_GetInterface` compatibility calls when that
-export is available (the fixed selector/version/flag matrix). These calls are
-separate from live target observation; the helper never calls `C_Initialize`.
+The observer, `p11scope inspect` and the explicit offline `p11scope-manifest`
+script make zero PKCS #11 calls. The script only reads the provider file.
 
 Interface-name discovery reads at most 64 bytes and never crosses the readable
 VMA containing the pointer. A name without an in-VMA NUL is unreadable. Text
@@ -592,15 +589,14 @@ tuning beyond these two points is unmeasured, not tuned-down.
 ### Attested semantic capture
 
 This is an explicit trust decision about the provider's function names and
-offsets. Use a helper that can load the exact provider: a 32-bit provider
-requires a 32-bit helper, and its loader/libc must be compatible. The observer
-remains x86-64. The release builds the helper for glibc and for musl; use the
-build that matches the provider's C library
+offsets. The `p11scope-manifest` script only reads the provider file; it runs
+nowhere near the provider's ABI or C library, so one script serves 32-bit and
+64-bit, glibc and musl providers alike. It ships in the packages and tarballs
 ([Install](install.md#install)).
 
 ```bash
-# Run as an ordinary user. This helper loads and executes provider code.
-p11scope-discover --module /opt/vendor/lib/pkcs11.so -o provider-manifest.json
+# Run as an ordinary user. This script only reads the file; it loads and runs nothing.
+p11scope-manifest /opt/vendor/lib/pkcs11.so -o provider-manifest.json
 ```
 
 Review the generated manifest against the provider you intend to observe.
@@ -644,10 +640,10 @@ says what the manifest holds and what the report says about it.
 
 ### Getter-only manifests (providers linked into a program)
 
-`p11scope-discover` loads its target with `dlopen`, so it cannot describe a
-program that has a PKCS#11 provider statically linked in and exports no
-PKCS#11 symbol. Without help, `profile --pid` on such a program finds no
-provider (`no provider files found, no functions watched`). A getter-only
+A program that has a PKCS#11 provider statically linked in and exports no
+PKCS#11 symbol, with no debug file naming them either, leaves the script
+with only the table getters. Without help, `profile --pid` on such a program
+finds no provider (`no provider files found, no functions watched`). A getter-only
 manifest names just the provider's table getters by file offset;
 the observer hooks each getter's return and reads the function table it
 hands out at run time, so nothing about the table is trusted from the
@@ -725,7 +721,7 @@ is withheld (`semantic_unverified_slots`) and nothing is decoded: no
 mechanisms, no arguments. `inventory --manifest` refuses a manifest that
 names getters: inventory never hooks one. The
 text coverage line still suggests `--manifest`; for a program
-`p11scope-discover` cannot load, that hint does not apply. See
+whose functions no file names, that hint does not apply. See
 [known limitations](known-limitations.md#getter-only-manifests-count-tables-read-at-run-time).
 
 ### Discovery timing and optional offline discovery
@@ -768,50 +764,20 @@ and `inventory` never stop anybody, and neither does `run --pause never`.
 Only a program that writes into a library file with probes in it waits until
 they are out ([KI-60](known-limitations.md#ki-60)); not with `run --pause never`.
 
-`p11scope-discover --module <provider.so> -o manifest.json` is that optional
-offline path. It executes provider code in its own unprivileged process; the
-normal manifest-free path does not execute provider code. `--module` is also
+`p11scope-manifest <provider.so> -o manifest.json` is that optional
+offline path. It only reads the provider file; like the
+normal manifest-free path, it executes no provider code. `--module` is also
 optional and only narrows the memory scan to named providers. A `--module`
 input that matched no mapped file is named in the report (text and JSON) as
 an unmatched `--module` input; the capture still exits 0, like `inspect`'s
 named skip — a path the observer cannot open may still match inside a
 container target, so a missing path is disclosure, not a usage error.
 See [When a named file is not the one in use](#when-a-named-file-is-not-the-one-in-use).
-`p11scope-discover --module` must be an absolute path — a relative path is
-refused rather than resolved against a surprising directory. Its `-o` file is
-published the way a profile report is: a private (0600) temporary file beside
-it, fsync, rename. An existing name that is not a regular file — a symbolic
-link (even a dangling one), FIFO, socket, device or directory — is refused
-and left as it was, and so is a world-writable directory without the sticky
-bit. Unlike the observer's `-o`, the helper runs as the unprivileged operator,
-so it resolves symbolic links on the way to the directory and accepts a
-group-writable one: the directory is the operator's choice. `p11scope-discover --help` prints its usage on stdout and
-exits 0.
-
-For providers you do not trust, `--isolation isolated` fences the helper
-before it loads the provider: the filesystem stays read-only except the
-`-o` directory, which must be an empty dedicated directory (a Landlock
-rule grants the whole subtree, so anything already there would be
-writable); the only exception is the target name itself, which may
-already exist as a single-link regular file (the rename-over case) — a
-hard link, symlink or directory there is refused. Without `-o` nothing
-is writable. IP networking, socket connect/bind, and
-exec/mount/ptrace/BPF/io_uring/file-metadata syscalls fail with `EACCES`,
-as do namespace creation (`unshare`, `setns`, `clone` with any
-`CLONE_NEW*` flag) and `AF_NETLINK` protocols other than route (0);
-`clone3` fails with `ENOSYS` so thread creation falls back to `clone`.
-The terminal-input-injection ioctls `TIOCSTI`/`TIOCLINUX` and the
-filesystem-mutation ioctl types fail too: btrfs (`0x94`, including subvolume,
-snapshot, `FICLONE`/`FIDEDUPERANGE`/`FICLONERANGE`), `f` (`0x66`:
-inode flags, verity, fscrypt), `X` (`0x58`: fsxattr), `v` (`0x76`:
-versions), f2fs (`0xf5`), ocfs2 (`0x6f`: reflink) and FAT (`0x72`:
-attributes). Reads in those types (such as `FS_IOC_GETFLAGS`) are
-denied along with the mutations. The fence needs Landlock ABI 5 or newer and an
-x86-64 helper; when either is unavailable the helper refuses before
-loading rather than running weaker. A provider that needs a denied access
-at discovery time fails plainly (a loader or getter error, or an
-acquisition error recorded on its surface). The default `trusted` profile
-keeps today's ambient behavior after the standard privilege drop.
+The script's `-o` file must not exist; `--force` replaces a file or link
+there through a temporary file beside it, never following the link.
+`p11scope-manifest --help` prints its usage on stdout and
+exits 0. There is no isolation flag: with nothing loaded or run, there is
+nothing to fence, and providers you do not trust are safe to list.
 
 The isolated profile is a damage-reduction fence, not a full sandbox.
 It protects the host from the provider, not the honesty of the manifest:
@@ -983,11 +949,11 @@ in the selected PID or cgroup. Virtual addresses never have to match.
 The default scan reads the target's mapped table; it does not call into the
 provider. File-data scans can miss tables held only in runtime allocation.
 An observed getter return can supply such a table; when that evidence is
-unavailable, use a manifest from `p11scope-discover` (see
+unavailable, use a manifest from `p11scope-manifest` (see
 [known limitations](known-limitations.md#runtime-built-function-tables-need-publication-evidence-or-a-manifest)).
-The optional helper reconstructs a table in its own unprivileged
-process and does not read or inject into the target. Its manifest is suitable
-only when that independently reconstructed table describes the same hash-pinned
+The optional script reads only the provider file
+and does not read or inject into the target. Its manifest is suitable
+only when the file's symbols describe the same hash-pinned
 provider. Anonymous or JIT-generated targets and process-specific tables remain
 outside this release's completeness guarantee. The kernel keys each accepted
 uprobe to the pinned inode and offset, and the BPF scope guard runs before any

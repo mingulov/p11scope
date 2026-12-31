@@ -231,7 +231,7 @@ Public live cgroup qualification remains a development gate.
   aggregate function counts, return values and latency; scanned slots without
   layout evidence are semantics-unverified and count-only. File-data scans
   can miss tables held
-  only in runtime allocation. A manifest built with `p11scope-discover`
+  only in runtime allocation. A manifest built with `p11scope-manifest`
   supplies explicit targets when discovery has no observed publication (see
   [known limitations](known-limitations.md#runtime-built-function-tables-need-publication-evidence-or-a-manifest)).
   Rows carry standard function names when a typed legacy return, an exact
@@ -263,8 +263,8 @@ Public live cgroup qualification remains a development gate.
 
   For semantic capture, follow the separate
   [attested workflow](usage.md#attested-semantic-capture). The optional
-  `p11scope-discover` helper executes provider code in its own unprivileged
-  process and must match the provider's ABI/libc. Passing `--manifest` is
+  `p11scope-manifest` script only reads provider files and never executes
+  provider code. Passing `--manifest` is
   explicit operator attestation of exact accepted function-name/offset claims;
   generating a file or matching its hash does not make that decision for you.
 
@@ -577,14 +577,13 @@ file once. If the kernel cannot answer, every path is hooked, the result is `PAR
 and says that a call may be counted at more than one of them, or be missing.
 
 Initial discovery and `p11scope inspect` scan provider tables already mapped in
-the target and make zero PKCS #11 calls. The explicit unprivileged
-`p11scope-discover` helper alone performs exactly ten bounded `C_GetInterface`
-compatibility queries when that export is available and never calls
-`C_Initialize`. For a command the observer owns, `p11scope run`
+the target and make zero PKCS #11 calls. The explicit offline
+`p11scope-manifest` script only reads provider files and makes zero PKCS #11
+calls. For a command the observer owns, `p11scope run`
 starts capture before releasing the child and loader/export hooks react to
 later loads. The
-optional unprivileged helper (`p11scope-discover`) can prepare a manifest
-offline while the same provider identity is available; a manifest cannot be
+optional offline script (`p11scope-manifest`) can prepare a manifest
+while the same provider identity is available; a manifest cannot be
 conjured after a missed capture to make that window complete.
 
 Provider identity is pinned by SHA-256 at attach and re-checked (`fstat`

@@ -1,7 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! Structural validation of `p11scope-manifest/6` documents, shared by
-//! `p11scope` (reader) and `p11scope-discover` (writer): the helper
+//! `p11scope` (reader) and `p11scope-manifest` (writer): the script
 //! refuses to write a manifest the observer would reject. Moved from
 //! `src/manifest_input.rs` unchanged; the observer re-exports it there.
 

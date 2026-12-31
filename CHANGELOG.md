@@ -24,7 +24,15 @@ versioned separately and are opaque, exact dispatch keys.
   of the places, it says that the file is not confirmed from a second source. A written place that
   cannot be watched, beside one that is, is named as such.
 - The manifest format is now `p11scope-manifest/6`. p11scope reads only this
-  one; make manifests again with `p11scope-discover` or the script.
+  one; make manifests again with the script.
+
+### Removed
+
+- The `p11scope-discover` program is gone. It loaded and ran the provider
+  library to find its functions. Make manifests with `p11scope-manifest`
+  instead: it only reads the provider file and never loads or runs it, so
+  you can list the functions of a library you do not trust or do not want
+  to run. It ships in the packages and tarballs as `p11scope-manifest`.
 
 ### Fixed
 

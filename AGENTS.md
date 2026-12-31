@@ -32,9 +32,9 @@ actually needs a crate.
 ## Code and build boundaries
 
 - `src/` owns userspace observation. `crates/ebpf/` is a separate kernel
-  workspace. `crates/ebpf-common/` defines shared data. Keep provider execution
-  in the separate `crates/discover/` helper and manifest contracts in
-  `crates/manifest/`. Preserve SPDX identifiers and license boundaries.
+  workspace. `crates/ebpf-common/` defines shared data. Manifests come from
+  `scripts/p11scope-manifest.py`, which only reads provider files, and manifest
+  contracts live in `crates/manifest/`. Preserve SPDX identifiers and license boundaries.
 - Use the compiler pinned in `.release-rust-version`, Rust 2024, Linux x86-64
   and the documented ia32 target support. Use `mise exec -- ./scripts/cargo.sh`
   for host Rust commands. Edit dependency inputs, never generated

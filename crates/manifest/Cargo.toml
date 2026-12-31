@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.101"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/mingulov/p11scope"
-description = "Probe-manifest schema shared by p11scope-discover and p11scope"
+description = "Probe-manifest schema shared by the p11scope-manifest script and p11scope"
 publish = false
 
 [features]

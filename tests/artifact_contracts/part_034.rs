@@ -565,7 +565,6 @@ fn license_legal_surface_checker_rejects_bad_fixtures() {
         &format!("{removed} is still tracked"),
         &format!("{removed} still exists on disk"),
         "notes.md names a pre-relicense text",
-        "crates/discover/Cargo.toml must declare exactly",
     ] {
         assert!(
             errors.iter().any(|line| line.contains(want)),

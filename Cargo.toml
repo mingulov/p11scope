@@ -78,7 +78,6 @@ scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", f
 scopekit-resultfile = { version = "0.0.0", path = "crates/shared/scopekit-resultfile", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }
-p11scope-discover = { version = "0.8.3", path = "crates/discover" }
 # Test-only parse facts for the v0.7.3 caller inventory (records lane):
 # real Rust parses replace the textual scans. No product dependency.
 # proc-macro2 names syn's spans (`span-locations` for line data).
@@ -94,7 +93,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/devtools/made-up-world", "crates/discover", "crates/file-functions", "crates/manifest", "crates/model", "crates/providers", "crates/unseen", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf", "crates/shared/scopekit-resultfile"]
+members = ["crates/devtools/made-up-world", "crates/file-functions", "crates/manifest", "crates/model", "crates/providers", "crates/unseen", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-process", "crates/shared/scopekit-elf", "crates/shared/scopekit-resultfile"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

@@ -22,7 +22,6 @@ fn every_gate_script_self_tests_its_own_validator() {
         "scripts/verify-inspect-doctor.sh",
         "scripts/verify-attach-e2e.sh",
         "scripts/verify-induced-gaps.sh",
-        "scripts/verify-discover-containers.sh",
         "scripts/verify-live-discovery-preflight.sh",
         "scripts/verify-capability-tier.sh",
     ] {
@@ -369,7 +368,6 @@ const LICENSE_MANIFESTS: &[(&str, &str)] = &[
         "crates/shared/scopekit-uprobe-multi/Cargo.toml",
         "GPL-3.0-or-later",
     ),
-    ("crates/discover/Cargo.toml", "GPL-3.0-or-later"),
     ("crates/ebpf-common/Cargo.toml", "GPL-2.0-or-later"),
     ("crates/ebpf/Cargo.toml", "GPL-2.0-only"),
     ("crates/manifest/Cargo.toml", "GPL-3.0-or-later"),

@@ -29,6 +29,12 @@ described below (Building from source).
 | `p11scope_0.8.3_amd64.deb` | System package for Debian/Ubuntu: observer plus glibc helper. |
 | `p11scope-0.8.3-1.x86_64.rpm` | System package for Fedora/RHEL: observer plus glibc helper. |
 
+From the next release on, the `p11scope-discover` helper is gone: manifests
+come from `p11scope-manifest`, which only reads the provider file and never
+loads or runs it. It ships in the packages and tarballs; run
+`p11scope-manifest <provider> -o manifest.json` where you used to run
+`p11scope-discover --module <provider> -o manifest.json`.
+
 For example, download the observer and `SHA256SUMS` into a private directory,
 then verify the archive before extraction:
 
@@ -251,26 +257,18 @@ RUSTFLAGS='-C target-feature=+crt-static' ./scripts/cargo.sh +1.101.0 build \
 sudo install -m 0755 target/x86_64-unknown-linux-musl/release/p11scope /usr/local/bin/
 ```
 
-**Optional helper (`p11scope-discover`).** Needed only for
-[attested semantic capture](usage.md#attested-semantic-capture). It loads
-the provider with `dlopen`, so it is dynamically linked and must match the
-provider's C library: build it on (or in a container of) a glibc system for
-glibc providers, and on a musl system such as Alpine for musl providers.
-The musl build needs `libgcc_s.so.1` at run time; on Alpine install it
-with `apk add libgcc`.
+**Optional manifest script (`p11scope-manifest`).** Needed only for
+[attested semantic capture](usage.md#attested-semantic-capture). It only
+reads the provider file, so one script serves every provider ABI and C
+library; it needs only Python 3 from the standard library.
 
 ```sh
-./scripts/cargo.sh +1.101.0 build --locked --release -p p11scope-discover
-sudo install -m 0755 target/release/p11scope-discover /usr/local/bin/
+sudo install -m 0755 scripts/p11scope-manifest.py /usr/local/bin/p11scope-manifest
 ```
 
-The helper runs as an unprivileged identity with capabilities cleared. An
-elevated invocation also clears supplementary groups before changing IDs;
-an ordinary invocation can retain the user's non-root groups. This is not a
-seccomp or Landlock sandbox: library
-constructors and discovery exports execute with the helper user's access.
-Use it only with provider code you trust to run as that user. The observer
-does not launch it automatically. Never give it capabilities or a set-id bit.
+The script runs as an unprivileged identity and loads nothing: it only reads
+the provider file, so it is safe to run on a library you do not trust. The
+observer does not launch it automatically.
 
 **Kernel and privileges.** Live capture requires a Multi-capable Linux x86-64
 host (normally 6.6+ or a working backport), BTF (`/sys/kernel/btf/vmlinux`) and
@@ -303,8 +301,8 @@ p11scope --version
 sudo p11scope doctor
 ```
 
-If you installed the optional helper, also run
-`p11scope-discover --version` as your normal user.
+If you installed the optional script, also run
+`p11scope-manifest --help` as your normal user.
 
 ## Building from source
 

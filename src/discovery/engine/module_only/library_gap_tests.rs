@@ -822,3 +822,38 @@ fn a_listed_file_that_turns_unreadable_keeps_its_row() {
             .any(|skip| skip.reason == crate::report_reasons::REWRITTEN_FILE_LEFT_REASON)
     );
 }
+
+/// The read at the start has nothing hooked yet, however many turns it takes,
+/// so nothing is read late.
+#[test]
+fn a_read_at_the_start_that_takes_turns_is_not_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("large.c");
+    std::fs::write(
+        &source,
+        "long f(void) { return 1; }\n\
+         struct version { unsigned char major, minor; };\n\
+         struct table { struct version version; void *entry[68]; };\n\
+         static struct table T = { {2, 40}, { (void*)f, (void*)f, (void*)f } };\n\
+         long filler[1 << 20] = { 1 };\n\
+         long C_GetFunctionList(void *p) { *(void**)p = (void*)&T; return 0; }\n",
+    )
+    .unwrap();
+    let so = dir.path().join("large.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&so)
+        .arg(&source)
+        .status()
+        .expect("run cc");
+    assert!(built.success());
+    crate::discovery::engine::learn::turn_time::set(std::time::Duration::ZERO);
+    let engine = module_only_capture(std::slice::from_ref(&so));
+    let read = engine
+        .learn
+        .run_modules()
+        .iter()
+        .any(|module| module.is_read_from_file());
+    assert!(read, "the table in the file");
+    assert_eq!(engine.learn.never_hooked(), &BTreeSet::new());
+}

@@ -11,11 +11,34 @@ use crate::discovery::identity::kernel_key::{KernelFile, are_apart};
 use crate::discovery::scan::{EarlyEnd, FileTableSearch};
 
 /// The time that the search takes from one tick, after a step at least.
-///
+#[cfg(not(test))]
+fn time_per_tick() -> std::time::Duration {
+    std::time::Duration::from_millis(20)
+}
+
 /// The tests of the stops count on a small file being read in one turn, also on
-/// a busy machine.
-const TIME_PER_TICK: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 5_000 } else { 20 });
+/// a busy machine; a test of the turns sets a shorter one.
+#[cfg(test)]
+fn time_per_tick() -> std::time::Duration {
+    turn_time::of_this_test()
+}
+
+#[cfg(test)]
+pub(in crate::discovery::engine) mod turn_time {
+    use std::{cell::Cell, time::Duration};
+
+    thread_local! {
+        static TIME: Cell<Duration> = const { Cell::new(Duration::from_secs(5)) };
+    }
+
+    pub(super) fn of_this_test() -> Duration {
+        TIME.get()
+    }
+
+    pub(in crate::discovery::engine) fn set(time: Duration) {
+        TIME.set(time);
+    }
+}
 
 /// A file that would have to be read again after a rest goes on for so many
 /// ticks before another one has its turn.
@@ -167,7 +190,7 @@ impl Engine {
     /// Goes on with one file. One that is not done gets behind the others, so
     /// that a large file holds up none of them.
     pub(in crate::discovery::engine) fn go_on_with_file_tables(&mut self) {
-        self.go_on_with_file_tables_for(TIME_PER_TICK);
+        self.go_on_with_file_tables_for(time_per_tick());
     }
 
     pub(in crate::discovery::engine) fn go_on_with_file_tables_for(
@@ -350,6 +373,13 @@ impl Engine {
             }
             while !self.learn.file_searches.is_empty() {
                 self.go_on_with_file_tables();
+                // Every turn marks what still waits as late; at the start
+                // no program runs beside unset hooks.
+                if !late {
+                    for waiting in &mut self.learn.file_searches {
+                        waiting.late = false;
+                    }
+                }
             }
         }
     }

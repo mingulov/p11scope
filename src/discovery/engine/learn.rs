@@ -8,6 +8,8 @@ use scopekit_identity::Stamp;
 
 mod file_learning;
 mod file_tables;
+#[cfg(test)]
+pub(in crate::discovery::engine) use file_tables::turn_time;
 mod harvest;
 mod learned_settlement;
 mod learned_stats;

@@ -59,11 +59,10 @@ impl Engine {
                 self.scheduler.note_retained_view_attempt(view_id.get());
             }
             let broad_admit = self.selection.broad_admit();
-            let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             // The scan takes this mark on entry (see the initial scan).
             let held_pid = self.view_table.views()[position].pid();
-            self.budget
-                .set_scan_view_held(self.member_stops.is_held(held_pid));
+            self.mark_scan_of(held_pid);
+            let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             let began = crate::attach::monotonic_ns();
             let (scan_result, counters) = Self::scan_retained_view(
                 &self.view_table.views()[position],
@@ -160,6 +159,9 @@ impl Engine {
                         let pid = self.view_table.views()[position].pid();
                         self.request_table_rescan(*view_id, pid);
                         deferred_pids.insert(pid);
+                    }
+                    if self.unseen.is_held(held_pid) {
+                        self.owned_watch.forget_moved_files(*view_id);
                     }
                     if !hollow_ending_scan && !cut {
                         self.tell_view_scanned(position, began);
@@ -865,11 +867,10 @@ impl Engine {
         // `ProvedEntry`s in a dropped-at-return scratch that builds no
         // entries and inserts no rows. Modules and completeness still
         // flow for the provider-freedom verdict below.
-        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan).
         let held_pid = view.pid();
-        self.budget
-            .set_scan_view_held(self.member_stops.is_held(held_pid));
+        self.mark_scan_of(held_pid);
+        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         let (scan_result, counters) = Self::scan_retained_view(
             &view,
             self.inputs.module_hints(),

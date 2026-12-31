@@ -116,6 +116,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     filing: Filing<'_>,
 ) -> Result<ScanProofResult> {
     let mount_parked_before = view.has_parked_mount_table();
+    let end_loses_nothing = budget.take_end_loses_nothing();
     let stop_before = budget.stopped_reason();
     let refusals_before = budget.refusal_counts();
     // A group already in its final exit when its scan starts can run no
@@ -187,6 +188,9 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     // enter — their leader carries no `PF_EXITING` — and stay loud
     // without waiting. The census itself is unchanged: a non-zombie
     // leader still proves nothing, the engine only waits for the zombie.
+    let is_its_end = |skip: &Skipped| {
+        skip_is_ending_refusal(skip) || end_loses_nothing && skip_names_an_exit(skip)
+    };
     let mut deferred_proven = false;
     let mut deferral_ran = false;
     if !ending_at_start {
@@ -194,7 +198,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
         let has_deferrable_skip = outcome
             .skipped()
             .iter()
-            .any(|skip| skip_is_ending_refusal(skip) || skip_is_mid_scan_exit_refusal(skip));
+            .any(|skip| is_its_end(skip) || skip_is_mid_scan_exit_refusal(skip));
         if (has_gone || has_deferrable_skip) && view.main_thread_is_leaving() {
             deferral_ran = true;
             let wait_start = crate::attach::monotonic_ns();
@@ -207,6 +211,14 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
             );
         }
     }
+    // A program that could use no file without hooks lost nothing by ending
+    // while it was read: all that the scan says about its end is excused.
+    let ended = ending_at_start
+        || deferred_proven
+        || end_loses_nothing
+            && !deferral_ran
+            && !outcome.skipped().is_empty()
+            && mid_scan_exit_proven(view, budget.effective_deadline_ns());
     let complete = outcome.unavailable_reason().is_none()
         && stop_before.is_none()
         && budget.stopped_reason().is_none()
@@ -237,8 +249,8 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     // Metrics (no exit taps, no call tally): the v0.7.2 rule exactly, a
     // proven `gone` is silent and an unproven one latches; no record.
     let rescans_off = budget.exit_rescans().is_off();
-    let gone_silenced = rescans_off && gone_proven;
-    let gone_held = gone && !rescans_off && {
+    let gone_silenced = gone_proven && (rescans_off || end_loses_nothing);
+    let gone_held = gone && !rescans_off && !gone_silenced && {
         let proven = gone_proven;
         budget.exit_rescans_mut().hold(
             crate::discovery::exit_rescan::ExitRescan::new(
@@ -274,12 +286,12 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
         // The mem-open record of a held `gone` is replaced by the
         // exit-rescan record: counted like any exit race here. A `gone`
         // the ledger refused keeps its record and its latch.
-        if gone_held && skipped.subject == mem_subject {
+        if (gone_held || gone_silenced && end_loses_nothing) && skipped.subject == mem_subject {
             counters.noise.note_skip(&skipped.subject, &skipped.reason);
             attribution::note(skipped);
             continue;
         }
-        if (ending_at_start || deferred_proven) && skip_is_ending_refusal(skipped) {
+        if ended && is_its_end(skipped) {
             held.push(skipped.clone());
             continue;
         }
@@ -328,7 +340,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
         pin_start,
         crate::attach::monotonic_ns(),
     );
-    let excuse = (ending_at_start || deferred_proven) && budget.stopped_reason() == stop_before;
+    let excuse = ended && budget.stopped_reason() == stop_before;
     if excuse {
         counters.ending_suppressed_skips += held.len() as u64;
     } else {
@@ -342,7 +354,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
     // excused below, so the two stay aligned one cause per wait gap).
     counters.pin_wait_causes.extend(pin_wait_causes);
     for skipped in pin_skips {
-        if excuse && skip_is_ending_refusal(&skipped) {
+        if excuse && is_its_end(&skipped) {
             counters.ending_suppressed_skips += 1;
             continue;
         }

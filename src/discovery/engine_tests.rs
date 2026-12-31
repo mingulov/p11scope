@@ -239,6 +239,8 @@ mod file_read_tables;
 
 #[path = "engine_tests/half_loaded_children.rs"]
 mod half_loaded_children;
+#[path = "engine_tests/held_end.rs"]
+mod held_end;
 #[path = "engine_tests/learned_allowance.rs"]
 mod learned_allowance;
 #[path = "engine_tests/settled_members.rs"]

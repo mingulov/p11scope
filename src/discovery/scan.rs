@@ -296,6 +296,7 @@ pub struct CaptureWorkBudget {
     /// Set by the engine scan funnels per scan (never by the scan itself);
     /// inspect/probe budgets never hold and keep the default.
     scan_view_held: bool,
+    end_loses_nothing: bool,
     /// Stall-detection sink for inventory pass collections: when set (by
     /// the collector constructors only), completed bounded steps bump it
     /// (`record_io`, per-member and per-shard completions). Engine, inspect

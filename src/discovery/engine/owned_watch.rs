@@ -123,6 +123,28 @@ impl OwnedWatchState {
         }
     }
 
+    /// The program of `view` was held at each file without hooks, so a file
+    /// that moved while it was read cost no call: no row waits for that.
+    pub(in crate::discovery::engine) fn forget_moved_files(&mut self, view: ProcessViewId) {
+        if let Some(rows) = self.owed_table_gap_rows.get_mut(&view) {
+            rows.retain(|waiting| waiting.row.reason != MAPPING_CHANGED_REASON);
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn wait_for_test(
+        &mut self,
+        view: ProcessViewId,
+        rows: Vec<Skipped>,
+    ) {
+        let rows = rows.into_iter().map(|row| WaitingRow {
+            row,
+            scanned_ns: None,
+            hooked: false,
+        });
+        (self.owed_table_gap_rows).insert(view, rows.collect());
+    }
+
     /// A tick began: retry counts stay only for retained views.
     pub(in crate::discovery::engine) fn prune_retries(&mut self, views: &[ProcessView]) {
         self.table_rescans.clear();

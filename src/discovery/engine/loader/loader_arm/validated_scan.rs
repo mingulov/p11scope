@@ -122,11 +122,10 @@ impl Engine {
         }
         let broad_admit = self.selection.broad_admit();
         let record_path = catchup_authority.is_none();
-        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan above).
         let held_pid = self.view_table.views()[position].pid();
-        self.budget
-            .set_scan_view_held(self.member_stops.is_held(held_pid));
+        self.mark_scan_of(held_pid);
+        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         let began = crate::attach::monotonic_ns();
         let (scan_result, scan_counters) = match mode {
             LoaderScanMode::Memory => Self::scan_retained_view(

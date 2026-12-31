@@ -20,8 +20,7 @@ pub(in crate::discovery::scan) const ZERO_READ_CAUSE: &str = "the read returned 
 /// target exited mid-snapshot, so the mapping vanished with its process.
 /// Keeps the `partial snapshot` prefix (and its byte counts) so the gap
 /// still truncates the scan it came from.
-pub(in crate::discovery::scan) const ZERO_READ_EXIT_CAUSE: &str =
-    "the process exited during the snapshot";
+pub(crate) const ZERO_READ_EXIT_CAUSE: &str = "the process exited during the snapshot";
 
 /// True when `/proc/<pid>/maps` reads empty right now, or the pid is
 /// gone: the TGID's mm reads gone. For a single-threaded target that means

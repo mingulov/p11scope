@@ -58,10 +58,9 @@ impl Engine {
         };
         let io_before = self.budget.attempted_io_bytes();
         let broad_admit = self.selection.broad_admit();
-        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan).
-        self.budget
-            .set_scan_view_held(self.member_stops.is_held(pid));
+        self.mark_scan_of(pid);
+        let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         let (scan_result, scan_counters) = Self::scan_retained_view(
             &view,
             self.inputs.module_hints(),

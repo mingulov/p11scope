@@ -298,10 +298,9 @@ impl Engine {
             // scan can no longer retain past the cap; shares file no
             // new row.
             let admits_before = self.handles.table().stats().admits;
-            let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             // The scan takes this mark on entry (see the initial scan).
-            self.budget
-                .set_scan_view_held(self.member_stops.is_held(pid));
+            self.mark_scan_of(pid);
+            let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
             scans_begun = true;
             let (scan_result, mut counters) = Self::scan_retained_view(
                 &view,
@@ -477,6 +476,9 @@ impl Engine {
                     ) {
                         self.request_table_rescan(view.id(), pid);
                         failed_refresh_pids.insert(pid);
+                    }
+                    if self.unseen.is_held(pid) {
+                        self.owned_watch.forget_moved_files(view.id());
                     }
                     self.note_scan_observed(view.id(), view.view_admission(), &modules);
                     if complete {

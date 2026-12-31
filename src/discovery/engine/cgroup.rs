@@ -213,6 +213,14 @@ impl Engine {
         }
     }
 
+    /// What the next scan is told about its process `pid`: whether it is
+    /// stopped now, and whether its end could lose anything.
+    pub(super) fn mark_scan_of(&mut self, pid: u32) {
+        let stopped = self.member_stops.is_held(pid);
+        self.budget.set_scan_view_held(stopped);
+        self.budget.set_end_loses_nothing(self.unseen.is_held(pid));
+    }
+
     /// The process of `view` was read when the view was taken.
     pub(super) fn tell_view_read(&mut self, view: &ProcessView) {
         tell_read(&mut self.unseen, view);

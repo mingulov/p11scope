@@ -226,6 +226,7 @@ impl CaptureWorkBudget {
             #[cfg(test)]
             file_facts_clock_ahead_ns: 0,
             scan_view_held: false,
+            end_loses_nothing: false,
             progress: None,
             user_stop: None,
         }
@@ -294,6 +295,18 @@ impl CaptureWorkBudget {
     /// mark never leaks into a later scan. Engine scan sites only.
     pub(crate) fn set_scan_view_held(&mut self, held: bool) {
         self.scan_view_held = held;
+    }
+
+    /// Whether the program of the next scan could use no file without hooks
+    /// for as long as it ran ([`p11scope_unseen::UnseenPrograms::is_held`]):
+    /// a scan that its end cuts short then missed nothing.
+    pub(crate) fn set_end_loses_nothing(&mut self, held: bool) {
+        self.end_loses_nothing = held;
+    }
+
+    /// Takes that mark for the scan now starting: each is for one scan.
+    pub(crate) fn take_end_loses_nothing(&mut self) -> bool {
+        std::mem::take(&mut self.end_loses_nothing)
     }
 
     /// Take the member-stop-held mark for the scan now starting,

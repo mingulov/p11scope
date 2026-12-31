@@ -100,8 +100,15 @@ pub(in crate::discovery::engine) const MID_SCAN_EXIT_RACE_DETAILS: [&str; 7] = [
 /// refusal whose detail names the target group's exit between two scan
 /// checks. Candidates only — the silence proof decides.
 pub(in crate::discovery::engine) fn skip_is_mid_scan_exit_refusal(skip: &Skipped) -> bool {
-    skip.reason.starts_with("memory scan refused: ")
-        && MID_SCAN_EXIT_RACE_DETAILS
+    skip.reason.starts_with("memory scan refused: ") && skip_names_an_exit(skip)
+}
+
+/// Whether a scan skip says, about the process or about one of its files,
+/// that the process ended while it was read. A candidate too.
+pub(in crate::discovery::engine) fn skip_names_an_exit(skip: &Skipped) -> bool {
+    skip.reason
+        .ends_with(crate::discovery::scan::ZERO_READ_EXIT_CAUSE)
+        || MID_SCAN_EXIT_RACE_DETAILS
             .iter()
             .any(|detail| skip.reason.contains(detail))
 }

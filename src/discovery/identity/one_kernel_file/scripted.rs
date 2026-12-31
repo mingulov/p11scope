@@ -85,3 +85,15 @@ pub(crate) fn let_object_go_by_for_test(
     entry.names.add(Name::of(entry));
     pinned.raw_to_id.insert(entry.raw.clone(), id);
 }
+
+/// Somebody changes the rights of the file at the next scripted failure.
+pub(in crate::discovery::identity) fn let_file_be_touched_at_failure_for_test(path: &Path) {
+    with_seen(|seen| seen.touched_at_failure = Some(path.into()));
+}
+
+pub(super) fn touch_for_test() {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(path) = with_seen(|seen| seen.touched_at_failure.take()) {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}

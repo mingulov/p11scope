@@ -118,6 +118,21 @@
         }
     }
 
+    /// The first question failed because one of them was changed. A hook on it would
+    /// prove nothing now, so the next question only looks at it.
+    #[test]
+    fn a_file_that_changed_between_two_questions_is_only_looked_at() {
+        let _clock = crate::clock::posed::pose();
+        let_kernel_say_for_test(ScriptedAnswer::OneFileAfterFailures(1));
+        let dir = tempfile::tempdir().unwrap();
+        let mut pinned = two_real_files(&dir, [overlay(102), overlay(104)]);
+        let_file_be_touched_at_failure_for_test(&dir.path().join("104.so"));
+        let (_, rows) = fold_same_kernel_files(&mut pinned);
+        assert_eq!(kernel_questions_for_test(), 2);
+        assert!(rows.is_empty(), "{rows:?}");
+        assert_eq!(pinned.pinned().count(), 1);
+    }
+
     /// Two files had no answer a moment ago. A third one that comes now is asked
     /// about: its identity is given out in this pass and stays.
     #[test]

@@ -296,7 +296,13 @@ pub(super) fn first_of_each(
         answer
     }) {
         return match answer {
-            ScriptedAnswer::OneFileAfterFailures(1..) => Err(NoAnswer::short("scripted")),
+            ScriptedAnswer::OneFileAfterFailures(1..) => {
+                touch_for_test();
+                Err(NoAnswer::short("scripted"))
+            }
+            ScriptedAnswer::OneFileAfterFailures(0) if !stand() => {
+                Err(NoAnswer::short("one of them changed just now"))
+            }
             ScriptedAnswer::Apart => Ok((0..files.len()).collect()),
             ScriptedAnswer::Unavailable(unknown) if unknown == sha256 => {
                 Err(NoAnswer::for_good("scripted"))

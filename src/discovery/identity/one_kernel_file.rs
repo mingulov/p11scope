@@ -625,6 +625,9 @@ struct Seen {
     /// How often a script was asked.
     #[cfg(test)]
     questions: usize,
+    /// Somebody changes this file at the next scripted failure.
+    #[cfg(test)]
+    touched_at_failure: Option<std::path::PathBuf>,
 }
 
 /// From now on files that may be one stay apart, and a row says so.

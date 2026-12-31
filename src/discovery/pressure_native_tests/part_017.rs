@@ -341,8 +341,8 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     const WHAT: &str = "closed-additions";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    let (mut engine, mut session) =
-        start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
+    // The late one is not named: a named file gets its hooks at the start.
+    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone()], WHAT);
     let program = LateLoader::spawn(&fixtures, WHAT);
     let deadline = Instant::now() + SETTLE_DEADLINE;
     let view = loop {
@@ -561,7 +561,8 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     const WHAT: &str = "exec-storm";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
+    // The late one is not named: a named file gets its hooks at the start.
+    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone()], WHAT);
     let storm = Storm::start(fixtures.dir.path());
     let program = LateLoader::spawn(&fixtures, WHAT);
     let started = Instant::now();

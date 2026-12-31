@@ -69,7 +69,8 @@ receipt_prepare_root() {
     RECEIPT_ROOT_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT") || return 1
 }
 
-receipt_digest() { "$T4_TOOL_sha256sum" "$1" | awk '{print $1}'; }
+# A file that cannot be read is an error, never an empty value that equals another empty one.
+receipt_digest() { rd_line=$("$T4_TOOL_sha256sum" "$1") || return 1; printf '%s\n' "${rd_line%% *}"; }
 receipt_snapshot() {
     case $1 in initial|final) ;; *) return 1 ;; esac
     t4_snapshot=$RECEIPT_ROOT/artifacts/source.$1
@@ -695,6 +696,7 @@ receipt_receipt_run() {
     RECEIPT_ARTIFACTS_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/artifacts")
     RECEIPT_WORK_ID=$(stat -Lc %d:%i "$RECEIPT_ROOT/work")
     RECEIPT_HEAD= RECEIPT_TREE= RECEIPT_DRIVER_HASH= RECEIPT_CHECKER_HASH= RECEIPT_SPLITSOURCES_HASH=
+    RECEIPT_REPORT_REASONS_HASH= RECEIPT_REASONS_JSON_HASH=
     RECEIPT_CHILD_FACTS_ID= RECEIPT_CHILD_FACTS_HASH= RECEIPT_TOOLS=
     RECEIPT_PREPARED_ADMITTED=0
     RECEIPT_PREPARED_PREFIX=$RECEIPT_ROOT/artifacts/release.prepared
@@ -720,7 +722,12 @@ receipt_receipt_run() {
         t4_found=$(command -v "$t4_tool") || exit 77
         receipt_pin_tool "$t4_found" "T4_TOOL_$t4_tool" || exit 77
     done
-    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh); RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py); RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py); RECEIPT_REPORT_REASONS_HASH=$(receipt_digest scripts/lib/report_reasons.py); RECEIPT_REASONS_JSON_HASH=$(receipt_digest docs/schema/reasons-v3.json)
+    # A missing file is refused below, after the refusals that must name their own reason.
+    RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh) || :
+    RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py) || :
+    RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py) || :
+    RECEIPT_REPORT_REASONS_HASH=$(receipt_digest scripts/lib/report_reasons.py) || :
+    RECEIPT_REASONS_JSON_HASH=$(receipt_digest docs/schema/reasons-v3.json) || :
     receipt_fact started_utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     receipt_fact argv "$P11SCOPE_RECEIPT_CALLER_ARGV0 $1"; receipt_fact cwd "$(pwd -P)"
     receipt_fact capture_mode "$RELEASE_CAPTURE_MODE"
@@ -744,6 +751,11 @@ receipt_receipt_run() {
         eval "t4_value=\${$t4_var-}"
         [ -z "$t4_value" ] || { echo "refusing inherited $t4_var" >&2; exit 77; }
         receipt_fact "inherited_$t4_var" ""
+    done
+    for t4_value in "scripts/build-release.sh=$RECEIPT_DRIVER_HASH" "scripts/check-capture-evidence.py=$RECEIPT_CHECKER_HASH" \
+        "scripts/lib/splitsources.py=$RECEIPT_SPLITSOURCES_HASH" "scripts/lib/report_reasons.py=$RECEIPT_REPORT_REASONS_HASH" \
+        "docs/schema/reasons-v3.json=$RECEIPT_REASONS_JSON_HASH"; do
+        [ -n "${t4_value#*=}" ] || { echo "cannot read ${t4_value%%=*}" >&2; exit 77; }
     done
     t4_found=$(RUSTUP_AUTO_INSTALL=0 "$T4_TOOL_rustup" which --toolchain "$(cat .release-rust-version)" cargo) || exit 77
     receipt_pin_tool "$t4_found" T4_TOOLCHAIN_CARGO || exit 77

@@ -42,9 +42,11 @@ done
 PATH=$P11SCOPE_RECEIPT_SEALED_BIN
 T4_TOOLCHAIN_CARGO=$P11SCOPE_PREPARED_STABLE_CARGO
 T4_TOOLCHAIN_RUSTC=$P11SCOPE_PREPARED_STABLE_RUSTC
-RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh)
-RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py)
-RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py)
+RECEIPT_DRIVER_HASH=$(receipt_digest scripts/build-release.sh) || exit 77
+RECEIPT_CHECKER_HASH=$(receipt_digest scripts/check-capture-evidence.py) || exit 77
+RECEIPT_SPLITSOURCES_HASH=$(receipt_digest scripts/lib/splitsources.py) || exit 77
+RECEIPT_REPORT_REASONS_HASH=$(receipt_digest scripts/lib/report_reasons.py) || exit 77
+RECEIPT_REASONS_JSON_HASH=$(receipt_digest docs/schema/reasons-v3.json) || exit 77
 exec 8< "$ROOT/artifacts/child.facts"
 RECEIPT_CHILD_FACTS_ID=$(stat -Lc %d:%i /proc/$$/fd/8)
 RECEIPT_CHILD_FACTS_HASH=$(receipt_digest /proc/$$/fd/8)

@@ -80,8 +80,10 @@ class ReleaseSealFixture:
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
         # Import closure of the staged checker, hashed by the finalize receipts.
         (self.repo / "scripts/lib").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "scripts/lib/splitsources.py",
-                     self.repo / "scripts/lib/splitsources.py")
+        (self.repo / "docs/schema").mkdir(parents=True, exist_ok=True)
+        for name in ("scripts/lib/splitsources.py", "scripts/lib/report_reasons.py",
+                     "docs/schema/reasons-v3.json"):
+            shutil.copy2(ROOT / name, self.repo / name)
         (self.repo / "scripts/fixtures").mkdir()
         shutil.copy2(ROOT / "scripts/fixtures/hammer.c", self.repo / "scripts/fixtures/hammer.c")
         shutil.copy2(ROOT / ".release-rust-version", self.repo / ".release-rust-version")

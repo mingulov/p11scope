@@ -145,7 +145,7 @@ class PreparedReleaseDriverTests(unittest.TestCase):
 
     def test_early_release_refusals_do_not_require_new_helper_files(self):
         for scenario in (*SEAL["BUILD_INPUT_VARIABLES"], *NEW_BUILD_CONTEXT,
-                         "cargo-config", "missing-home", "forged", "tab-root"):
+                         "cargo-config", "missing-home", "missing-file", "forged", "tab-root"):
             with self.subTest(scenario=scenario):
                 fixture = self.fixture("early-" + scenario)
                 for path in fixture.repo.iterdir():
@@ -172,6 +172,8 @@ class PreparedReleaseDriverTests(unittest.TestCase):
                 elif scenario == "missing-home":
                     extra["HOME"] = ""
                     expected = "cannot evaluate the effective cargo home"
+                elif scenario == "missing-file":
+                    expected = "cannot read scripts/lib/splitsources.py"
                 elif scenario == "forged":
                     extra["P11SCOPE_RECEIPT_SEALED"] = "1"
                     expected = "unsealed or forged"

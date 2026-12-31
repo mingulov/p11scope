@@ -374,14 +374,13 @@ class PackageReleaseTests(unittest.TestCase):
         self.package()
         deb = self.output / "p11scope_0.1.0_amd64.deb"
         rpm = self.output / "p11scope-0.1.0-1.x86_64.rpm"
-        # The package needs glibc 2.34: apt must refuse
-        # older systems at install time instead of failing at runtime.
+        # The observer is static; only the manifest script needs something.
         fields = subprocess.run(
             ["dpkg-deb", "-f", str(deb), "Package", "Version", "Depends", "Installed-Size"],
             check=True, capture_output=True, text=True, timeout=30).stdout
         self.assertIn("Package: p11scope\n", fields)
         self.assertIn("Version: 0.1.0\n", fields)
-        self.assertIn("Depends: libc6 (>= 2.34), python3\n", fields)
+        self.assertIn("Depends: python3\n", fields)
         # Installed-Size is the installed payload in KiB, rounded up,
         # recomputed here from the extracted bytes, not the formula.
         payload = self.base / "deb-payload"
@@ -801,7 +800,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
             self.package()
         self.assertEqual(sentinel.read_text(), "keep")
 
-    def test_system_package_docs_state_tested_distros_and_glibc_floor(self):
+    def test_system_package_docs_state_tested_distros(self):
         install = (ROOT / "docs/install.md").read_text()
         self.assertIn("### System packages (DEB/RPM)", install)
         section = install.split("### System packages (DEB/RPM)", 1)[1].split("\n### ", 1)[0]
@@ -810,7 +809,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
         installing = usage.split("## Installing system packages", 1)[1].split("\n## ", 1)[0]
         for name, text in (("docs/install.md", section), ("docs/usage.md", installing)):
             with self.subTest(doc=name):
-                for marker in ("Ubuntu 26.04", "Fedora 44", "glibc 2.34"):
+                for marker in ("Ubuntu 26.04", "Fedora 44"):
                     self.assertIn(marker, text)
 
 

@@ -554,7 +554,7 @@ def build_deb(staging: Path, observer: bytes, script: bytes, docs,
     ) // 1024
     control = (f"Package: p11scope\nVersion: {version}\nSection: utils\n"
                f"Priority: optional\nArchitecture: amd64\n"
-               f"Depends: libc6 (>= 2.34), python3\nInstalled-Size: {installed_kib}\n"
+               f"Depends: python3\nInstalled-Size: {installed_kib}\n"
                f"Maintainer: {SYSTEM_PACKAGE_MAINTAINER}\n"
                f"Description: {description}\n")
     files["DEBIAN/control"] = (control.encode(), 0o644)

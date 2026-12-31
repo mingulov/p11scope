@@ -171,8 +171,9 @@ installs the same static observer plus the glibc discovery helper to
 `/usr/bin`, with licenses and provenance under `/usr/share/doc/p11scope`,
 and carries no file capabilities, set-id bits, services or maintainer
 scripts. Installs are tested on Ubuntu 26.04 (DEB) and Fedora 44 (RPM).
-The bundled helper needs glibc 2.34 or newer, so it does not run on older
-distributions. Every release file carries a GitHub build-provenance attestation;
+The helper in the 0.8.3 packages needs glibc 2.34 or newer. The packages of the
+next release carry the `p11scope-manifest` script instead: it needs Python 3.6
+or newer, and nothing in them needs a particular C library. Every release file carries a GitHub build-provenance attestation;
 [Install](install.md#install) has the full bundle table. Download the
 package and `SHA256SUMS`, verify both, then install the file:
 

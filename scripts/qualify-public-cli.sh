@@ -764,7 +764,9 @@ one_file_identity_cell() {
     result "$cell" 1 'guest-only: no mounts changed on hosts; the guest legs prove it'
     return 0
   fi
-  if ! command -v mkfs.btrfs >/dev/null 2>&1; then
+  # Some kernels, as those of Rocky, are built without btrfs.
+  if ! command -v mkfs.btrfs >/dev/null 2>&1 \
+    || { ! grep -qw btrfs /proc/filesystems && ! modprobe btrfs 2>/dev/null; }; then
     result "$cell" 1 'no btrfs in this guest: the cell needs its btrfs shape; the mainline legs prove every shape'
     return 0
   fi

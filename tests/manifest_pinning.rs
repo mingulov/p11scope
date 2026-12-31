@@ -4,7 +4,6 @@ use p11scope::discovery::refresh_queue::RetirementProof;
 use p11scope::discovery::scan::{CaptureWorkBudget, ScanLimits};
 use p11scope::manifest_input::{MAX_MANIFEST_BYTES, read_manifest};
 use p11scope::process::{MountNamespaceId, ProcessView, ProcessViewId};
-use p11scope_discover::discover::discover as discover_provider;
 use p11scope_manifest::identity::{IdentityKind, ObjectIdentity};
 use p11scope_manifest::manifest::*;
 use std::os::unix::fs::MetadataExt as _;

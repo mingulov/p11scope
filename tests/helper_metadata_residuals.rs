@@ -5,27 +5,28 @@ use p11scope::manifest_input::validate_structure;
 use p11scope::plan::{
     AdmissionPolicy, AdmissionScope, AttachPlan, build_from_sources_for_policy_scoped,
 };
-use p11scope_discover::discover::discover;
 use p11scope_manifest::manifest::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn provider(name: &str, defines: &[&str]) -> PathBuf {
-    let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("metadata-{name}-{}", std::process::id()));
+/// The metadata fixture, built once: its file gives the manifest's object
+/// identity and real function starts. The surfaces below are built by hand
+/// in the shapes a runtime walk used to produce, so the plan and the
+/// validator are tested without loading the provider.
+fn provider() -> PathBuf {
+    let directory =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("metadata-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("provider.so");
     assert!(
         Command::new("gcc")
             .arg(format!("-m{}", usize::BITS))
-            .arg("-DMETA_RECLAIM_GUARDS=1")
             .args(["-shared", "-fPIC", "-o"])
             .arg(&path)
             .arg(
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures/discover/metadata_provider.c")
             )
-            .args(defines)
             .status()
             .unwrap()
             .success()
@@ -43,20 +44,83 @@ fn build_from_sources(manifest: Manifest, pins: &PinnedObjects) -> AttachPlan {
     )
 }
 
+/// A manifest for `provider` whose first surface is the metadata shape:
+/// canonical names, ordinals 0 and 43 resolved to real function starts,
+/// every other word NULL. `words` shortens the surface, like a table
+/// whose tail could not be read.
+fn metadata_manifest(
+    provider: &Path,
+    version: Option<Version>,
+    walk: WalkOutcome,
+    words: usize,
+) -> Manifest {
+    let file = scopekit_heldfile::open_object(provider).unwrap();
+    let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
+    let starts = &inspected.function_starts;
+    assert!(
+        starts.len() >= 2,
+        "the fixture must offer two function starts"
+    );
+    let provenance = {
+        let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
+        ProvenanceObject {
+            path: provider.display().to_string(),
+            device_major: key.device_major,
+            device_minor: key.device_minor,
+            inode: key.inode,
+            identity: inspected.identity.clone(),
+        }
+    };
+    let functions = (0..words)
+        .map(|ordinal| {
+            let name = pkcs11_module::function_name(ordinal)
+                .expect("canonical metadata ordinal")
+                .to_owned();
+            let resolution = match ordinal {
+                0 => Resolution::Resolved {
+                    object: 0,
+                    file_offset: starts[0],
+                },
+                43 => Resolution::Resolved {
+                    object: 0,
+                    file_offset: starts[1],
+                },
+                _ => Resolution::NullPointer,
+            };
+            FunctionRecord { name, resolution }
+        })
+        .collect();
+    Manifest {
+        schema: SCHEMA.to_string(),
+        module_path: provider.display().to_string(),
+        objects: vec![ObjectRecord {
+            id: 0,
+            path: provider.display().to_string(),
+            identity: inspected.identity,
+        }],
+        provenance_objects: vec![provenance],
+        interface_list: Acquisition::Absent,
+        surfaces: vec![SurfaceRecord {
+            source: SurfaceSource::LegacyFunctionList,
+            acquisition: Acquisition::Ok,
+            version,
+            walk,
+            functions,
+        }],
+        vendor_interfaces: vec![],
+        alias_groups: vec![],
+        selection_evidence: SelectionEvidence::default(),
+        getters: vec![],
+    }
+}
+
 #[test]
 fn historical_canonical_full_prefixes_remain_useful_without_claiming_a_complete_walk() {
+    let provider = provider();
     for (major, minor) in [(2, 0), (2, 40), (3, 2), (4, 19)] {
-        let major_define = format!("-DMETA_MAJOR={major}");
-        let minor_define = format!("-DMETA_MINOR={minor}");
-        let provider = provider(
-            &format!("old-{major}-{minor}"),
-            &[&major_define, &minor_define],
-        );
-        let complete = discover(&provider).unwrap();
+        let version = Some(Version { major, minor });
         for (words, expected_slots) in [(0, 0), (1, 1), (3, 1), (67, 2)] {
-            let mut manifest = complete.clone();
-            manifest.surfaces[0].walk = WalkOutcome::Full;
-            manifest.surfaces[0].functions.truncate(words);
+            let manifest = metadata_manifest(&provider, version, WalkOutcome::Full, words);
             let problems = validate_structure(&manifest);
             assert!(problems.is_empty(), "{major}.{minor}/{words}: {problems:?}");
             let pins = pin_manifest_objects(&manifest).unwrap();
@@ -76,12 +140,41 @@ fn historical_canonical_full_prefixes_remain_useful_without_claiming_a_complete_
 }
 
 fn assert_header_recovery(interface: usize) {
-    let interface_define = format!("-DMETA_INTERFACE={interface}");
-    let provider = provider(
-        &format!("unreadable-header-{interface}"),
-        &["-DMETA_HEADER_UNREADABLE=1", &interface_define],
-    );
-    let manifest = discover(&provider).unwrap();
+    let provider = provider();
+    let unreadable = WalkOutcome::Unreadable {
+        detail: "the version header cannot be read".into(),
+    };
+    let mut manifest = metadata_manifest(&provider, None, unreadable, 68);
+    if interface == 1 {
+        manifest.interface_list = Acquisition::Ok;
+        manifest.surfaces[0] = SurfaceRecord {
+            source: SurfaceSource::LegacyFunctionList,
+            acquisition: Acquisition::Absent,
+            version: None,
+            walk: WalkOutcome::NotWalked,
+            functions: vec![],
+        };
+        manifest.surfaces.push(SurfaceRecord {
+            source: SurfaceSource::Interface {
+                index: 0,
+                raw_name_hex: Some("504b4353203131".into()),
+                name_lossy: Some("PKCS 11".into()),
+                name_error: None,
+                flags: 0,
+                classification: InterfaceClassification::ExactStandard,
+            },
+            acquisition: Acquisition::Ok,
+            version: None,
+            walk: WalkOutcome::Unreadable {
+                detail: "the version header cannot be read".into(),
+            },
+            functions: metadata_manifest(&provider, None, WalkOutcome::Full, 68)
+                .surfaces
+                .pop()
+                .unwrap()
+                .functions,
+        });
+    }
     let surface = &manifest.surfaces[interface];
     assert_eq!(surface.version, None);
     assert!(matches!(&surface.walk, WalkOutcome::Unreadable { detail } if !detail.is_empty()));
@@ -130,8 +223,13 @@ fn unreadable_interface_header_preserves_all_readable_function_words_and_s1() {
 
 #[test]
 fn reported_zero_version_stays_distinct_from_the_public_unknown_placeholder() {
-    let provider = provider("reported-zero", &["-DMETA_MAJOR=0", "-DMETA_MINOR=0"]);
-    let manifest = discover(&provider).unwrap();
+    let provider = provider();
+    let manifest = metadata_manifest(
+        &provider,
+        Some(Version { major: 0, minor: 0 }),
+        WalkOutcome::Full,
+        68,
+    );
     assert_eq!(
         manifest.surfaces[0].version,
         Some(Version { major: 0, minor: 0 })
@@ -146,15 +244,11 @@ fn reported_zero_version_stays_distinct_from_the_public_unknown_placeholder() {
 
 #[test]
 fn imported_missing_version_is_explicit_without_changing_function_authority() {
-    let provider = provider("imported-missing-version", &[]);
-    let complete = discover(&provider).unwrap();
+    let provider = provider();
     for walk in [WalkOutcome::Full, WalkOutcome::KnownPrefix] {
         for words in [67, 68] {
             for version in [None, Some(Version { major: 0, minor: 0 })] {
-                let mut manifest = complete.clone();
-                manifest.surfaces[0].version = version;
-                manifest.surfaces[0].walk = walk.clone();
-                manifest.surfaces[0].functions.truncate(words);
+                let manifest = metadata_manifest(&provider, version, walk.clone(), words);
                 assert!(validate_structure(&manifest).is_empty());
                 let pins = pin_manifest_objects(&manifest).unwrap();
                 let plan = build_from_sources(manifest, &pins);
@@ -180,14 +274,22 @@ fn imported_missing_version_is_explicit_without_changing_function_authority() {
 
 #[test]
 fn unreadable_header_and_missing_word_controls_keep_only_observed_rows() {
-    for (name, defines, observed) in [
-        ("healthy", vec![], 68),
-        ("missing-last", vec!["-DMETA_WORDS=67"], 67),
-        ("no-readable-words", vec!["-DMETA_HEADER_UNREADABLE=2"], 0),
+    let provider = provider();
+    for (name, words) in [
+        ("healthy", 68),
+        ("missing-last", 67),
+        ("no-readable-words", 0),
     ] {
-        let provider = provider(name, &defines);
-        let manifest = discover(&provider).unwrap();
-        assert_eq!(manifest.surfaces[0].functions.len(), observed, "{name}");
+        let walk = if words == 68 {
+            WalkOutcome::Full
+        } else {
+            WalkOutcome::Unreadable {
+                detail: format!("only {words} words readable"),
+            }
+        };
+        let manifest =
+            metadata_manifest(&provider, Some(Version { major: 2, minor: 0 }), walk, words);
+        assert_eq!(manifest.surfaces[0].functions.len(), words, "{name}");
         assert!(validate_structure(&manifest).is_empty(), "{name}");
     }
 }

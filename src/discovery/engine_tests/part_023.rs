@@ -403,7 +403,7 @@ pub(crate) struct DiscoveryLifecycleFixture {
     pidfd: std::os::fd::OwnedFd,
 }
 
-// An explicit ignored entrypoint keeps the offline helper in a fresh exec image
+// An explicit ignored entrypoint keeps the provider walk in a fresh exec image
 // even when only `cargo test --lib` was built. It is not a separate passing test.
 #[test]
 #[ignore = "private manifest helper; invoked by DiscoveryLifecycleFixture"]
@@ -412,8 +412,8 @@ fn lifecycle_manifest_helper_entrypoint() {
         .expect("the fixture supplies its owned provider");
     let output = std::env::var_os("P11SCOPE_TEST_DISCOVERY_MANIFEST")
         .expect("the fixture supplies its manifest output");
-    let manifest = p11scope_discover::discover::discover(Path::new(&provider))
-        .expect("the real offline helper acquires the fixture's table");
+    let manifest = crate::test_support::runtime_manifest::legacy_manifest(Path::new(&provider))
+        .expect("the test's own walk acquires the fixture's table");
     std::fs::write(output, serde_json::to_vec(&manifest).unwrap()).unwrap();
 }
 

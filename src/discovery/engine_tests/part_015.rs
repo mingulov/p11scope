@@ -24,10 +24,10 @@
 /// A holder loops dlopen/dlclose over the fixture after the session
 /// starts: its EXEC lands in scope, so admission plans slots for it
 /// and the session watches the file before the short-lived children
-/// map it. The fixture builds its tables at run time, so a manifest
-/// prepared by the discover helper (its own process, never this
-/// observer) resolves them; without it the scan skips the provider
-/// and no slot — hence no watch — ever exists. Children
+/// map it. The fixture builds its tables at run time, so the test
+/// walks them itself and prepares a manifest from them (in the test
+/// process, never in the observer under test); without it the scan
+/// skips the provider and no slot — hence no watch — ever exists. Children
 /// spawn after the watch gate and die before the next tick, so they
 /// are deterministically unmatched (never enumerated alive, never
 /// admitted). No ticks run inside the spawn window, so the session's
@@ -221,13 +221,8 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
     // W8B-66: inside a virtme-ng guest the fixtures live on guest
     // tmpfs (/tmp is guest-local there), never under a host TMPDIR
     // naming the shared 9p tree, whose remapped ownership and device
-    // identity the observer's checks rightly refuse.
-    //
-    // The discover helper drops to an unprivileged identity before
-    // opening --module, so the fixture dir must sit under a
-    // world-searchable base: the campaign TMPDIR is 0700 root, which
-    // the dropped helper cannot traverse. /var/tmp is FHS disk-backed
-    // 1777 on every campaign host.
+    // identity the observer's checks rightly refuse. /var/tmp is FHS
+    // disk-backed 1777 on every campaign host.
     let dir = if running_in_virtme_guest() {
         tempfile::Builder::new()
             .prefix("exit-mappings-live-")
@@ -239,21 +234,6 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             .tempdir_in("/var/tmp")
             .expect("FHS /var/tmp must accept the fixture dir")
     };
-    // The discover helper drops privileges before executing provider
-    // code and writing -o, so its output dir must stay writable to
-    // the dropped user; the sticky bit keeps the helper's own
-    // safe-output check green. Test-local only; removed with the dir.
-    std::fs::set_permissions(
-        dir.path(),
-        std::os::unix::fs::PermissionsExt::from_mode(0o1777),
-    )
-    .expect("fixture dir must accept the helper output");
-    let (drop_uid, drop_gid) = helper_drop_target();
-    assert!(
-        helper_can_traverse_as(dir.path(), drop_uid, drop_gid),
-        "{WHAT}: fixture dir {} is not traversable by the discover helper identity {drop_uid}:{drop_gid}",
-        dir.path().display()
-    );
     let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provider = dir.path().join("provider.so");
     gcc_fixture(
@@ -277,51 +257,15 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
     let holder = dir.path().join("holder");
     gcc_fixture(&holder, &["-ldl"], &live.join("holder.c"), WHAT);
     // The fixture builds its function tables at run time, outside the
-    // memory scan's reach, so the designed manifest flow prepares
-    // them: the helper executes provider code in its own process
-    // (never in this observer). `P11SCOPE_DISCOVER_BIN` names it
-    // explicitly (the privileged-inputs layout stages it under bin/,
-    // not beside lib-tests); otherwise the lane builds the helper
-    // beside this test binary.
-    let discover = {
-        if let Ok(path) = std::env::var("P11SCOPE_DISCOVER_BIN") {
-            let explicit = std::path::PathBuf::from(&path);
-            assert!(
-                explicit.is_file(),
-                "{WHAT}: P11SCOPE_DISCOVER_BIN={path} is missing"
-            );
-            explicit
-        } else {
-            let deps = std::env::current_exe().expect("test binary path");
-            let sibling = deps.parent().expect("deps dir").join("p11scope-discover");
-            let cargo = deps
-                .parent()
-                .expect("deps dir")
-                .parent()
-                .expect("profile dir")
-                .join("p11scope-discover");
-            [sibling, cargo]
-                .into_iter()
-                .find(|candidate| candidate.is_file())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{WHAT}: no discover helper: set P11SCOPE_DISCOVER_BIN or build it beside this test binary (`cargo build -p p11scope-discover`)"
-                    )
-                })
-        }
-    };
+    // memory scan's reach, so the test walks them itself: the walker
+    // opens the owned fixture in this process and closes it again, and
+    // the manifest it writes resolves them. Without it the scan skips
+    // the provider and no slot — hence no watch — ever exists.
     let manifest_path = dir.path().join("manifest.json");
-    let status = Command::new(&discover)
-        .arg("--module")
-        .arg(&provider)
-        .arg("-o")
-        .arg(&manifest_path)
-        .status()
-        .unwrap_or_else(|error| panic!("{WHAT}: discover helper failed to spawn: {error}"));
-    assert!(
-        status.success() && manifest_path.is_file(),
-        "{WHAT}: discover helper exited {status}"
-    );
+    let walked = crate::test_support::runtime_manifest::legacy_manifest(&provider)
+        .unwrap_or_else(|error| panic!("{WHAT}: fixture walk failed: {error}"));
+    std::fs::write(&manifest_path, serde_json::to_vec(&walked).unwrap())
+        .unwrap_or_else(|error| panic!("{WHAT}: manifest write failed: {error}"));
     let fixtures = LiveFixtures {
         provider,
         manifest: manifest_path,

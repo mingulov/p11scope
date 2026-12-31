@@ -35,8 +35,8 @@ fn symlink_is_pinned_and_non_executable_offsets_are_refused() {
     let pinned = p11scope::discovery::identity::pin_manifest_objects(&symlink_manifest).unwrap();
     // Note the shape: `objects[0].path` is the symlink the operator named, while
     // `provenance_objects[0].path` is what a mapping of it shows — the two pathnames
-    // in one manifest that `p11scope-discover` produces for any provider named
-    // through a symlink. A pin is filed under the *object's* path and keyed by the
+    // in one manifest for any provider named through a symlink. A pin is filed
+    // under the *object's* path and keyed by the
     // identity that path resolves to; `main.rs::retarget_to_pins` relies on exactly
     // that pairing to replace a stale recorded identity with the live one.
     let summary = pinned.pinned().next().expect("one object is pinned");

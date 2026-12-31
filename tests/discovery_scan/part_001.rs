@@ -1,10 +1,8 @@
 use p11scope::discovery::scan::{
     CaptureWorkBudget, ScanLimits, ScanOutcome, ScanRequest, ScannedTable, scan_pid,
 };
-use p11scope_manifest::manifest::{
-    FunctionRecord, Manifest, Resolution, SurfaceRecord, SurfaceSource, Version, WalkOutcome,
-};
-use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
+use p11scope_manifest::manifest::{FunctionRecord, Resolution, WalkOutcome};
+use scopekit_procfs::maps::{MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::FileExt as _;

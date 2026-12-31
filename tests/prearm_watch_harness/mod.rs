@@ -11,8 +11,10 @@ use p11scope::cli::{CaptureArgs, Kind, ScopeArg};
 use p11scope::discovery::engine::Engine;
 use p11scope::discovery::hooks::HookRegistry;
 use p11scope::process::{ProcessView, ProcessViewId};
-use p11scope_discover::discover::discover as discover_provider;
 use p11scope_manifest::manifest::Manifest;
+
+#[path = "../../src/test_support/runtime_manifest.rs"]
+mod runtime_manifest;
 use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd as _;
@@ -43,12 +45,16 @@ pub(crate) fn gcc(output: &Path, source: &Path, extra: &[&str], libs: &[&str]) {
     );
 }
 
-/// Offline attestation for a provider, via the real discover helper (the
-/// same call the `discovery::engine::tests` lifecycle fixture makes in its
+/// Offline attestation for a provider, walked from its running tables (the
+/// same walk the `discovery::engine::tests` lifecycle fixture makes in its
 /// isolated manifest helper). The observer never executes provider code.
+pub(crate) fn read_manifest(provider: &Path) -> Manifest {
+    runtime_manifest::legacy_manifest(provider)
+        .unwrap_or_else(|error| panic!("walk {}: {error}", provider.display()))
+}
+
 pub(crate) fn write_manifest(dir: &Path, provider: &Path) -> PathBuf {
-    let manifest: Manifest = discover_provider(provider)
-        .unwrap_or_else(|error| panic!("discover {}: {error}", provider.display()));
+    let manifest = read_manifest(provider);
     let path = dir.join("provider.json");
     std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     path

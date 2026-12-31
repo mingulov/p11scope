@@ -70,53 +70,147 @@ fn scan_self(hints: &[PathBuf]) -> ScanOutcome {
     .expect("scanning our own process must not fail")
 }
 
-fn helper_offsets(so: &Path) -> BTreeMap<String, u64> {
-    let manifest = p11scope_discover::discover::discover(so).expect("helper discovery");
-    let mut out = BTreeMap::new();
-    for surface in &manifest.surfaces {
-        if !matches!(surface.source, SurfaceSource::LegacyFunctionList) {
-            continue;
-        }
-        for function in &surface.functions {
-            if let Resolution::Resolved { file_offset, .. } = function.resolution {
-                out.insert(function.name.clone(), file_offset);
+/// One table read at its known address: the version it reports, how far it
+/// reads, and every slot resolved through this process's mappings.
+struct TypedRead {
+    version: (u8, u8),
+    walk: WalkOutcome,
+    functions: Vec<FunctionRecord>,
+}
+
+/// The oracle's view of this process's mappings: object IDs for every
+/// file-backed mapping, so a resolution the scan claims can be looked up
+/// no matter which object it names. The IDs are lookup values, not table
+/// identity; both the typed reads and the raw oracle use this one map.
+struct Oracle {
+    maps: Vec<MapEntry>,
+    ids: BTreeMap<ObjectKey, u32>,
+}
+
+impl Oracle {
+    fn current() -> Self {
+        let maps =
+            scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap())
+                .unwrap();
+        let mut ids = BTreeMap::new();
+        for map in &maps {
+            if map.inode == 0 {
+                continue;
             }
+            let next = ids.len() as u32;
+            ids.entry(ObjectKey::of(map)).or_insert(next);
+        }
+        Self { maps, ids }
+    }
+
+    fn resolve(&self, word: u64) -> Resolution {
+        if word == 0 {
+            return Resolution::NullPointer;
+        }
+        let Some(target) = self
+            .maps
+            .iter()
+            .find(|map| map.start <= word && word < map.end)
+        else {
+            return Resolution::Unmapped;
+        };
+        if target.inode == 0 {
+            return Resolution::NonFileBacked;
+        }
+        if target.permissions[2] != b'x' {
+            let path = target
+                .raw_path
+                .as_ref()
+                .map(|bytes| scopekit_heldfile::hex(bytes))
+                .unwrap_or_default();
+            return Resolution::UnusableFile {
+                reason: "the mapping is not executable".into(),
+                path_hex: path,
+            };
+        }
+        Resolution::Resolved {
+            object: self.ids[&ObjectKey::of(target)],
+            file_offset: target.file_offset + (word - target.start),
+        }
+    }
+
+    /// The table at the known address `at`, read through `/proc/self/mem`.
+    /// `legacy` selects the legacy slot catalogue, otherwise the interface
+    /// one; the walk is full exactly when the reported version's layout is.
+    fn read_table(&self, at: u64, legacy: bool) -> TypedRead {
+        let width = std::mem::size_of::<usize>() as u64;
+        let mut header = [0u8; 8];
+        std::fs::File::open("/proc/self/mem")
+            .unwrap()
+            .read_exact_at(&mut header, at)
+            .unwrap();
+        let (major, minor) = (header[0], header[1]);
+        let version = cryptoki_sys::CK_VERSION { major, minor };
+        let set = if legacy {
+            p11scope_manifest::validate::inventory_tables(
+                pkcs11_module::Surface::LegacyFunctionList { version },
+            )
+        } else {
+            p11scope_manifest::validate::inventory_tables(
+                pkcs11_module::Surface::StandardInterface { version },
+            )
+        };
+        let (count, complete) = match set {
+            pkcs11_module::TableSet::Walk(spans) => (span_fields(spans), true),
+            pkcs11_module::TableSet::WalkKnownPrefix(spans) => (span_fields(spans), false),
+            pkcs11_module::TableSet::Refuse => {
+                panic!("no table layout for {major}.{minor}")
+            }
+        };
+        let mut words = vec![0u8; count * width as usize];
+        std::fs::File::open("/proc/self/mem")
+            .unwrap()
+            .read_exact_at(&mut words, at + width)
+            .unwrap();
+        let mut functions = Vec::with_capacity(count);
+        for ordinal in 0..count {
+            let name = pkcs11_module::function_name(ordinal)
+                .expect("canonical oracle ordinal")
+                .to_owned();
+            let mut word = [0u8; 8];
+            word[..width as usize]
+                .copy_from_slice(&words[ordinal * width as usize..(ordinal + 1) * width as usize]);
+            functions.push(FunctionRecord {
+                name,
+                resolution: self.resolve(u64::from_le_bytes(word)),
+            });
+        }
+        TypedRead {
+            version: (major, minor),
+            walk: if complete {
+                WalkOutcome::Full
+            } else {
+                WalkOutcome::KnownPrefix
+            },
+            functions,
+        }
+    }
+}
+
+fn span_fields(spans: &[pkcs11_module::TableSpan]) -> usize {
+    spans
+        .iter()
+        .map(|span| span.fields().len())
+        .sum()
+}
+
+fn oracle_offsets(table: &TypedRead) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for function in &table.functions {
+        if let Resolution::Resolved { file_offset, .. } = function.resolution {
+            out.insert(function.name.clone(), file_offset);
         }
     }
     out
 }
 
-/// This fixture's helper objects must belong to its acquired executable
-/// closure. The IDs below are lookup values, not reconstructed table identity.
-fn helper_object_ids(manifest: &Manifest) -> BTreeMap<ObjectKey, u32> {
-    let mut ids = BTreeMap::new();
-    for object in &manifest.objects {
-        let proof = manifest
-            .provenance_objects
-            .iter()
-            .find(|proof| proof.path == object.path)
-            .expect("resolved helper object belongs to its executable closure");
-        assert_eq!(proof.identity, object.identity);
-        assert!(
-            ids.insert(
-                ObjectKey {
-                    device: Device {
-                        major: proof.device_major,
-                        minor: proof.device_minor
-                    },
-                    inode: proof.inode,
-                },
-                object.id
-            )
-            .is_none(),
-            "fixture object IDs must be unambiguous"
-        );
-    }
-    ids
-}
-
 /// Independently read exactly the scan's claimed words inside its original
-/// file-named VMA. In particular, neither a helper's longer walk nor an adjacent
+/// file-named VMA. In particular, neither a longer direct read nor an adjacent
 /// anonymous BSS mapping authorizes adding NULL or absent slots to this read.
 fn scanned_word_oracle(
     table: &ScannedTable,
@@ -157,7 +251,7 @@ fn scanned_word_oracle(
                     Resolution::Resolved {
                         object: *object_ids
                             .get(&entry.object)
-                            .expect("target is in helper closure"),
+                            .expect("target is in the oracle map"),
                         file_offset: entry.file_offset,
                     }
                 )
@@ -206,7 +300,7 @@ fn scanned_word_oracle(
             Resolution::Resolved {
                 object: *object_ids
                     .get(&key)
-                    .expect("actual target is in helper closure"),
+                    .expect("actual target is in the oracle map"),
                 file_offset: offset,
             }
         };
@@ -230,27 +324,20 @@ fn scanned_word_oracle(
 /// C_GetFunctionList supplies a common acquisition extent, independently
 /// of the stored version label. Keep the canonical raw full/prefix count
 /// assertions at the call site; compare only the words this typed route read.
-fn assert_legacy_shared_words(so: &Path, table: &ScannedTable, owner: ObjectKey) {
-    let manifest = p11scope_discover::discover::discover(so).unwrap();
-    let typed = manifest
-        .surfaces
-        .iter()
-        .find(|surface| matches!(&surface.source, SurfaceSource::LegacyFunctionList))
-        .unwrap();
-    assert_eq!(
-        typed.version,
-        Some(Version {
-            major: table.version.0,
-            minor: table.version.1
-        })
-    );
+fn assert_legacy_shared_words(
+    so: &Path,
+    legacy_address: u64,
+    table: &ScannedTable,
+    owner: ObjectKey,
+) {
+    let oracle = Oracle::current();
+    let typed = oracle.read_table(legacy_address, true);
+    assert_eq!(typed.version, table.version);
     assert!(matches!(
         &typed.walk,
         WalkOutcome::Full | WalkOutcome::KnownPrefix
     ));
     assert!(!typed.functions.is_empty());
-    let maps =
-        scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = scopekit_elf::exports_matching(
         &scopekit_heldfile::open_object(so).unwrap(),
@@ -260,7 +347,7 @@ fn assert_legacy_shared_words(so: &Path, table: &ScannedTable, owner: ObjectKey)
     .into_iter()
     .collect();
     let (observed, _, _) =
-        scanned_word_oracle(table, &maps, &helper_object_ids(&manifest), owner, &exports);
+        scanned_word_oracle(table, &oracle.maps, &oracle.ids, owner, &exports);
     for (raw, acquired) in observed.iter().zip(&typed.functions) {
         assert_eq!(raw, acquired, "shared legacy ordinal must agree exactly");
     }
@@ -270,25 +357,21 @@ fn assert_legacy_shared_words(so: &Path, table: &ScannedTable, owner: ObjectKey)
 }
 
 /// Fixture-specific interface-fullness oracle, not a general raw-full implies
-/// helper-full rule. The main matrix has full interface acquisitions for every
+/// read-full rule. The main matrix has full interface acquisitions for every
 /// recognized raw full layout; the sparse 2.40 twin has an exact full legacy 68.
 /// Legacy 3.x common 68 acquisitions instead use assert_legacy_shared_words:
 /// those real raw-full 92/104 positives keep every independently read raw word.
 /// Compare only shared positions here; raw extras are independently checked by
-/// scanned_word_oracle and never inferred NULL in a shorter helper route.
+/// scanned_word_oracle and never inferred NULL in a shorter direct route.
 fn matrix_interface_prefix_agrees(
     observed: &[FunctionRecord],
     version: (u8, u8),
     walk: &str,
-    helper: &SurfaceRecord,
+    helper: &TypedRead,
     available: usize,
     anchor_limit: usize,
 ) -> bool {
-    if helper.version
-        != Some(Version {
-            major: version.0,
-            minor: version.1,
-        })
+    if helper.version != version
         || !matches!(&helper.walk, WalkOutcome::Full | WalkOutcome::KnownPrefix)
         || observed.is_empty()
         || helper.functions.is_empty()
@@ -312,11 +395,11 @@ fn matrix_interface_prefix_agrees(
 }
 
 #[test]
-fn scanned_offsets_equal_the_helpers_for_the_legacy_table() {
+fn scanned_offsets_equal_the_direct_read_for_the_legacy_table() {
     let _guard = serial_guard();
     let dir = tmp("scan-oracle");
     let so = build_fixture(&dir, "oracle", &["-DMATRIX_INTERFACES=0"]);
-    load_and_populate(&so);
+    let legacy_address = load_and_populate(&so);
 
     let ScanOutcome::Scanned { modules, .. } = scan_self(std::slice::from_ref(&so)) else {
         panic!("/proc/self/mem must always be readable");
@@ -337,11 +420,13 @@ fn scanned_offsets_equal_the_helpers_for_the_legacy_table() {
         .map(|e| (e.name.to_string(), e.file_offset))
         .collect();
 
-    let expected = helper_offsets(&so);
-    assert!(!expected.is_empty(), "the helper must produce an oracle");
+    let oracle = Oracle::current();
+    let typed = oracle.read_table(legacy_address, true);
+    let expected = oracle_offsets(&typed);
+    assert!(!expected.is_empty(), "the direct read must produce an oracle");
     assert_eq!(
         scanned, expected,
-        "scanned offsets must equal the helper's exactly"
+        "scanned offsets must equal the direct read exactly"
     );
     assert!(
         legacy.entries.len() >= 60,
@@ -384,7 +469,7 @@ fn every_supported_version_layout_is_found_with_its_documented_entry_count() {
             expected,
             "{major}.{minor} must decode {expected} slots"
         );
-        assert_legacy_shared_words(&so, table, module.key);
+        assert_legacy_shared_words(&so, legacy_address, table, module.key);
     }
 }
 
@@ -427,7 +512,7 @@ fn future_minor_legacy_tables_are_scanned_as_known_prefix() {
             expected,
             "{major}.{minor} must decode {expected} slots"
         );
-        assert_legacy_shared_words(&so, table, module.key);
+        assert_legacy_shared_words(&so, legacy_address, table, module.key);
         assert!(table.null_entries.is_empty());
         assert!(table.unpinned.is_empty());
         assert!(
@@ -456,13 +541,9 @@ fn sparse_words_keep_null_ordinals_but_unknown_raw_headers_still_need_an_anchor(
             ],
         );
         let address = load_and_populate(&so);
-        let manifest = p11scope_discover::discover::discover(&so).unwrap();
-        let typed = manifest
-            .surfaces
-            .iter()
-            .find(|surface| matches!(&surface.source, SurfaceSource::LegacyFunctionList))
-            .unwrap();
-        assert_eq!(typed.version, Some(Version { major, minor }));
+        let oracle = Oracle::current();
+        let typed = oracle.read_table(address, true);
+        assert_eq!(typed.version, (major, minor));
         assert_eq!(typed.functions.len(), 68);
         assert_eq!(
             typed.walk,
@@ -504,13 +585,10 @@ fn sparse_words_keep_null_ordinals_but_unknown_raw_headers_still_need_an_anchor(
             assert_eq!(table.walk, "full");
             assert_eq!(table.entries.len(), 1);
             assert_eq!(table.null_entries.len(), 67);
-            let maps =
-                scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap())
-                    .unwrap();
             let (observed, available, anchor) = scanned_word_oracle(
                 table,
-                &maps,
-                &helper_object_ids(&manifest),
+                &oracle.maps,
+                &oracle.ids,
                 module.key,
                 &BTreeMap::new(),
             );
@@ -518,7 +596,7 @@ fn sparse_words_keep_null_ordinals_but_unknown_raw_headers_still_need_an_anchor(
                 &observed,
                 table.version,
                 table.walk,
-                typed,
+                &typed,
                 available,
                 anchor
             ));
@@ -526,45 +604,98 @@ fn sparse_words_keep_null_ordinals_but_unknown_raw_headers_still_need_an_anchor(
     }
 }
 
+/// The table addresses the loaded fixture's `C_GetInterfaceList` hands out
+/// under an exact-standard name. Only exact names count: anything else is a
+/// corroboration judgment, not this oracle's. The fixture stays loaded.
+fn exact_interface_tables(so: &Path) -> Vec<u64> {
+    let path = std::ffi::CString::new(so.to_str().unwrap()).unwrap();
+    // SAFETY: `dlopen`/`dlsym` on the owned fixture this test loaded; the
+    // call follows the PKCS#11 enumeration shape into a caller buffer.
+    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    assert!(!handle.is_null(), "dlopen {}", so.display());
+    let symbol = std::ffi::CString::new("C_GetInterfaceList").unwrap();
+    let entry = unsafe { libc::dlsym(handle, symbol.as_ptr()) };
+    assert!(!entry.is_null(), "C_GetInterfaceList missing");
+    let entry: extern "C" fn(*mut std::ffi::c_void, *mut u64) -> u64 =
+        unsafe { std::mem::transmute(entry) };
+    let mut count = 0u64;
+    assert_eq!(entry(std::ptr::null_mut(), &mut count), 0);
+    assert!(count <= 256, "the enumeration stays capped");
+    let width = std::mem::size_of::<usize>();
+    let mut buffer = vec![0u8; 256 * 3 * width];
+    let mut capacity = 256u64;
+    let triples = buffer.as_mut_ptr() as *mut std::ffi::c_void;
+    assert_eq!(entry(triples, &mut capacity), 0);
+    assert!(capacity <= 256);
+    let memory = std::fs::File::open("/proc/self/mem").unwrap();
+    let mut tables = Vec::new();
+    for index in 0..capacity as usize {
+        let mut triple = [0u64; 3];
+        for (slot, word) in triple.iter_mut().enumerate() {
+            let mut bytes = [0u8; 8];
+            bytes[..width].copy_from_slice(
+                &buffer[index * 3 * width + slot * width..index * 3 * width + (slot + 1) * width],
+            );
+            *word = u64::from_le_bytes(bytes);
+        }
+        if triple[1] == 0 {
+            continue;
+        }
+        let mut name = [0u8; 65];
+        if memory.read_exact_at(&mut name, triple[0]).is_err() {
+            continue;
+        }
+        let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
+        if &name[..end] == b"PKCS 11" {
+            tables.push(triple[1]);
+        }
+    }
+    tables
+}
+
 /// Cross-route consistency for this fixed matrix: compare shared observed
 /// ordinals, not equality of separately acquired extents. The raw scan cannot
-/// cross its file-named VMA into anonymous BSS; typed helper reads can. An own
-/// export can also anchor more canonical raw positions than the helper's
-/// unknown-version common prefix. Unread positions in either route are not NULL.
+/// cross its file-named VMA into anonymous BSS; direct reads at known
+/// addresses can. An own export can also anchor more canonical raw positions
+/// than the unknown-version common prefix. Unread positions in either route
+/// are not NULL.
 ///
-/// The manifest has no table address. This fixture uses version groups only
-/// after proving their duplicate helper surfaces agree at every shared position;
-/// that is a fixture-specific value oracle, not general table identity.
+/// The direct reads have table addresses the scan must find without them.
+/// This fixture uses version groups only after proving their duplicate reads
+/// agree at every shared position; that is a fixture-specific value oracle,
+/// not general table identity.
 #[test]
-fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
+fn scanned_tables_agree_with_direct_reads_for_every_walked_version() {
     let _guard = serial_guard();
     let dir = tmp("scan-manifest-agreement");
     // Canary shape: default legacy 2.40 plus MATRIX_INTERFACES=1.
     let so = build_fixture(&dir, "matrix", &[]);
-    load_and_populate(&so);
-    let manifest = p11scope_discover::discover::discover(&so).expect("helper discovery");
-    // Helper oracle: every (version, slots, walk) triple it walks. One
-    // version may appear under several walks (exact and corroborated
-    // prefix), so the oracle is a set, not a map.
-    let mut helper: BTreeSet<((u8, u8), usize, &'static str)> = BTreeSet::new();
-    for surface in &manifest.surfaces {
-        let Some(Version { major, minor }) = surface.version else {
-            continue;
-        };
-        let walk = match &surface.walk {
+    let legacy_address = load_and_populate(&so);
+    let oracle = Oracle::current();
+    // Direct-read oracle: the legacy table plus every exact-standard
+    // interface table, each read at its known address. One version may
+    // appear twice (the legacy table and an interface over the same
+    // words), so the oracle is a set, not a map.
+    let mut reads = vec![oracle.read_table(legacy_address, true)];
+    for at in exact_interface_tables(&so) {
+        reads.push(oracle.read_table(at, false));
+    }
+    let mut oracle_set: BTreeSet<((u8, u8), usize, &'static str)> = BTreeSet::new();
+    for read in &reads {
+        let walk = match &read.walk {
             WalkOutcome::Full => "full",
             WalkOutcome::KnownPrefix => "known_prefix",
-            _ => continue, // refused / not-walked / unreadable: nothing to agree on
+            _ => continue,
         };
-        helper.insert(((major, minor), surface.functions.len(), walk));
+        oracle_set.insert((read.version, read.functions.len(), walk));
     }
     assert!(
-        helper.contains(&((3, 9), 104, "known_prefix")),
-        "the helper must walk [3,9] as a 104-slot known prefix: {helper:?}"
+        oracle_set.contains(&((3, 9), 104, "known_prefix")),
+        "the reads must hold [3,9] as a 104-slot known prefix: {oracle_set:?}"
     );
     assert!(
-        helper.contains(&((4, 0), 68, "known_prefix")),
-        "the acquired [4,0] interface keeps its common prefix: {helper:?}"
+        oracle_set.contains(&((4, 0), 68, "known_prefix")),
+        "the acquired [4,0] interface keeps its common prefix: {oracle_set:?}"
     );
 
     let ScanOutcome::Scanned {
@@ -584,9 +715,6 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
         .find(|m| m.path.ends_with("matrix.so"))
         .expect("the fixture must be discovered");
     assert!(!module.tables.is_empty(), "the scan must decode tables");
-    let object_ids = helper_object_ids(&manifest);
-    let maps =
-        scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = scopekit_elf::exports_matching(
         &scopekit_heldfile::open_object(&so).unwrap(),
@@ -595,10 +723,9 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
     .unwrap()
     .into_iter()
     .collect::<BTreeMap<_, _>>();
-    let walked = manifest
-        .surfaces
+    let walked = reads
         .iter()
-        .filter(|surface| matches!(&surface.walk, WalkOutcome::Full | WalkOutcome::KnownPrefix))
+        .filter(|read| matches!(&read.walk, WalkOutcome::Full | WalkOutcome::KnownPrefix))
         .collect::<Vec<_>>();
     for (index, left) in walked.iter().enumerate() {
         for right in &walked[index + 1..] {
@@ -608,7 +735,7 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
                         .iter()
                         .zip(&right.functions)
                         .all(|(a, b)| a == b),
-                    "same-version fixture surfaces must not hide ambiguous table values"
+                    "same-version fixture reads must not hide ambiguous table values"
                 );
             }
         }
@@ -622,11 +749,11 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
     let mut canonical = None;
     for table in &module.tables {
         let (observed, available, anchor_limit) =
-            scanned_word_oracle(table, &maps, &object_ids, module.key, &exports);
-        let matching = walked.iter().copied().find(|surface| {
-            matrix_interface_prefix_agrees(&observed, table.version, table.walk, surface, available, anchor_limit)
+            scanned_word_oracle(table, &oracle.maps, &oracle.ids, module.key, &exports);
+        let matching = walked.iter().copied().find(|read| {
+            matrix_interface_prefix_agrees(&observed, table.version, table.walk, read, available, anchor_limit)
         }).unwrap_or_else(|| {
-            panic!("{:?}: {} observed slots/{} disagree with shared helper positions; VMA words={available}, anchor={anchor_limit}, helper={helper:?}", table.version, observed.len(), table.walk)
+            panic!("{:?}: {} observed slots/{} disagree with shared direct-read positions; VMA words={available}, anchor={anchor_limit}, oracle={oracle_set:?}", table.version, observed.len(), table.walk)
         });
         if table.version == (3, 0) && table.walk == "full" {
             canonical = Some((observed, matching, anchor_limit));
@@ -668,14 +795,14 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
         !agrees(&invented_null, "known_prefix", 63),
         "unread ordinal 63 cannot become NULL"
     );
-    // Reverse extent twin: this matrix's 4.0 helper observes only its common
+    // Reverse extent twin: this matrix's 4.0 read observes only its common
     // 68, while the independently verified 3.0 raw vector supplies 92 actual
     // words and the ordinal 68/69 exports. Varying only the metadata label for
     // this comparator control must not erase the extra observed raw words.
     let common = walked
         .iter()
         .copied()
-        .find(|surface| surface.version == Some(Version { major: 4, minor: 0 }))
+        .find(|read| read.version == (4, 0))
         .unwrap();
     assert_eq!(common.functions.len(), 68);
     assert!(matrix_interface_prefix_agrees(

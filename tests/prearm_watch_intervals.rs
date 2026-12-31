@@ -34,10 +34,9 @@ use p11scope::discovery::hooks::HookRegistry;
 use p11scope::render::{
     PrearmWatch, PrearmWatchEnd, PrearmWatchState, UnobservedReason, UnobservedWindow,
 };
-use p11scope_discover::discover::discover as discover_provider;
 use prearm_watch_harness::{
     Barrier, build_lifecycle, capture_args, cc_so, claimed_module_offsets, discover_pid,
-    discovery_json, manifest_key, proved_export_offsets, sleep_child,
+    discovery_json, manifest_key, proved_export_offsets, read_manifest, sleep_child,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -450,7 +449,7 @@ fn manifest_backed_discover_before_load_marks_module_uncorroborated() {
 #[test]
 fn never_mapped_manifest_file_stays_pinned_and_unchanged() {
     let lifecycle = build_lifecycle("twin3");
-    let manifest = discover_provider(&lifecycle.provider).unwrap();
+    let manifest = read_manifest(&lifecycle.provider);
     let pinned = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
     assert!(pinned.check_unchanged().unwrap());
     let key = manifest_key(&lifecycle.provider);
@@ -471,7 +470,7 @@ fn never_mapped_manifest_file_stays_pinned_and_unchanged() {
 #[test]
 fn manifest_rename_over_keeps_pinned_inode_and_reports_change() {
     let lifecycle = build_lifecycle("twin4");
-    let manifest = discover_provider(&lifecycle.provider).unwrap();
+    let manifest = read_manifest(&lifecycle.provider);
     let pinned = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
     let old_bytes = std::fs::read(&lifecycle.provider).unwrap();
     let key = manifest_key(&lifecycle.provider);

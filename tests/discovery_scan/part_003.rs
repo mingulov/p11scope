@@ -813,7 +813,7 @@ fn softhsm_if_installed_is_discovered_without_false_positives() {
     .map(Path::new)
     .find(|module| module.exists())
     .expect("SoftHSM2 is not installed at any known path");
-    load_and_populate(module);
+    let address = load_and_populate(module);
     let ScanOutcome::Scanned { modules, .. } = scan_self(&[module.to_path_buf()]) else {
         panic!("scan must be available")
     };
@@ -825,14 +825,15 @@ fn softhsm_if_installed_is_discovered_without_false_positives() {
         !found.tables.is_empty(),
         "SoftHSM2 must expose at least one table"
     );
-    let expected = helper_offsets(module);
+    let oracle = Oracle::current();
+    let expected = oracle_offsets(&oracle.read_table(address, true));
     let mut checked = 0usize;
     for table in &found.tables {
         for entry in &table.entries {
             if let Some(want) = expected.get(entry.name) {
                 assert_eq!(
                     entry.file_offset, *want,
-                    "{} offset disagrees with the helper",
+                    "{} offset disagrees with the direct read",
                     entry.name
                 );
                 checked += 1;
@@ -840,7 +841,7 @@ fn softhsm_if_installed_is_discovered_without_false_positives() {
         }
     }
     eprintln!(
-        "softhsm: {} tables, {checked} entries cross-checked against the helper",
+        "softhsm: {} tables, {checked} entries cross-checked against the direct read",
         found.tables.len()
     );
     // Without this the loop above could agree with the helper vacuously.

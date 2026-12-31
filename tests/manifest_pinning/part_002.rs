@@ -119,8 +119,81 @@ fn compatibility_fixture(name: &str, defines: &[String]) -> PathBuf {
     provider
 }
 
+/// Real function starts of a fixture file: every place a constructed
+/// manifest resolves must be one, or the plan refuses it.
+fn function_starts_of(path: &Path) -> Vec<u64> {
+    let file = scopekit_heldfile::open_object(path).unwrap();
+    p11scope_manifest::identity::inspect_file(&file)
+        .unwrap()
+        .function_starts
+}
+
+/// One canonical function record: `resolved` decides NULL against a
+/// distinct real start, so no two resolved slots alias each other.
+fn canonical_function(ordinal: usize, resolved: bool, starts: &[u64]) -> FunctionRecord {
+    FunctionRecord {
+        name: pkcs11_module::function_name(ordinal)
+            .expect("canonical ordinal")
+            .to_owned(),
+        resolution: if resolved {
+            Resolution::Resolved {
+                object: 0,
+                file_offset: starts[ordinal],
+            }
+        } else {
+            Resolution::NullPointer
+        },
+    }
+}
+
+/// The walk a complete table of this legacy version reports: full for an
+/// exact layout, otherwise the known prefix.
+fn legacy_walk(major: u8, minor: u8) -> WalkOutcome {
+    match p11scope_manifest::validate::inventory_tables(
+        pkcs11_module::Surface::LegacyFunctionList {
+            version: cryptoki_sys::CK_VERSION { major, minor },
+        },
+    ) {
+        pkcs11_module::TableSet::Walk(_) => WalkOutcome::Full,
+        _ => WalkOutcome::KnownPrefix,
+    }
+}
+
+/// The walk and slot count a complete table of this interface version
+/// reports: full for an exact layout, otherwise the known prefix.
+fn interface_layout(major: u8, minor: u8) -> (WalkOutcome, usize) {
+    match p11scope_manifest::validate::inventory_tables(
+        pkcs11_module::Surface::StandardInterface {
+            version: cryptoki_sys::CK_VERSION { major, minor },
+        },
+    ) {
+        pkcs11_module::TableSet::Walk(spans) => {
+            (WalkOutcome::Full, spans.iter().map(|span| span.fields().len()).sum())
+        }
+        pkcs11_module::TableSet::WalkKnownPrefix(spans) => (
+            WalkOutcome::KnownPrefix,
+            spans.iter().map(|span| span.fields().len()).sum(),
+        ),
+        pkcs11_module::TableSet::Refuse => (WalkOutcome::KnownPrefix, 68),
+    }
+}
+
+fn exact_interface(index: usize) -> SurfaceSource {
+    SurfaceSource::Interface {
+        index,
+        raw_name_hex: Some("504b4353203131".into()),
+        name_lossy: Some("PKCS 11".into()),
+        name_error: None,
+        flags: 0,
+        classification: InterfaceClassification::ExactStandard,
+    }
+}
+
 #[test]
 fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
+    let donor = compatibility_fixture("prefix-donor", &["-DMATRIX_INTERFACES=0".into()]);
+    let starts = function_starts_of(&donor);
+    assert!(starts.len() >= 104, "the donor must offer 104 starts");
     for (major, minor, words, populated) in [
         (2, 0, 68, 67),
         (3, 0, 68, 67),
@@ -133,27 +206,27 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
         (3, 2, 0, -1),
     ] {
         let name = format!("legacy-{major}-{minor}-{words}-{populated}");
-        let provider = compatibility_fixture(
-            &name,
-            &[
-                format!("-DLEGACY_MAJOR={major}"),
-                format!("-DLEGACY_MINOR={minor}"),
-                format!("-DMAPPED_LEGACY_WORDS={words}"),
-                format!("-DSPARSE_LEGACY={populated}"),
-                "-DMATRIX_INTERFACES=0".into(),
-                "-DLEGACY_PADDING=1".into(),
-            ],
-        );
-        let manifest = discover_provider(&provider).unwrap();
-        let surface = &manifest.surfaces[0];
-        assert_eq!(surface.functions.len(), words, "{name}");
-        assert_eq!(surface.version, Some(Version { major, minor }));
         let partial = words < 68;
-        assert_eq!(
-            matches!(surface.walk, WalkOutcome::Unreadable { .. }),
-            partial,
-            "{name}"
-        );
+        let walk = if partial {
+            WalkOutcome::Unreadable {
+                detail: format!("only {words} of 68 words readable"),
+            }
+        } else {
+            legacy_walk(major, minor)
+        };
+        let functions = (0..words)
+            .map(|ordinal| {
+                canonical_function(ordinal, i32::try_from(ordinal).unwrap() == populated, &starts)
+            })
+            .collect();
+        let mut manifest = manifest_for(&donor);
+        manifest.surfaces[0] = SurfaceRecord {
+            source: SurfaceSource::LegacyFunctionList,
+            acquisition: Acquisition::Ok,
+            version: Some(Version { major, minor }),
+            walk,
+            functions,
+        };
         let problems = p11scope::manifest_input::validate_structure(&manifest);
         assert!(problems.is_empty(), "{name}: {problems:?}");
         let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
@@ -180,13 +253,6 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
         }
         if partial {
             assert!(plan.surfaces[0].walk.starts_with("unreadable:"), "{name}");
-            assert!(
-                manifest.selection_evidence.queries.iter().all(|query| query
-                    .inventory_matches
-                    .iter()
-                    .all(|found| found.surface != 0)),
-                "{name}: incomplete table cannot grant inventory selection"
-            );
         }
     }
 
@@ -201,31 +267,48 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
     .flat_map(|case| [68, 92, 104].map(|words| (case, words)))
     {
         let name = format!("interface-{major}-{minor}-with-{words}");
-        let provider = compatibility_fixture(
-            &name,
-            &[
-                format!("-DINTERFACE_MAJOR={major}"),
-                format!("-DINTERFACE_MINOR={minor}"),
-                format!("-DMAPPED_V32_WORDS={words}"),
-                "-DSINGLE_INTERFACE=1".into(),
-                "-DSPARSE_LEGACY=-1".into(),
-            ],
-        );
-        let manifest = discover_provider(&provider).unwrap();
+        let (full_walk, slots) = interface_layout(major, minor);
+        assert_eq!(slots, bound, "{name}: the case bound is the layout");
+        let take = words.min(bound);
+        let walk = if words < bound {
+            WalkOutcome::Unreadable {
+                detail: format!("only {words} of {bound} words readable"),
+            }
+        } else {
+            full_walk
+        };
+        let mut manifest = manifest_for(&donor);
+        manifest.interface_list = Acquisition::Ok;
+        manifest.surfaces[0] = SurfaceRecord {
+            source: SurfaceSource::LegacyFunctionList,
+            acquisition: Acquisition::Ok,
+            version: Some(Version { major: 2, minor: 40 }),
+            walk: WalkOutcome::Full,
+            functions: (0..68).map(|ordinal| canonical_function(ordinal, false, &starts)).collect(),
+        };
+        manifest.surfaces.push(SurfaceRecord {
+            source: exact_interface(0),
+            acquisition: Acquisition::Ok,
+            version: Some(Version { major, minor }),
+            walk,
+            functions: (0..take)
+                .map(|ordinal| canonical_function(ordinal, true, &starts))
+                .collect(),
+        });
         let problems = p11scope::manifest_input::validate_structure(&manifest);
         assert!(problems.is_empty(), "{name}: {problems:?}");
         // Only this interface has targets; the complete all-NULL legacy table
         // cannot hide loss of the interface's observed entries.
         let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
         let plan = manifest_plan(&[manifest], &pins);
-        assert_eq!(plan.entries_seen, 68 + words.min(bound), "{name}");
-        assert_eq!(plan.slots.len(), words.min(bound), "{name}");
+        assert_eq!(plan.entries_seen, 68 + take, "{name}");
+        assert_eq!(plan.slots.len(), take, "{name}");
         assert_eq!(
             plan.surfaces[1].walk.starts_with("unreadable:"),
             words < bound,
             "{name}"
         );
-        if words.min(bound) >= 92 {
+        if take >= 92 {
             assert!(
                 plan.slots
                     .iter()
@@ -238,38 +321,46 @@ fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
 
 #[test]
 fn unfamiliar_versions_preserve_legacy_and_interface_inventory_without_selection_claims() {
-    let provider = compatibility_fixture(
-        "unfamiliar-version",
-        &[
-            "-DLEGACY_MAJOR=4".into(),
-            "-DLEGACY_MINOR=19".into(),
-            "-DINTERFACE_MAJOR=4".into(),
-            "-DINTERFACE_MINOR=19".into(),
-            "-DMAPPED_LEGACY_WORDS=68".into(),
-            "-DMAPPED_V32_WORDS=68".into(),
-        ],
-    );
-    let manifest = discover_provider(&provider).unwrap();
+    let donor = compatibility_fixture("unfamiliar-donor", &["-DMATRIX_INTERFACES=0".into()]);
+    let starts = function_starts_of(&donor);
+    let mut manifest = manifest_for(&donor);
+    manifest.interface_list = Acquisition::Ok;
+    let legacy = SurfaceRecord {
+        source: SurfaceSource::LegacyFunctionList,
+        acquisition: Acquisition::Ok,
+        version: Some(Version { major: 4, minor: 19 }),
+        walk: WalkOutcome::KnownPrefix,
+        functions: (0..68)
+            .map(|ordinal| canonical_function(ordinal, true, &starts))
+            .collect(),
+    };
+    let mut surfaces = vec![legacy];
+    for (position, (major, minor)) in [(3, 0), (3, 1), (3, 2)].into_iter().enumerate() {
+        surfaces.push(SurfaceRecord {
+            source: exact_interface(position),
+            acquisition: Acquisition::Ok,
+            version: Some(Version { major, minor }),
+            walk: WalkOutcome::Unreadable {
+                detail: "no words readable".into(),
+            },
+            functions: vec![],
+        });
+    }
+    surfaces.push(SurfaceRecord {
+        source: exact_interface(3),
+        acquisition: Acquisition::Ok,
+        version: Some(Version { major: 4, minor: 19 }),
+        walk: WalkOutcome::KnownPrefix,
+        functions: (0..68)
+            .map(|ordinal| canonical_function(ordinal, true, &starts))
+            .collect(),
+    });
+    manifest.surfaces = surfaces;
     let problems = p11scope::manifest_input::validate_structure(&manifest);
     assert!(problems.is_empty(), "{problems:?}");
     for surface_index in [0, 4] {
-        let surface = &manifest.surfaces[surface_index];
-        assert_eq!(
-            surface.version,
-            Some(Version {
-                major: 4,
-                minor: 19
-            })
-        );
-        assert_eq!(surface.functions.len(), 68);
-        assert!(matches!(surface.walk, WalkOutcome::KnownPrefix));
-        assert!(manifest.selection_evidence.queries.iter().all(|query| {
-            query
-                .inventory_matches
-                .iter()
-                .all(|found| found.surface != surface_index)
-        }));
         let mut forged = manifest.clone();
+        forged.selection_evidence = queried_selection_matrix();
         let query = &mut forged.selection_evidence.queries[0];
         query.rv = 0;
         query.result = Some(SelectionResult {
@@ -511,8 +602,26 @@ fn manifest_v5_selection_matrix_is_exact() {
     );
 }
 
+/// A manifest the script writes for `provider`, for the selection
+/// fixture shapes. Their tables live only at run time, so every one is
+/// a getters-only manifest; each must still validate clean.
+fn script_manifest(provider: &Path) -> Manifest {
+    let out = provider.with_extension("script.json");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/p11scope-manifest.py");
+    let run = Command::new("python3")
+        .args(["-I", "-S"])
+        .arg(script)
+        .arg(provider)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{provider:?}: {run:?}");
+    serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap()
+}
+
 #[test]
-fn emitted_selection_fixtures_validate_as_v5_manifests() {
+fn script_manifests_for_selection_fixtures_validate() {
     for mode in [
         "normal",
         "conflict",
@@ -524,7 +633,11 @@ fn emitted_selection_fixtures_validate_as_v5_manifests() {
         "interface-only",
     ] {
         let provider = discover_fixture(mode);
-        let manifest = discover_provider(&provider).unwrap();
+        let manifest = script_manifest(&provider);
+        assert!(
+            p11scope::manifest_input::is_getter_only(&manifest),
+            "{mode} fixture: the script only sees the getters"
+        );
         let problems = p11scope::manifest_input::validate_structure(&manifest);
         assert!(problems.is_empty(), "{mode} fixture: {problems:?}");
     }

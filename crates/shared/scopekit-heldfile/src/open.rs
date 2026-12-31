@@ -9,7 +9,8 @@
 //! and everything after addresses the pinned inode, never the pathname.
 
 use std::fmt::{Display, Formatter};
-use std::os::fd::AsRawFd as _;
+use std::os::fd::{AsRawFd as _, FromRawFd as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
@@ -106,18 +107,37 @@ pub fn open_regular_no_follow(path: &Path) -> Result<std::fs::File, crate::HeldE
     open_pinned(path, libc::O_NOFOLLOW)
 }
 
+/// Holds the file at `path` without opening it (`O_PATH`, closed on exec): no
+/// device wakes up, nobody waits at a FIFO, and no right to read is needed.
+/// `flags` are added, such as `O_NOFOLLOW`.
+///
+/// Not by `OpenOptions`: it takes the bits of the C library's `O_ACCMODE` out of
+/// its custom flags, and in musl `O_PATH` is one of them. The static program then
+/// opened the file for reading and waited at a FIFO for ever.
+pub fn hold_unopened(path: &Path, flags: libc::c_int) -> std::io::Result<std::fs::File> {
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    loop {
+        // SAFETY: the path ends with NUL and lives through the call.
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC | flags) };
+        if fd >= 0 {
+            // SAFETY: `open` gave a descriptor that nobody else owns.
+            return Ok(unsafe { std::fs::File::from_raw_fd(fd) });
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
 fn open_pinned(path: &Path, extra: libc::c_int) -> Result<std::fs::File, crate::HeldError> {
-    let pinned = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC | extra)
-        .open(path)
-        .map_err(|error| {
-            open_error(
-                OpenKind::Open,
-                format!("open failed: {error}"),
-                error.raw_os_error(),
-            )
-        })?;
+    let pinned = hold_unopened(path, extra).map_err(|error| {
+        open_error(
+            OpenKind::Open,
+            format!("open failed: {error}"),
+            error.raw_os_error(),
+        )
+    })?;
     let metadata = pinned.metadata().map_err(OpenError::metadata)?;
     if !metadata.file_type().is_file() {
         return Err(open_error(OpenKind::NotRegular, "not a regular file".into(), None).into());
@@ -184,12 +204,7 @@ mod tests {
         assert_eq!(
             error.reason(),
             &format!("open failed: {}", {
-                let io = std::fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-                    .open(missing)
-                    .unwrap_err();
-                io.to_string()
+                std::io::Error::from_raw_os_error(libc::ENOENT).to_string()
             })
         );
         assert_eq!(error.errno(), Some(libc::ENOENT));
@@ -303,6 +318,32 @@ mod tests {
             open_regular(&fifo).unwrap_err().reason(),
             "not a regular file"
         );
+    }
+
+    /// The kernel says so, in the static musl build as in the other.
+    #[test]
+    fn a_held_file_is_not_opened() {
+        let dir = lane_tempdir("held");
+        let path = dir.join("file");
+        std::fs::write(&path, b"bytes").unwrap();
+        let held = hold_unopened(&path, 0).unwrap();
+        let flags = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags & libc::O_PATH, 0, "{flags:o}");
+        assert!(std::io::read_to_string(&held).is_err());
+        let flags = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_GETFD) };
+        assert_ne!(flags & libc::FD_CLOEXEC, 0);
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(
+            hold_unopened(&link, 0)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .is_file()
+        );
+        let link = hold_unopened(&link, libc::O_NOFOLLOW).unwrap();
+        assert!(link.metadata().unwrap().is_symlink());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A live fd the `/proc/self/fd` reopen deterministically refuses:

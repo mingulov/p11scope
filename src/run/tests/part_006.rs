@@ -474,7 +474,6 @@ fn trace_file_writer_saves_once_then_returns_plain_causes() {
 #[test]
 fn trace_file_writer_without_a_readable_prefix_reports_capture_lost() {
     use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let out_path = dir.path().join("trace.jsonl");
@@ -482,11 +481,7 @@ fn trace_file_writer_without_a_readable_prefix_reports_capture_lost() {
     let recovered_parent = tempfile::tempdir().unwrap();
     let recovered_base = recovered_parent.path().join("p11scope-recovered");
     let _override = crate::output::hold_recovered_override(&recovered_base);
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH)
-        .open(&out_path)
-        .unwrap();
+    let file = scopekit_heldfile::hold_unopened(&out_path, 0).unwrap();
     let mut writer =
         TraceFileWriter::new_for_tests(std::io::BufWriter::new(file), out_path.clone());
     writer.write_all(b"line2\n").expect("the tail buffers");

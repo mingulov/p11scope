@@ -453,16 +453,10 @@ fn real_probe_refuses_an_empty_file() {
 
 #[test]
 fn real_probe_refuses_an_unmappable_fd() {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
     let (dir, _) = probe_tempfile("real-opath");
     // O_PATH fds cannot back a mapping, so mmap fails and the probe is
     // inconclusive rather than wrong.
-    let unmappable = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open(dir.join("probed.so"))
-        .unwrap();
+    let unmappable = scopekit_heldfile::hold_unopened(&dir.join("probed.so"), 0).unwrap();
     let mut budget = UnboundedProbeBudget;
     assert_eq!(
         KernelSelfMappingProbe.kernel_maps_key(&unmappable, &mut budget),

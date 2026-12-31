@@ -54,11 +54,7 @@ fn root_tree(name: &str) -> RootTree {
     std::os::unix::fs::symlink("reloop-a", root.join("reloop-b")).unwrap();
     std::os::unix::fs::symlink("selflink", root.join("selflink")).unwrap();
     std::os::unix::fs::symlink("sub", root.join("dirlink")).unwrap();
-    let handle = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open(&root)
-        .unwrap();
+    let handle = scopekit_heldfile::hold_unopened(&root, 0).unwrap();
     RootTree { lane, root, handle }
 }
 
@@ -162,10 +158,14 @@ fn recorded_target_reasons_match_in_tree_verbatim() {
         },
         0
     );
+    // musl has other words for this one.
+    let too_many_links = std::io::Error::from_raw_os_error(libc::ELOOP).to_string();
     for (path, reason, kind, resolution, errno) in TARGET_RECORDS {
+        let recorded = "Too many levels of symbolic links (os error 40)";
+        let reason = reason.replace(recorded, &too_many_links);
         let error = held::open_rooted(&tree.handle, Path::new(path)).unwrap_err();
-        assert_eq!(error.reason(), *reason, "reason for {path}");
-        assert_eq!(format!("{error}"), *reason, "Display for {path}");
+        assert_eq!(error.reason(), reason, "reason for {path}");
+        assert_eq!(format!("{error}"), reason, "Display for {path}");
         assert_eq!(error.kind(), *kind, "kind for {path}");
         assert_eq!(
             error.resolution_errno(),
@@ -234,11 +234,7 @@ fn rooted_pin_refuses_magic_links_inside_the_root() {
     let target = dir.join("target.txt");
     std::fs::write(&target, b"reachable").unwrap();
     let held = std::fs::File::open(&target).unwrap();
-    let root = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open("/")
-        .unwrap();
+    let root = scopekit_heldfile::hold_unopened(std::path::Path::new("/"), 0).unwrap();
     let magic = format!("/proc/self/fd/{}", held.as_raw_fd());
     let error = held::pin_rooted_regular(&root, Path::new(&magic)).unwrap_err();
     assert_eq!(error.kind(), held::RootedOpenKind::Resolve);

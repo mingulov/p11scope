@@ -10,7 +10,7 @@ use scopekit_heldfile::{
 use scopekit_procfs::metered;
 use scopekit_procfs::status::status_tgid;
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -445,10 +445,7 @@ fn filesystem_at(
         device: metadata.dev(),
         inode: metadata.ino(),
     };
-    let root = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open(fd_path(member.directory.as_fd(), "root"))
+    let root = scopekit_heldfile::hold_unopened(&fd_path(member.directory.as_fd(), "root"), 0)
         .map_err(|error| format!("cold member root unavailable: {error}"))?;
     spend(work, deadline, 1)?;
     let metadata = root.metadata().map_err(|error| error.to_string())?;

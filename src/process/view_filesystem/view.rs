@@ -3,6 +3,7 @@
 //! split-from: src/process/view_filesystem.rs
 
 use super::*;
+use std::os::unix::fs::OpenOptionsExt as _;
 
 impl<'a> ViewFilesystem<'a> {
     pub(crate) fn open(pin: &'a PidPin, work: &mut CaptureWorkBudget) -> Result<Self, String> {
@@ -339,10 +340,7 @@ impl<'a> ViewFilesystem<'a> {
         let root = match &self.cold {
             Some(cold) => &cold.filesystem.root,
             None => {
-                ordinary_root = std::fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-                    .open(self.owned_path("root"))
+                ordinary_root = scopekit_heldfile::hold_unopened(&self.owned_path("root"), 0)
                     .map_err(RootedOpenError::root_handle)?;
                 &ordinary_root
             }

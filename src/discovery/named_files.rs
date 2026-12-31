@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::fs::{File, Metadata};
 use std::os::fd::AsRawFd as _;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -70,12 +70,7 @@ pub(crate) mod host_root {
 
 /// [`follow`] with the host's root given.
 fn follow_from(input: &Path, host_root: &Path) -> Lead {
-    let pin = |path: &Path, flags: i32| {
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | flags)
-            .open(path)
-    };
+    let pin = scopekit_heldfile::hold_unopened;
     let here = pin(input, 0);
     let unfound = match here {
         Ok(file) if file.metadata().is_ok_and(|meta| meta.is_file()) => {

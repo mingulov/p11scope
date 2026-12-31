@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: crates/shared/scopekit-heldfile/src/rooted.rs
 use super::*;
-use std::os::unix::fs::OpenOptionsExt as _;
 
 fn lane_tempdir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -22,11 +21,7 @@ fn fixture_root(name: &str) -> (std::path::PathBuf, std::fs::File) {
     std::fs::write(dir.join("regular.txt"), b"rooted bytes").unwrap();
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::write(dir.join("sub").join("nested.txt"), b"nested").unwrap();
-    let root = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open(&dir)
-        .unwrap();
+    let root = crate::hold_unopened(&dir, 0).unwrap();
     (dir, root)
 }
 

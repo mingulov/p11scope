@@ -28,6 +28,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- The released static program waited for ever, and could not be stopped with
+  Ctrl-C, when a file it was to look at was a FIFO (a named pipe). It opened files
+  that it only had to look at: the C library of that build drops the flag for it.
 - `--cgroup` and `--system` said `capturing:` before the programs that ran already
   had all their hooks. A script that started its work at that line could get a
   partial report, in a container nearly always. The line now comes when the hooks

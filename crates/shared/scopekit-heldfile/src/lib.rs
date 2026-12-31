@@ -59,7 +59,9 @@ pub use capped::{
     CappedRead, loop_read_capped_at, read_object_bytes_capped, read_object_bytes_capped_with_digest,
 };
 pub use hash::hex;
-pub use open::{OpenError, OpenKind, open_object, open_regular, open_regular_no_follow};
+pub use open::{
+    OpenError, OpenKind, hold_unopened, open_object, open_regular, open_regular_no_follow,
+};
 pub use read::{
     MAX_CONSECUTIVE_INTERRUPTED_READS, MAX_RETAINED_OBJECT_BYTES, READ_CHUNK_BYTES, ReadError,
     ReadKind, eof_at, read_object_bytes, read_object_bytes_with, read_object_bytes_with_digest,

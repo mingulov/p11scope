@@ -22,7 +22,6 @@ use scopekit_procfs::mountinfo::{MountRow, rows, unescape_octal};
 use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// So many overlays on one place are looked below.
@@ -166,10 +165,7 @@ fn mount_point(row: &MountRow<'_>) -> PathBuf {
 
 /// Only a place to begin at: nothing is read, and no device is woken up.
 fn open_folder(folder: &Path) -> io::Result<File> {
-    let mut how = std::fs::OpenOptions::new();
-    let how = how.read(true);
-    how.custom_flags(libc::O_DIRECTORY | libc::O_PATH)
-        .open(folder)
+    scopekit_heldfile::hold_unopened(folder, libc::O_DIRECTORY)
 }
 
 /// By its number, which names one mount and no other.

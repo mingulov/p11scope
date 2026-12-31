@@ -4,10 +4,10 @@
 
 use super::*;
 
-/// What the identity keeps of the kept sight: the mount-resolved device
-/// and inode it renders, plus the stat device that tells same-numbered
-/// files on different mounts apart. No mount id (the kept mount varies
-/// across sets), no size or ctime (a touched file keeps its identity).
+/// What the identity compares of the kept sight: the mount-resolved device
+/// and inode, plus the stat device that tells same-numbered files on
+/// different mounts apart. No mount id (the kept mount varies across sets),
+/// no size or ctime (a touched file keeps its identity).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct KnownFile {
     device_major: u64,
@@ -27,7 +27,10 @@ struct KnownFile {
 /// the same numbers and the same bytes are one module, with the hooks of both.
 /// Size and change time are not in it: a touched file is the same file.
 ///
-/// Only this module makes one, and the numbers in it are for showing.
+/// Only this module makes one. The numbers that reports show are those that a
+/// program has for the file in its maps: before kernel 6.8 the mount of an
+/// overlay has other ones. They stay as they were at the first sight, too, and
+/// decide nothing.
 ///
 /// Code outside this module can compare two of them:
 ///
@@ -53,20 +56,49 @@ struct KnownFile {
 /// use p11scope::discovery::identity::KernelFileIdentity;
 /// let make = KernelFileIdentity::of;
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy)]
 pub struct KernelFileIdentity {
     known: KnownFile,
+    /// As maps show the file.
+    shown: ObjectKey,
+}
+
+impl PartialEq for KernelFileIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.known == other.known
+    }
+}
+
+impl Eq for KernelFileIdentity {}
+
+impl PartialOrd for KernelFileIdentity {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for KernelFileIdentity {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.known.cmp(&other.known)
+    }
+}
+
+impl std::hash::Hash for KernelFileIdentity {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.known.hash(state);
+    }
 }
 
 impl KernelFileIdentity {
-    pub(super) fn of(known: (MappingFileKey, u64, Pin)) -> Self {
+    pub(super) fn of(first: FirstSight) -> Self {
         Self {
             known: KnownFile {
-                device_major: known.0.device_major,
-                device_minor: known.0.device_minor,
-                inode: known.0.inode,
-                fd_dev: known.1,
+                device_major: first.mapping.device_major,
+                device_minor: first.mapping.device_minor,
+                inode: first.mapping.inode,
+                fd_dev: first.fd_dev,
             },
+            shown: first.shown,
         }
     }
 
@@ -82,18 +114,15 @@ impl KernelFileIdentity {
                 inode: ino,
                 fd_dev: device_major,
             },
+            shown: ObjectKey::from_row(device_major, device_minor, ino),
         }
     }
 }
 
 impl std::fmt::Display for KernelFileIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let known = self.known;
-        write!(
-            f,
-            "dev {}:{} inode {}",
-            known.device_major, known.device_minor, known.inode
-        )
+        let ObjectKey { device, inode } = self.shown;
+        write!(f, "dev {}:{} inode {inode}", device.major, device.minor)
     }
 }
 
@@ -101,11 +130,8 @@ impl KernelFileIdentity {
     /// The brief rendering for disambiguation suffixes: `dev M:m ino I`.
     /// Showing only, like [`Self`]'s display.
     pub(crate) fn short(&self) -> String {
-        let known = self.known;
-        format!(
-            "dev {}:{} ino {}",
-            known.device_major, known.device_minor, known.inode
-        )
+        let ObjectKey { device, inode } = self.shown;
+        format!("dev {}:{} ino {inode}", device.major, device.minor)
     }
 
     /// Whether the file this identity was fixed from carries this inode
@@ -119,10 +145,10 @@ impl KernelFileIdentity {
     /// reports show the identity's rendering; the numbers never leave it
     /// as values.
     pub(crate) fn json_device_inode(&self) -> serde_json::Value {
-        let known = self.known;
+        let ObjectKey { device, inode } = self.shown;
         serde_json::json!({
-            "device": {"major": known.device_major, "minor": known.device_minor},
-            "inode": known.inode,
+            "device": {"major": device.major, "minor": device.minor},
+            "inode": inode,
         })
     }
 
@@ -130,11 +156,11 @@ impl KernelFileIdentity {
     /// fragment, for event rows. Same showing-only rule as
     /// [`Self::json_device_inode`].
     pub(crate) fn json_flat_numbers(&self) -> serde_json::Value {
-        let known = self.known;
+        let ObjectKey { device, inode } = self.shown;
         serde_json::json!({
-            "device_major": known.device_major,
-            "device_minor": known.device_minor,
-            "inode": known.inode,
+            "device_major": device.major,
+            "device_minor": device.minor,
+            "inode": inode,
         })
     }
 }

@@ -261,6 +261,51 @@
         }
     }
 
+    /// Every report shows a file under the number that programs see in their maps.
+    /// Before 6.8 that is the number below the overlay, and the mount has another
+    /// one: `inventory` once showed that, and nobody could find the library by it.
+    #[test]
+    fn the_identity_shows_the_number_that_maps_show_and_compares_by_the_mount() {
+        let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let dir = tempfile::tempdir().unwrap();
+        let (mount, maps) = (overlay(42), overlay(22));
+        let shown = |pinned: &PinnedObjects| {
+            let identity = pinned.pinned().next().unwrap().identity();
+            (identity, identity.json_device_inode())
+        };
+        let expected = serde_json::json!({
+            "device": {"major": maps.device.major, "minor": maps.device.minor},
+            "inode": maps.inode,
+        });
+
+        // A program has it mapped: the scan found it under the number in its maps.
+        let mut mapped = two_real_files(&dir, [maps, mount]);
+        mapped.by_id.retain(|_, entry| entry.raw.key == maps);
+        mapped.raw_to_id.retain(|raw, _| raw.key == maps);
+        for entry in mapped.by_id.values_mut() {
+            entry.mapping.device_major = mount.device.major;
+            entry.mapping.device_minor = mount.device.minor;
+        }
+        let (by_program, json) = shown(&mapped);
+        assert_eq!(json, expected);
+        assert_eq!(
+            by_program.to_string(),
+            format!("dev {}:{} inode {}", maps.device.major, maps.device.minor, maps.inode)
+        );
+
+        // It was named in advance, and the probe told what maps will show.
+        let mut named = mapped.clone();
+        let_files_be_new_for_test(&mut named);
+        for entry in named.by_id.values_mut() {
+            entry.raw.key = mount;
+            entry.probed_maps_key = Some(maps);
+        }
+        let (by_name, json) = shown(&named);
+        assert_eq!(json, expected);
+        assert_eq!(by_name, by_program, "the shown number decides nothing");
+        assert_eq!(by_name.cmp(&by_program), std::cmp::Ordering::Equal);
+    }
+
     /// One file that was named in advance by two paths, as for two containers.
     /// The paths are links, so that another file there leaves the old one alone.
     fn named_by_two_paths(dir: &tempfile::TempDir) -> (PinnedObjects, PinnedObjectId, [String; 2]) {

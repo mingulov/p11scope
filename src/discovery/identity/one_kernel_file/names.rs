@@ -108,8 +108,31 @@ impl Name {
     }
 }
 
-/// How a file was first seen: the mapping, the device and the pin of a name.
-pub(in crate::discovery::identity) type FirstSight = (MappingFileKey, u64, Pin);
+/// How a file was first seen: the mapping, the device and the pin of a name, and
+/// the device and inode that maps showed for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::discovery::identity) struct FirstSight {
+    pub(in crate::discovery::identity) mapping: MappingFileKey,
+    pub(in crate::discovery::identity) fd_dev: u64,
+    pub(in crate::discovery::identity) pin: Pin,
+    pub(super) shown: ObjectKey,
+}
+
+impl FirstSight {
+    pub(super) fn of(entry: &Entry) -> Self {
+        Self {
+            mapping: entry.mapping,
+            fd_dev: entry.fd_dev,
+            pin: entry.pin,
+            shown: Name::of(entry).reported_key(),
+        }
+    }
+
+    /// Whether the file was first seen by this name.
+    fn is_of(&self, name: &Name) -> bool {
+        (self.mapping, self.fd_dev, self.pin) == (name.mapping, name.fd_dev, name.pin)
+    }
+}
 
 /// All names of an object that has more than one, its present one included.
 /// Copies of an entry share them: that two paths are one file is a fact about
@@ -286,7 +309,7 @@ impl Names {
     }
 
     pub(super) fn add(&self, name: Name) {
-        let is_first = self.given() == Some((name.mapping, name.fd_dev, name.pin));
+        let is_first = self.given().is_some_and(|first| first.is_of(&name));
         let mut list = self.list();
         if !list.iter().any(|known| known.same_as(&name)) {
             let in_maps = list.iter().take_while(|it| it.key_is_in_maps()).count();

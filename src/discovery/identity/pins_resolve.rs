@@ -318,11 +318,11 @@ impl PinnedObjects {
 
     pub(crate) fn owned_timing_key(&self, id: PinnedObjectId) -> Option<PinnedTimingKey> {
         let entry = self.by_id.get(&id)?;
-        let (mapping, fd_dev, pin) = entry.known_as();
+        let first = entry.known_as();
         (!entry.sha256.is_empty()).then(|| PinnedTimingKey {
-            mapping,
-            fd_dev,
-            pin,
+            mapping: first.mapping,
+            fd_dev: first.fd_dev,
+            pin: first.pin,
             sha256: Arc::from(entry.sha256.as_str()),
         })
     }

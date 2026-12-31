@@ -29,7 +29,8 @@ mod question;
 mod scripted;
 mod value;
 
-use self::names::{FirstSight, WeakNames};
+pub(super) use self::names::FirstSight;
+use self::names::WeakNames;
 pub(crate) use self::names::{Name, Names};
 pub use self::value::KernelFileIdentity;
 
@@ -314,10 +315,6 @@ impl Entry {
         self.names.are_of_one_file(&other.names)
     }
 
-    fn sight(&self) -> FirstSight {
-        (self.mapping, self.fd_dev, self.pin)
-    }
-
     /// The mapping, device and pin that the file was first known by. This gives
     /// the identity out, and it stays, so a file that was never compared is
     /// compared with the known ones here: nobody can read an identity too early.
@@ -360,7 +357,7 @@ impl Entry {
 
     /// Gives out the identity of a file that was compared, and makes it a known one.
     fn settle(&self) -> FirstSight {
-        let given = self.names.give(self.sight());
+        let given = self.names.give(FirstSight::of(self));
         if self.can_have_names() {
             self.names.add(Name::of(self));
             with_seen(|seen| seen.remember(&self.sha256, &self.names));
@@ -779,8 +776,7 @@ fn least_view(files: &[Candidate], first: &[usize], rep: usize, pinned: &PinnedO
     let own = |at: usize| {
         files[at].new.map(|id| {
             let entry = &pinned.by_id[&id];
-            let triple = (entry.mapping, entry.fd_dev, entry.pin);
-            (KernelFileIdentity::of(triple), entry.pin)
+            (KernelFileIdentity::of(FirstSight::of(entry)), entry.pin)
         })
     };
     (0..files.len())

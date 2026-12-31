@@ -350,7 +350,7 @@
         }
     }
 
-    type KnownAs = (MappingFileKey, u64, Pin);
+    type KnownAs = FirstSight;
 
     /// The one row where two files have one identity and one digest: a copy with
     /// the numbers and the bytes of its original. They are one module by design.

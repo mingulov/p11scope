@@ -42,9 +42,9 @@ _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py", "scr
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
            "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
            "scripts/json_schema.py",
-           # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`)
-           # and the shared skip-reason sentences both checkers load by name.
-           "scripts/lib/splitsources.py",
+           # The qualifier makes its providers' manifests with the script.
+           "scripts/p11scope-manifest.py",
+           # The shared skip-reason sentences both checkers load by name.
            "scripts/lib/report_reasons.py",
            "docs/schema/reasons-v3.json",
            "scripts/system-scope-measure.py", "scripts/trace_tail.py",
@@ -78,15 +78,15 @@ _NATIVE = ("scripts/inventory-native-oracle.py", "scripts/qualify-cgroup-trace.p
 CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/lib.sh",
     "scripts/lane-lib-oracle-1.py", "scripts/cleanup-traps.sh", "scripts/_loader.py",
     "scripts/_canary_emit.py", "scripts/json_schema.py",
+    # The canary lanes make their providers' manifests with the script.
+    "scripts/p11scope-manifest.py",
     # The staged checker enforces the product schema above its own
     # directory; the object cells run it from the stage.
     "docs/schema/observed-profile-v3.schema.json",
     "scripts/capture-stopped-canary.py", "scripts/canary_process_custody.py",
     "scripts/check-canary-evidence.py", "scripts/trace_tail.py", "scripts/check-capture-evidence.py",
     "scripts/check-bpf-map-defs.py",
-    # Import closure of the staged check-capture-evidence.py (top-level `import splitsources`)
-    # and the shared skip-reason sentences it loads by name.
-    "scripts/lib/splitsources.py",
+    # The shared skip-reason sentences the staged checker loads by name.
     "scripts/lib/report_reasons.py",
     "docs/schema/reasons-v3.json",
     "scripts/dump-owned-bpf-maps.py", "scripts/qualify-task-storage-canary.py", ".release-rust-version",

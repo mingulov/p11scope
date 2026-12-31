@@ -245,7 +245,7 @@ def _parse_workflow(name):
 # instead of passing the boundary checks vacuously.
 _PINNED_RUN_COUNTS = {
     ("package-preview.yml", "package"): 14,
-    ("ci-scripts.yml", "scripts"): 86,
+    ("ci-scripts.yml", "scripts"): 85,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
     ("privileged-installed.yml", "privacy-canaries"): 8,
@@ -274,7 +274,7 @@ _PINNED_NAMED_STEPS = {
         "Prepare owned hosted test storage",
         "Check hosted capture prerequisites",
         "Reconstruct pinned dependency sources",
-        "Build observer and discovery helper",
+        "Build observer",
         "Run four gated system-scope cells",
         "Validate four required capture records",
         "Collect bounded capture context",
@@ -691,7 +691,7 @@ class WrapperTests(unittest.TestCase):
             directory = Path(directory)
             result, summary, _ = self._run_wrapped(
                 ["bash", "-c",
-                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; true'],
+                 'echo "build:script-smoke" >"$RUN_PRIVATE_STAGE_FILE"; true'],
                 directory)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, (FIXED_STEP_PASS + "\n").encode())
@@ -701,7 +701,7 @@ class WrapperTests(unittest.TestCase):
         # The summary path must not depend on a child-created
         # receipt: the wrapper owns the parent, so a pre-receipt
         # refusal still lands its staged line. Exit code preserved.
-        staged = ("step failed at stage build:discover; exit 3; "
+        staged = ("step failed at stage build:script-smoke; exit 3; "
                   "output withheld")
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -710,7 +710,7 @@ class WrapperTests(unittest.TestCase):
             result = subprocess.run(
                 [str(ROOT / "scripts/ci/run-private.sh"), str(summary),
                  "--", "bash", "-c",
-                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; '
+                 'echo "build:script-smoke" >"$RUN_PRIVATE_STAGE_FILE"; '
                  "exit 3"],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env=env, cwd=ROOT)
@@ -739,7 +739,7 @@ class WrapperTests(unittest.TestCase):
             directory = Path(directory)
             result, summary, _ = self._run_wrapped(
                 ["bash", "-c",
-                 'echo "build:discover" >"$RUN_PRIVATE_STAGE_FILE"; '
+                 'echo "build:script-smoke" >"$RUN_PRIVATE_STAGE_FILE"; '
                  "exit 3"],
                 directory, canary=True)
         self.assertEqual(result.returncode, 3)
@@ -872,8 +872,7 @@ class EmitterTests(unittest.TestCase):
             "build:privacy-gate",
             "build:attach-e2e",
             "build:static-build",
-            "build:discover",
-            "build:helper-smoke",
+            "build:script-smoke",
             "build:static-smoke",
             "build:hostile-smoke",
             "build:dist",
@@ -898,18 +897,18 @@ class EmitterTests(unittest.TestCase):
 
     def test_stage_failure_rejects_nonmember_and_bad_codes(self):
         for stage in ("", "build", "build:", "build:EVIL",
-                      "build:discover ", " export-source",
+                      "build:script-smoke ", " export-source",
                       "export-source\npackage-release",
-                      "build:discover\nprivacy canary passed",
+                      "build:script-smoke\nprivacy canary passed",
                       "../../../etc/passwd", "step failed; output withheld",
-                      None, 0, b"build:discover"):
+                      None, 0, b"build:script-smoke"):
             with self.subTest(stage=stage):
                 with self.assertRaises(ValueError):
                     emit.render_step_stage_failure(stage, 1)
         for code in (0, -1, 256, 999, "1", None, True, 1.0):
             with self.subTest(code=code):
                 with self.assertRaises(TypeError):
-                    emit.render_step_stage_failure("build:discover", code)
+                    emit.render_step_stage_failure("build:script-smoke", code)
 
     def test_read_stage_token_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -927,9 +926,9 @@ class EmitterTests(unittest.TestCase):
             garbage.write_text("not a stage\n")
             self.assertIsNone(emit.read_stage_token(garbage))
             valid = directory / "valid.stage"
-            valid.write_text("build:discover\n")
+            valid.write_text("build:script-smoke\n")
             self.assertEqual(emit.read_stage_token(valid),
-                             "build:discover")
+                             "build:script-smoke")
             padded = directory / "padded.stage"
             padded.write_text("  export-source  \n")
             self.assertEqual(emit.read_stage_token(padded),
@@ -938,11 +937,11 @@ class EmitterTests(unittest.TestCase):
             # even when trailing lines carry garbage, and a garbage
             # first line never resolves through a later valid one.
             trailed = directory / "trailed.stage"
-            trailed.write_text("build:discover\nEVIL\n")
+            trailed.write_text("build:script-smoke\nEVIL\n")
             self.assertEqual(emit.read_stage_token(trailed),
-                             "build:discover")
+                             "build:script-smoke")
             buried = directory / "buried.stage"
-            buried.write_text("EVIL\nbuild:discover\n")
+            buried.write_text("EVIL\nbuild:script-smoke\n")
             self.assertIsNone(emit.read_stage_token(buried))
             binary = directory / "binary.stage"
             binary.write_bytes(b"\xff\xfe invalid utf-8 \x00\n")
@@ -952,12 +951,12 @@ class EmitterTests(unittest.TestCase):
             self.assertIsNone(emit.read_stage_token(nested))
 
     def test_emit_cli_stage_file_end_to_end(self):
-        staged = ("step failed at stage build:discover; exit 3; "
+        staged = ("step failed at stage build:script-smoke; exit 3; "
                   "output withheld")
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             token = directory / "token.stage"
-            token.write_text("build:discover\n")
+            token.write_text("build:script-smoke\n")
             summary = directory / "staged.summary"
             result = subprocess.run(
                 [sys.executable, "-I", str(ROOT / "scripts/_canary_emit.py"),

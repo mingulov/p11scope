@@ -776,8 +776,8 @@ See [When a named file is not the one in use](#when-a-named-file-is-not-the-one-
 The script's `-o` file must not exist; `--force` replaces a file or link
 there through a temporary file beside it, never following the link.
 `p11scope-manifest --help` prints its usage on stdout and
-exits 0. There is no isolation flag: with nothing loaded or run, there is
-nothing to fence, and providers you do not trust are safe to list.
+exits 0. There is no isolation flag: it loads nothing and runs nothing,
+so there is nothing to fence, and providers you do not trust are safe to list.
 
 The isolated profile is a damage-reduction fence, not a full sandbox.
 It protects the host from the provider, not the honesty of the manifest:

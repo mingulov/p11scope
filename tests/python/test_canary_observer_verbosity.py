@@ -109,6 +109,7 @@ int main(int argc, char **argv) {
 DISCOVER_C = r"""
 #include <stdio.h>
 #include <string.h>
+void *C_GetFunctionList(void) { return 0; }
 int main(int argc, char **argv) {
     const char *out = 0;
     for (int i = 1; i + 1 < argc; i++)

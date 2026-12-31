@@ -772,7 +772,9 @@ def _validate_canary_inputs(facts, bundle, candidate, input_uid, source):
         "privacy-provider.so": (work / "privacy-provider.so", "privacy-provider"),
         "dump-task-storage": (work / "task-storage-reader/dump-task-storage", "reader"),
         "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader"),
-        "p11scope-manifest.py": (ROOT / "scripts/p11scope-manifest.py", "source")}
+        # The script's recorded path is provenance (prepare and verify
+        # see different trees); the bytes against the bundle bind it.
+        "p11scope-manifest.py": (Path(artifacts["p11scope-manifest.py"]["source"]), "source")}
     obj = Path(artifacts["default-ebpf"]["source"])
     require(obj.parent.name == "out"
             and obj.parent.parent.parent == work / "default-build/release/build/p11scope" and obj.name == "p11scope-ebpf",

@@ -232,7 +232,7 @@ def static_elf(data):
 def public_observer(path, sha, tree, version, rust, bpf_rust):
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
-        require(len(members) == 8, "exact eight-file public artifact required")
+        require(len(members) == 6, "exact six-file public artifact required")
         files = {}
         total = 0
         for member in members:

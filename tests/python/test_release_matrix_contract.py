@@ -695,7 +695,7 @@ class MatrixContract(unittest.TestCase):
         self.assertIn("scripts/qualify_records.py", self.references("scripts/qualify-public-cli.sh"))
         self.assertIn("tests/fixtures/catalog-driver.c", self.references("scripts/inventory-native-oracle.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-capture-evidence.py"))
-        self.assertIn("scripts/lib/splitsources.py", self.references("scripts/check-capture-evidence.py"))
+        self.assertNotIn("scripts/lib/splitsources.py", self.references("scripts/check-capture-evidence.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/check-canary-evidence.py"))
         self.assertIn("scripts/_canary_emit.py", self.references("scripts/qualify-e16-surfaces.py"))
         # A commented mention is not a reference.
@@ -2012,6 +2012,7 @@ class MatrixContract(unittest.TestCase):
         for mode, bits in cells:
             bundle, facts = self.canary_inputs(mode, bits)
             facts["source_root"] = str(repo)
+            facts["artifacts"]["p11scope-manifest.py"]["source"] = str(repo / "scripts/p11scope-manifest.py")
             for step in facts["builds"]: step["cwd"] = str(repo)
             if native_inputs:
                 for name in ("canary_workload", "matrix-provider.so", "privacy-provider.so"):

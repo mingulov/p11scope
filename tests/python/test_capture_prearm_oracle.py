@@ -28,6 +28,7 @@ class PrearmOracleTests(unittest.TestCase):
     def check(self, sources, uncorroborated):
         evidence = {
             "discovery": copy.deepcopy(self.oracle.discovery_fixture(tuple(sources))),
+            "surfaces": [],
             "manifest_object_fallbacks": [],
             "discovery_conflicts": 0,
             "discovery_uncorroborated": uncorroborated,

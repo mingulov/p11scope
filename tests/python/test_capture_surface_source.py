@@ -48,13 +48,26 @@ def build_clean(oracle, discovery):
 
 def build_g2(oracle):
     evidence = oracle.evidence_fixture(
-        oracle.LEGACY_SURFACES + oracle.LEGACY_SURFACES,
+        oracle.LEGACY_SURFACES,
         sources=("scan", "manifest"))
     evidence["surfaces"][0]["source"] = (
         f"{evidence['discovery'][0]['path']} table 2.40")
+    evidence["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 68,
+            "file_offset": 12352,
+            "linkage": "live_return",
+            "exports_agreeing": 0,
+        }
+    ]
+    evidence["discovery"][0]["corroboration"] = ["uncorroborated"]
+    evidence["discovery"][0]["corroborated"] = False
     evidence.update(
-        table_entries=68, slots=2, attached_probes=4, in_flight_at_end=1,
-        aliased=[[f"C_Alias_{index}" for index in range(67)]])
+        table_entries=68, slots=3, attached_probes=6, in_flight_at_end=1,
+        discovery_uncorroborated=1,
+        aliased=[sorted(oracle.G2_OK_NAMES)])
     return oracle.document_fixture(evidence)
 
 
@@ -62,11 +75,33 @@ def build_g3(oracle):
     evidence = oracle.evidence_fixture(
         oracle.LEGACY_SURFACES + oracle.LEGACY_SURFACES,
         sources=("scan", "manifest"))
-    evidence["surfaces"][0]["source"] = (
-        f"{evidence['discovery'][0]['path']} table 2.40")
+    path = evidence["discovery"][0]["path"]
+    evidence["surfaces"][0]["source"] = f"{path} table 2.40"
+    evidence["surfaces"][1]["source"] = "symbols"
+    evidence["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 68,
+            "file_offset": 938016,
+            "linkage": "exports",
+            "exports_agreeing": 68,
+        },
+        {
+            "source": "manifest",
+            "version": [0, 0],
+            "entries": 68,
+            "file_offset": None,
+            "linkage": "manifest",
+            "exports_agreeing": None,
+        },
+    ]
+    evidence["discovery"][0]["corroboration"] = ["agreed"]
     evidence.update(
         table_entries=68, slots=68, attached_probes=136, event_loss=1,
-        unmatched_closes=1,
+        unmatched_closes=1, discovery_truncated=1,
+        skipped=[{"name": "discovery subject",
+                  "reason": report_reasons.text("DISCOVERY_UNAVAILABLE")}],
         scheduling=oracle.scheduling_fixture(capture_event_loss=1))
     document = oracle.document_fixture(evidence)
     document["functions"] = oracle.function_items(
@@ -156,44 +191,62 @@ class SurfaceSourceTests(unittest.TestCase):
             self.oracle.validate_clean_metrics(document, {"C_Initialize": 1})
 
     def test_g1_healthy(self):
-        """Healthy twin: G1's five true provenance rows pass."""
+        """Healthy twin: G1's single true provenance row passes."""
         oracle = self.oracle
         evidence = oracle.evidence_fixture(
-            oracle.G1_SURFACES, sources=("scan", "manifest"))
+            oracle.G1_SURFACES, sources=("scan",))
         path = evidence["discovery"][0]["path"]
-        for surface, source in zip(evidence["surfaces"], [
-            "legacy_function_list",
-            f"{path} table 2.40",
-            "interface[0] exact_standard",
-            f"{path} table 3.0",
-            "interface[2] exact_standard",
-        ]):
-            surface["source"] = source
+        evidence["surfaces"][0]["source"] = f"{path} table 2.40"
+        evidence["discovery"][0]["tables"] = [
+            {
+                "source": "scan",
+                "version": [2, 40],
+                "entries": 67,
+                "file_offset": 17216,
+                "linkage": "live_return",
+                "exports_agreeing": 0,
+            }
+        ]
+        evidence["discovery"][0]["corroboration"] = ["single_source"]
         evidence.update(
-            table_entries=161, slots=93, attached_probes=186,
-            vendor_interfaces=1, interface_list="ok",
+            table_entries=68, slots=66, attached_probes=132,
+            vendor_interfaces=0, interface_list="absent",
             aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
-            skipped=[{"name": "C_GetFunctionStatus",
-                      "reason": report_reasons.text("NULL_POINTER_REASON")}] * 2)
+            skipped=[
+                {"name": "C_GetFunctionStatus",
+                 "reason": report_reasons.text("NULL_POINTER_REASON")},
+                {"name": "discovery subject",
+                 "reason": report_reasons.text("MANIFEST_OBJECT_UNAVAILABLE")},
+            ])
         self.oracle.validate_induced("G1", oracle.document_fixture(evidence))
 
     def test_g1_forged_source_refused(self):
         """Killing test: G1 with a forged surface source is refused."""
         oracle = self.oracle
         evidence = oracle.evidence_fixture(
-            oracle.G1_SURFACES, sources=("scan", "manifest"))
-        path = evidence["discovery"][0]["path"]
-        evidence["surfaces"][0]["source"] = f"{path} table 2.40"
-        evidence["surfaces"][1]["source"] = "legacy_function_list"
-        evidence["surfaces"][2]["source"] = f"{path} table 3.0"
-        evidence["surfaces"][3]["source"] = "interface[0] exact_standard"
-        evidence["surfaces"][4]["source"] = "forged-provenance"
+            oracle.G1_SURFACES, sources=("scan",))
+        evidence["surfaces"][0]["source"] = "forged-provenance"
+        evidence["discovery"][0]["tables"] = [
+            {
+                "source": "scan",
+                "version": [2, 40],
+                "entries": 67,
+                "file_offset": 17216,
+                "linkage": "live_return",
+                "exports_agreeing": 0,
+            }
+        ]
+        evidence["discovery"][0]["corroboration"] = ["single_source"]
         evidence.update(
-            table_entries=161, slots=93, attached_probes=186,
-            vendor_interfaces=1, interface_list="ok",
+            table_entries=68, slots=66, attached_probes=132,
+            vendor_interfaces=0, interface_list="absent",
             aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
-            skipped=[{"name": "C_GetFunctionStatus",
-                      "reason": report_reasons.text("NULL_POINTER_REASON")}] * 2)
+            skipped=[
+                {"name": "C_GetFunctionStatus",
+                 "reason": report_reasons.text("NULL_POINTER_REASON")},
+                {"name": "discovery subject",
+                 "reason": report_reasons.text("MANIFEST_OBJECT_UNAVAILABLE")},
+            ])
         with self.assertRaises(AssertionError):
             self.oracle.validate_induced(
                 "G1", oracle.document_fixture(evidence))

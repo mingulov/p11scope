@@ -1051,6 +1051,12 @@
       }
     },
     {
+      "file": "src/discovery/engine_tests.rs",
+      "path": "discovery::engine::tests::lifecycle_selection_helper_entrypoint",
+      "reason": "private manifest helper; invoked by selection recovery tests",
+      "cell": "helper"
+    },
+    {
       "file": "src/discovery/identity/file_proof/tests.rs",
       "path": "discovery::identity::file_proof::tests::time_from_a_change_to_the_answer",
       "reason": "measurement: reads a 200 MB file",

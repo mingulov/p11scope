@@ -47,6 +47,7 @@ owned_state! {
         /// The pin gaps of staged files that could not be hooked, once
         /// each; withdrawn when a later pass hooks them.
         staged_skips: Vec<Skipped>,
+        released: BTreeSet<PathBuf>,
         named_paths_seen: Option<std::time::Instant>,
         /// Proc root the kernel-thread classifier reads (`/proc` in
         /// production; tests point it at a fixture dir).
@@ -355,6 +356,37 @@ impl CaptureInputs {
         }
     }
 
+    /// A rewritten listed file gives up its pin, so that the passes that ask
+    /// for listed files without hooks pin, read and hook it anew.
+    pub(in crate::discovery::engine) fn release_staged(&mut self, key: ObjectKey) {
+        let Some(PrearmInput { pins, inputs }) = &mut self.prearm_input else {
+            return;
+        };
+        inputs.retain(|input| {
+            let gone = input.key == key;
+            if gone {
+                self.released.insert(PathBuf::from(&input.path));
+            }
+            !gone
+        });
+        pins.give_up_rewritten(key);
+    }
+
+    /// Whether the last released file has hooks again; `unhooked` are the
+    /// listed files that have none. True once.
+    pub(in crate::discovery::engine) fn released_are_hooked(
+        &mut self,
+        unhooked: &[PathBuf],
+    ) -> bool {
+        let had = !self.released.is_empty();
+        self.released.retain(|path| {
+            unhooked
+                .iter()
+                .any(|other| target_paths_equal(&path.to_string_lossy(), &other.to_string_lossy()))
+        });
+        had && self.released.is_empty()
+    }
+
     /// The functions known from the old bytes of a rewritten file are where
     /// they were no more. The file keeps its place in the list.
     pub(in crate::discovery::engine) fn forget_functions_of(&mut self, key: ObjectKey) {
@@ -426,6 +458,7 @@ impl CaptureInputs {
             module_only: Vec::new(),
             staged_requested: Vec::new(),
             staged_skips: Vec::new(),
+            released: BTreeSet::new(),
             named_paths_seen: None,
             proc_root: PathBuf::from("/proc"),
         }

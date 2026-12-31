@@ -2161,8 +2161,9 @@ is `{name: "counting coverage", reason}` with `reason` one of:
   that was seen, and the file was read again as a new one; its calls from
   then on have a record of their own. A file whose new bytes show no
   complete function table gets no probes.
-- `a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted`: the file is not
-  read a second time in this mode.
+- `a provider file was rewritten during the capture and --module-only has not hooked its new bytes; its calls from then on are not counted`: a
+  listed file that was written over is read and hooked again once its new
+  bytes hold still; the row stays while that has not worked.
 - `a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes`: only its times or its
   mode are known to have changed.
 - `a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them are missing until it was hooked as well`: a container

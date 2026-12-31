@@ -925,7 +925,9 @@ names of NSS), and every function is hooked before the first call. A table
 entry that is not the exported function of the same name is hooked at both
 places and counted once. `--module` with an absolute path reads the same way,
 so `--prearm-module` beside it changes nothing. A listed file that cannot be
-hooked at the start is asked again in each pass. Only listed files get hooks:
+hooked at the start is asked again in each pass, and so is one that is written
+over during the capture: it is hooked again once its new bytes hold still, and
+the report keeps the gap. Only listed files get hooks:
 when a table leads into a library that is not listed, the report names that
 library under `modules_skipped` with `calls may be missing`. A table that a
 program makes while it runs is not read; capture without `--module-only` to

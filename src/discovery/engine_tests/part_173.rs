@@ -458,10 +458,11 @@ fn hooks_that_never_go_make_no_pass_in_every_frame() {
     assert!(!engine.owes_a_look());
 }
 
-/// With `--module-only` nothing is scanned: the old hooks go, the report says
-/// that the file gets none again, and no work is left.
+/// With `--module-only` nothing is scanned: the old hooks go at once, the
+/// report says so, and the file is left to the passes that ask again for
+/// listed files without hooks (none is listed by path here).
 #[test]
-fn with_module_only_a_rewritten_file_loses_its_hooks_for_good() {
+fn with_module_only_a_rewritten_file_loses_its_old_hooks() {
     let (_fixture, mut engine, mut session, _scope, _old) = two_processes_with_one_hooked_file();
     let library = engine.inputs.module_hints[0].clone();
     engine.inputs.module_only = vec![library.clone()];
@@ -469,16 +470,18 @@ fn with_module_only_a_rewritten_file_loses_its_hooks_for_good() {
     append_to(&library);
     assert_eq!(check_and_pass(&mut engine, &mut session), Ok(false));
     assert!(active_slots(&engine).is_empty());
-    assert!(!engine.owes_a_look());
     assert!(engine.refresh_queue.is_empty());
     assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_REASON));
     assert!(has_row(&engine, crate::report_reasons::REWRITTEN_FILE_LEFT_REASON));
-    // Also in the passes after it.
+    wait_until(&mut engine, &mut session, |engine| {
+        engine.rewritten_files.is_empty_for_test()
+    });
+    // Nothing more is done in the passes after it.
+    assert!(!engine.owes_a_look());
     let plan = engine.publish.pinned.revision();
     for _ in 0..3 {
         let outcome = apply_ordinary_batch(&mut engine, &mut session, Vec::new()).unwrap();
         assert!(!outcome.changed);
-        assert!(engine.rewritten_files.is_empty_for_test());
         assert!(engine.publish.pinned.rewritten().is_empty());
         assert_eq!(engine.publish.pinned.revision(), plan);
     }

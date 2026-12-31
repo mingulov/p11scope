@@ -162,8 +162,7 @@ has the gap "a library file is open for writing; calls into it are not counted
 until it is closed", and after about 5 seconds a line on standard error names the
 library. A program that never closes such a file keeps its calls out of the
 report; this can be so with a library that a program makes in memory
-(`memfd_create`). With `--module-only`, a listed library that is open for writing
-when the capture starts gets no probes later either.
+(`memfd_create`).
 
 `touch`, a new mode and a new file put in place of the old
 one, as package managers and `mv` do, hold up nobody.
@@ -1413,8 +1412,9 @@ hooked the copy too; for that it first reads the programs with the old file
 again. The report is partial then and names this. Two files are followed under
 one number, the library and its copy: a third one is refused with a reason.
 
-The file is not hooked again on kernels before 6.6, and with `--module-only`,
-which reads no process a second time. A file named with `--prearm-module` or a manifest
+The file is not hooked again on kernels before 6.6. With `--module-only` a
+listed file is read and hooked again once its new bytes hold still, and the
+report keeps the time without hooks as a gap. A file named with `--prearm-module` or a manifest
 loses what these add to an ordinary scan, and a function table that was known
 only because a process had asked for it during the capture is hooked again only
 when a process asks for it again. A package upgrade puts a

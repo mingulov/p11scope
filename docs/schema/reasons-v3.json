@@ -828,7 +828,7 @@
       "subjects": [
         "counting coverage"
       ],
-      "text": "a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted"
+      "text": "a provider file was rewritten during the capture and --module-only has not hooked its new bytes; its calls from then on are not counted"
     },
     {
       "name": "UNREAD_FILE_REASON",

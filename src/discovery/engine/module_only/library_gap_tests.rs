@@ -737,3 +737,88 @@ fn a_library_of_which_only_the_table_getter_was_called_is_named() {
     assert_eq!(rows(&["C_GetFunctionList", "C_GetSlotList"]), 0);
     assert_eq!(rows(&["C_GetFunctionList"]), 1);
 }
+
+/// One batch after a look at the pinned files.
+fn look_and_batch(engine: &mut Engine, session: &mut ScriptedSession) {
+    let _ = engine.publish.pinned().check_unchanged();
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    engine
+        .apply_discovery_batch_with(session, Vec::new(), 0, true, false, &mut *collect, None)
+        .expect("a batch over listed files");
+}
+
+fn active_places(engine: &Engine) -> BTreeSet<u64> {
+    let plan = engine.publish.plan();
+    plan.slots
+        .iter()
+        .filter(|slot| plan.is_active(slot.index))
+        .map(|slot| slot.file_offset)
+        .collect()
+}
+
+fn hooked_names(engine: &Engine) -> BTreeSet<String> {
+    let plan = engine.publish.plan();
+    plan.slots
+        .iter()
+        .filter(|slot| plan.is_active(slot.index))
+        .flat_map(|slot| slot.names.clone())
+        .collect()
+}
+
+/// A listed file that is written over is hooked again once its new bytes
+/// hold still; the time without hooks stays in the report.
+#[test]
+fn a_listed_file_that_is_written_over_is_hooked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let listed = dir.path().join("listed.so");
+    std::fs::copy(tabled_library(dir.path()), &listed).unwrap();
+    let other = cell_provider(dir.path(), "other.so", &["-DEXPORT_GFL"]);
+    let new_bytes = std::fs::read(other).unwrap();
+    let mut engine = module_only_capture(std::slice::from_ref(&listed));
+    let old = active_places(&engine);
+    assert!(!old.is_empty());
+    let mut session = ScriptedSession::with_records([], 0);
+    look_and_batch(&mut engine, &mut session);
+    std::fs::write(&listed, new_bytes).unwrap();
+    let start = std::time::Instant::now();
+    while !hooked_names(&engine).contains("C_WaitForSlotEvent") {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(20),
+            "{:?} {:#?}",
+            hooked_names(&engine),
+            engine.publish.counters.object_skips
+        );
+        look_and_batch(&mut engine, &mut session);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let reasons: Vec<&str> = (engine.publish.counters.object_skips.iter())
+        .map(|skip| skip.reason.as_str())
+        .collect();
+    assert!(reasons.contains(&crate::report_reasons::REWRITTEN_FILE_REASON));
+    assert!(
+        !reasons.contains(&crate::report_reasons::REWRITTEN_FILE_LEFT_REASON),
+        "{reasons:?}"
+    );
+}
+
+/// New bytes that are no library get no hooks, and the report keeps saying
+/// that the file's calls are not counted.
+#[test]
+fn a_listed_file_that_turns_unreadable_keeps_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let listed = dir.path().join("listed.so");
+    std::fs::copy(tabled_library(dir.path()), &listed).unwrap();
+    let mut engine = module_only_capture(std::slice::from_ref(&listed));
+    let mut session = ScriptedSession::with_records([], 0);
+    look_and_batch(&mut engine, &mut session);
+    std::fs::write(&listed, b"no library").unwrap();
+    for _ in 0..20 {
+        look_and_batch(&mut engine, &mut session);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(active_places(&engine), BTreeSet::new());
+    assert!(
+        (engine.publish.counters.object_skips.iter())
+            .any(|skip| skip.reason == crate::report_reasons::REWRITTEN_FILE_LEFT_REASON)
+    );
+}

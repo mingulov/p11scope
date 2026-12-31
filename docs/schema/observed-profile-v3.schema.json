@@ -734,7 +734,7 @@
                   "the reaped child's tail drain reached its deadline; its events are unproven",
                   "counting probes were retired mid-capture; calls in the retire window were not observed",
                   "a provider file was rewritten during the capture; calls just after the change can be counted under the old file, and calls after its hooks were taken off were not counted until its new bytes were hooked",
-                  "a provider file was rewritten during the capture and --module-only hooks no file again; its calls from then on are not counted",
+                  "a provider file was rewritten during the capture and --module-only has not hooked its new bytes; its calls from then on are not counted",
                   "a provider file changed during the capture and its bytes were not read again; its hooks stayed, and calls since the change may be calls of other bytes",
                   "a program loaded a changed copy of a provider file while another program still used the file from before; both have one number, and calls through one of them are missing until it was hooked as well",
                   "a provider file was rewritten again and again; its new bytes were read only after a pause of up to 60 seconds, and calls in the pause were not counted",

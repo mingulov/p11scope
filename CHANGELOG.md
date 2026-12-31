@@ -536,8 +536,8 @@ versioned separately and are opaque, exact dispatch keys.
   after, also when no other library is loaded, also in `trace`, and also when
   only functions of its table were hooked. The old hooks go as soon as other
   bytes are seen. Calls before and after the change stay apart in the report.
-  With `--module-only`, which reads nothing a second time, the old hooks go and
-  the report says that the file gets no new ones.
+  With `--module-only` the listed file is read and hooked again the same way,
+  and the report names the time without hooks.
 - A function that would be hooked twice, under two entries for one file, leaves
   out only the second hook. Before, nothing that was loaded with it was counted.
 - With a library that has more functions than p11scope has places for, the

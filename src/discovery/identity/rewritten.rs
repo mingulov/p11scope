@@ -75,6 +75,13 @@ impl PinnedObjects {
             .collect()
     }
 
+    /// The old bytes of a rewritten file leave this set, and the next pin of
+    /// it is one of a file seen for the first time.
+    pub(crate) fn give_up_rewritten(&mut self, key: ObjectKey) {
+        self.evict_key_entries(key);
+        self.admit_rewritten(key);
+    }
+
     /// Ends the refusal of a rewritten file: the next scan pins it as a file
     /// seen for the first time. Nothing under the old pin comes back.
     pub(crate) fn admit_rewritten(&mut self, key: ObjectKey) {

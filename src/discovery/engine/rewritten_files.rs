@@ -359,27 +359,55 @@ impl Engine {
         }
     }
 
-    /// The same with `--module-only`: nothing is scanned there, so no file gets
-    /// hooks again.
+    /// The same with `--module-only`. Nothing is scanned there, so a listed
+    /// file whose old hooks are off gives up its pin, and the passes that ask
+    /// for listed files without hooks read and hook its new bytes. Until then
+    /// the report says that its calls are not counted.
     pub(in crate::discovery::engine) fn leave_rewritten_files(
         &mut self,
         session: &mut dyn EngineSession,
     ) -> bool {
         self.take_hooks_off_rewritten_files();
-        if self.retire.rejected_keys().is_empty() {
-            return false;
-        }
-        let mut views = PendingViewRetirements::new();
-        let outcome = self.replay_pending_conservative(session, &mut false, &mut views);
-        if self.retire.rejected_keys().is_empty() {
-            self.rewritten_files.files.clear();
+        let mut changed = false;
+        if !self.retire.rejected_keys().is_empty() {
+            let mut views = PendingViewRetirements::new();
+            let outcome = self.replay_pending_conservative(session, &mut false, &mut views);
+            changed = outcome.changed;
+            if !self.retire.rejected_keys().is_empty() {
+                return changed;
+            }
             self.publish.leave_rewritten();
             self.mark_partial(
                 crate::render::REWRITTEN_FILE_SUBJECT,
                 crate::report_reasons::REWRITTEN_FILE_LEFT_REASON,
             );
         }
-        outcome.changed
+        let keys: Vec<ObjectKey> = self.rewritten_files.files.keys().copied().collect();
+        let Some(now) = crate::attach::monotonic_ns() else {
+            return changed;
+        };
+        for key in keys {
+            let file = &self.rewritten_files.files[&key];
+            // A file that is written again and again waits longer.
+            if file.due.is_some_and(|due| due > now) {
+                continue;
+            }
+            // Hooks that follow a loader count nothing of the file, and their
+            // records are dropped here.
+            if session.old_hooks(&file.slots, &file.objects) == OldHooks::Function {
+                if let Some(file) = self.rewritten_files.files.get_mut(&key) {
+                    file.waits_for_hooks(now);
+                }
+                continue;
+            }
+            self.learn.forget_run_modules_of(key);
+            self.inputs.release_staged(key);
+            self.publish.admit_rewritten(key);
+            if let Some(mut file) = self.rewritten_files.files.remove(&key) {
+                self.publish.note_replaced(std::mem::take(&mut file.known));
+            }
+        }
+        changed
     }
 
     /// The files whose hooks may be in other bytes.

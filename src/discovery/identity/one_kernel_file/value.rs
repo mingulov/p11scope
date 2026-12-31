@@ -4,21 +4,18 @@
 
 use super::*;
 
-/// The one identity of one kernel file, fixed from its first sight to the
-/// end of the recording: the mount-resolved mapping and stat device the
-/// object went by when it was first seen. Every name of the file shares
-/// it. A group of views the kernel joins all at once, with none known
-/// before, mints the least of them, so two sets that saw the same views
-/// in different orders still mint one identity. Only which file the kept
-/// sight names says which file it is — never its size or ctime, so a
-/// touched file keeps its identity and a changed one is told apart by its
-/// digest, not by a new identity. Like device-plus-inode
-/// before it, a number used again for another file after a delete reads
-/// as the same identity; the digest and the pin-change watch tell the
-/// swap apart, exactly as they did for numbers. Only
-/// this module mints it, from the kept triple it remembers; the content
-/// stays private so no other place can rebuild it from numbers or take it
-/// apart. Numbers render for showing only.
+/// What a file was first seen as: the device and inode of its mapping and the
+/// device that `stat` gave. All names of the file have this one identity, and it
+/// never changes. Views that are joined at once, with none known before, have the
+/// least of them, so sets that saw them in different orders agree.
+///
+/// It does not name one file alone. Compare it together with the digest: where
+/// an overlay repeats the inode numbers, a written copy has the identity of its
+/// original, as has a file that got the number of a deleted one. Two files with
+/// the same numbers and the same bytes are one module, with the hooks of both.
+/// Size and change time are not in it: a touched file is the same file.
+///
+/// Only this module makes one, and the numbers in it are for showing.
 ///
 /// Code outside this module cannot build one from numbers:
 ///

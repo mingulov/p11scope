@@ -125,6 +125,16 @@
             run: row_xino_off_same_numbers,
         },
         TableRow {
+            name: "xino_off_written_copy",
+            kernel: "two files: a written copy keeps the number without xino",
+            source: "ino sharing recorded (keys.rs); Apart verdict assumed",
+            answer: ScriptedAnswer::Apart,
+            before: 2,
+            after: 2,
+            cells: PAIR,
+            run: row_xino_off_written_copy,
+        },
+        TableRow {
             name: "xino_on_composed_numbers",
             kernel: "two files: a chmod copy-up gets a composed number with xino",
             source: "assumed: composed upper ino; Apart truthful (different files)",
@@ -322,12 +332,25 @@
 
     type KnownAs = (MappingFileKey, u64, Pin);
 
+    /// The one row where two files have one identity and one digest: a copy with
+    /// the numbers and the bytes of its original. They are one module by design.
+    const ONE_MODULE_OF_TWO_FILES: &str = "xino_off_same_numbers";
+
+    /// Whoever tells files apart asks for the identity and the digest.
+    fn files_differ(pinned: &PinnedObjects, at: &str) {
+        let all: Vec<_> = pinned.pinned().map(|it| (it.identity(), it.sha256)).collect();
+        let different = all.iter().collect::<BTreeSet<_>>().len();
+        let want = if at.starts_with(ONE_MODULE_OF_TWO_FILES) { 1 } else { all.len() };
+        assert_eq!(different, want, "{at}: {all:?}");
+    }
+
     /// One look: fold, count the objects, and check no known identity moved.
     /// New files may add triples, never move old ones.
     fn look(pinned: &mut PinnedObjects, known: &mut Vec<KnownAs>, want: usize, at: &str) {
         let (_, rows) = fold_same_kernel_files(pinned);
         let objects = pinned.pinned().count();
         assert_eq!(objects, want, "{at}: {objects} objects, want {want}");
+        files_differ(pinned, at);
         let now: Vec<KnownAs> =
             pinned.by_id.values().map(|entry| entry.known_as()).collect();
         for triple in known.iter() {

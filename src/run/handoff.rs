@@ -113,7 +113,11 @@ pub(super) fn prearm_report_owners(
         let Some(pin) = pinned.summary(slot.object) else {
             continue;
         };
-        if pin.identity() == target.identity && slot.file_offset == report.file_offset {
+        // A written copy can have the numbers of its original, and so its
+        // identity. Its bytes tell it apart.
+        let is_target = pin.identity() == target.identity
+            && Some(pin.sha256).filter(|it| !it.is_empty()) == target.sha256.as_deref();
+        if is_target && slot.file_offset == report.file_offset {
             owners.extend(slot.module_ids.iter().copied());
         }
     }

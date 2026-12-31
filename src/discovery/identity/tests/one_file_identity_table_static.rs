@@ -251,6 +251,25 @@
         first: First,
         when: When,
     ) {
+        xino_off_copy(row, dir, first, when, SHA);
+    }
+
+    fn row_xino_off_written_copy(
+        row: &TableRow,
+        dir: &tempfile::TempDir,
+        first: First,
+        when: When,
+    ) {
+        xino_off_copy(row, dir, first, when, "cccccccc");
+    }
+
+    fn xino_off_copy(
+        row: &TableRow,
+        dir: &tempfile::TempDir,
+        first: First,
+        when: When,
+        digest: &str,
+    ) {
         assert_eq!(when, When::Still);
         let at = cell_name(row, first, when);
         let key = overlay(102);
@@ -264,9 +283,13 @@
         let f2 = backing_file(dir, "b.so");
         let mut a = forged_pin(key, SHA, &f1);
         set_mount(&mut a, mapping, libc::makedev(0, 102), true);
-        let mut b = forged_pin(key, SHA, &f2);
+        let mut b = forged_pin(key, digest, &f2);
         set_mount(&mut b, mapping, libc::makedev(0, 102), true);
         review_single_pin(&mut b, MountNamespaceId { device: 1, inode: 99 });
+        if digest != SHA {
+            // The kernel showed that it is the file below the copy.
+            super::test_fixture::mark_pre_copy_up(&mut a);
+        }
         let mut pinned = PinnedObjects::empty();
         let mut known = Vec::new();
         match first {
@@ -279,11 +302,13 @@
                 absorb(&mut pinned, a, &at);
             }
         }
-        // Same number, same bytes, two files: the kernel tells them apart
+        // Same number, two files: the kernel tells them apart
         // and the copy is filed beside the original.
         look(&mut pinned, &mut known, row.before, &at);
         look(&mut pinned, &mut known, row.before, &at);
         apart_entries(&pinned, &at);
+        let identities: BTreeSet<_> = pinned.pinned().map(|it| it.identity()).collect();
+        assert_eq!(identities.len(), 1, "{at}: only the bytes tell them apart");
     }
 
     fn row_xino_on_composed_numbers(

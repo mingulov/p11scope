@@ -773,6 +773,10 @@ fn ownerless_report_resolves_across_opposite_first_sights() {
         prearm_report_owners(&report, &plan, &later),
         BTreeSet::from([plan.modules[0].id]),
     );
+    // A container wrote its copy, which has the numbers of the original on an
+    // overlay without `xino`: use of the one is no use of the other.
+    report.target_object.as_mut().unwrap().sha256 = Some("sha-original".into());
+    assert_eq!(prearm_report_owners(&report, &plan, &later), BTreeSet::new());
 }
 
 #[test]

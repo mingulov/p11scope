@@ -70,3 +70,18 @@ pub(crate) fn let_files_be_unreadable_for_test(pinned: &mut PinnedObjects) {
         }
     }
 }
+
+/// The object goes by the name that another container has for it. The container of
+/// the name that it had is still there.
+pub(crate) fn let_object_go_by_for_test(
+    pinned: &mut PinnedObjects,
+    id: PinnedObjectId,
+    key: ObjectKey,
+) {
+    let entry = pinned.by_id.get_mut(&id).unwrap();
+    entry.names.add(Name::of(entry));
+    entry.raw.key = key;
+    entry.probed_maps_key = None;
+    entry.names.add(Name::of(entry));
+    pinned.raw_to_id.insert(entry.raw.clone(), id);
+}

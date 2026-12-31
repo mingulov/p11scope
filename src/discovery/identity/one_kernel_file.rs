@@ -462,6 +462,24 @@ impl PinnedObjects {
             .is_some_and(|entry| shown(&Name::of(entry)) || entry.names.list().iter().any(shown))
     }
 
+    /// Whether `key` is one of the numbers of the object, by any name it had. A name
+    /// can show another file by now, so this is for a mapping that was proved to be
+    /// the held file already.
+    pub(crate) fn is_known_under(&self, id: PinnedObjectId, key: ObjectKey) -> bool {
+        let keys = BTreeSet::from([key]);
+        self.by_id.get(&id).is_some_and(|it| it.is_named_by(&keys))
+    }
+
+    /// Whether a program that has `key` mapped has this object: one of its names has
+    /// that number and still leads to it.
+    pub(crate) fn is_shown_under(&self, id: PinnedObjectId, key: ObjectKey) -> bool {
+        let shown = |name: &Name| name.keys().any(|it| it == key);
+        self.by_id.get(&id).is_some_and(|entry| {
+            shown(&Name::of(entry))
+                || (entry.names.list().iter()).any(|name| shown(name) && name.stands())
+        })
+    }
+
     /// Whether the object is this file. Where the kernel named both, their keys
     /// decide, else a path that still leads to it.
     pub(crate) fn is_file(&self, id: PinnedObjectId, file: &FileId) -> bool {

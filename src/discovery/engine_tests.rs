@@ -230,6 +230,7 @@ include!("engine_tests/part_170.rs");
 include!("engine_tests/part_172.rs");
 include!("engine_tests/part_177.rs");
 include!("engine_tests/part_179.rs");
+include!("engine_tests/second_container.rs");
 
 #[path = "engine_tests/changed_copy.rs"]
 mod changed_copy;

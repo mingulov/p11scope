@@ -185,15 +185,11 @@ impl Engine {
         }
         // Loader-scoped: this record validates its own loader identity;
         // an unrelated pinned object changing elsewhere does not reject it.
-        #[expect(
-            clippy::disallowed_fields,
-            reason = "a file is found by what a program has mapped"
-        )]
-        let is_mapped =
-            |pin: crate::discovery::identity::PinnedSummary<'_>| pin.key == ObjectKey::of(mapping);
+        // That the mapping is the armed one was compared above; here it is asked
+        // whether the held file goes by its number in any container.
         let pins = self.publish.pinned();
         if !pins.check_object_unchanged(loader).unwrap_or(false)
-            || !pins.summary(loader).is_some_and(is_mapped)
+            || !pins.is_known_under(loader, ObjectKey::of(mapping))
         {
             self.reject_loader_record(
                 "a loader hit failed generation, mapping, identity, or hook-IP validation",

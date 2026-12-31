@@ -537,15 +537,6 @@ impl Engine {
                     .pinned()
                     .owned_timing_key(binding.object)
                     .ok_or(())?;
-                #[expect(
-                    clippy::disallowed_fields,
-                    reason = "a file is found by what a program has mapped"
-                )]
-                let provider_key = self
-                    .publish
-                    .pinned()
-                    .summary(binding.object)
-                    .map(|summary| summary.key);
                 // Provider-scoped: an unrelated pinned object changing in
                 // another process does not invalidate this assessment.
                 if !self
@@ -579,7 +570,10 @@ impl Engine {
                     file_offset,
                     ..
                 } = resolved
-                    && provider_key == Some(ObjectKey { device, inode })
+                    && self
+                        .publish
+                        .pinned()
+                        .is_shown_under(binding.object, ObjectKey { device, inode })
                 {
                     self.publish
                         .capture_facts()
@@ -704,13 +698,11 @@ impl Engine {
                     {
                         return Err(());
                     }
-                    #[expect(
-                        clippy::disallowed_fields,
-                        reason = "a file is found by what a program has mapped"
-                    )]
-                    let provider = self.publish.pinned().summary(binding.object).ok_or(())?.key;
-                    let table_owned = ObjectKey::of(&mapping) == provider
-                        && table.entries.iter().all(|entry| entry.object == provider);
+                    // One view has one name for the file, whichever that is.
+                    let shown = ObjectKey::of(&mapping);
+                    let pins = self.publish.pinned();
+                    let table_owned = pins.is_shown_under(binding.object, shown)
+                        && table.entries.iter().all(|entry| entry.object == shown);
                     table_owned.then_some(table).ok_or(())
                 });
             match decoded {

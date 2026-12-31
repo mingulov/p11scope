@@ -119,6 +119,20 @@
             }
         }
         assert_eq!(known.len(), 2, "{at}: the original plus the copy");
+        if when != When::Before {
+            // Both containers name the original, and the second one shows its copy
+            // now: what a program there loads under the old number is the copy.
+            let original = the_original(&pinned);
+            for (key, shown) in [(overlay(102), true), (overlay(104), false)] {
+                assert!(pinned.is_known_under(original, key), "{at}: {key:?}");
+                assert_eq!(pinned.is_shown_under(original, key), shown, "{at}: {key:?}");
+            }
+            assert!(!pinned.is_known_under(original, copy_key(104)), "{at}");
+        }
+    }
+
+    fn the_original(pinned: &PinnedObjects) -> PinnedObjectId {
+        pinned.pinned().find(|it| it.sha256 == SHA).unwrap().id
     }
 
     fn row_copy_up_of_first(

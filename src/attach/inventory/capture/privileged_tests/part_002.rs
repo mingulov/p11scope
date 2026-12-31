@@ -528,7 +528,7 @@ fn fixture_provider_manifest(
         .pinned()
         .next()
         .context("the fixture pins one object")?;
-    let key = crate::discovery::caller_registry::ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let key = crate::discovery::caller_registry::ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
     let manifest_path = fixture.path.with_extension("dr37.json");
     std::fs::write(&manifest_path, serde_json::to_vec(&manifest)?)?;
     Ok((manifest_path, key))

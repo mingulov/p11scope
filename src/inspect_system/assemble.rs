@@ -593,7 +593,7 @@ pub(super) fn assemble(
         objects.push(CatalogObject {
             path: pin.path.to_string(),
             key: pin.key,
-            identity: Some(pin.identity),
+            identity: Some(pin.identity()),
             sha256: Some(pin.sha256.to_string()),
             build_id: pin.build_id.map(str::to_string),
             identity_source: Some(pin.identity_source),

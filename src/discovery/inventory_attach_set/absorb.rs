@@ -172,7 +172,7 @@ impl InventoryAttachSet {
     /// names offset `O`, resolved to retained object `R`, and `R`
     /// carries an endpoint at `O` (freshly minted or reused from an
     /// earlier pass). Resolution to `Known` already proved the
-    /// same-object identity (by raw key or by content, through live
+    /// same-object identity (by raw key or by identity, through live
     /// reads or already-prepared facts), so this performs no reads
     /// of its own on either path.
     fn slot_matches_for_outcome(
@@ -492,8 +492,8 @@ impl InventoryAttachSet {
                 facts.origins.insert(id, object);
             }
             self.by_raw.entry(target.object_key()).or_default().push(id);
-            self.by_content
-                .entry(target.content_key())
+            self.by_file
+                .entry(AttachModuleKey::of(&target))
                 .or_default()
                 .push(id);
             self.objects.push(target);

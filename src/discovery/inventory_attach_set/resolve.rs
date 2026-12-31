@@ -54,13 +54,13 @@ impl InventoryAttachSet {
                 recorded: false,
             };
         };
-        let Some(content) = pins.content_key(id) else {
+        let Some(file) = module_key(pins, id) else {
             return Resolution::Blocked {
                 reason: format!("{} carries no comparable digest", summary.path),
                 recorded: false,
             };
         };
-        let held = self.held_for(summary.key, &content, pins, id, prepared);
+        let held = self.held_for(summary.key, &file, pins, id, prepared);
         let mut choice = choose(&held, PassFacts::default(), || false);
         // A file that changed after this pass opened it gets no hooks now. If the known
         // one ended for it, its hooks would leave and none come in their place, also
@@ -111,11 +111,11 @@ impl InventoryAttachSet {
     }
 
     /// The retained files that the pinned `id` can be, or be a copy of: those
-    /// under `key` and those with its bytes, and what `id` is to each.
+    /// under `key` and those of its identity, and what `id` is to each.
     fn held_for(
         &mut self,
         key: ObjectKey,
-        content: &PinnedContentKey,
+        file: &AttachModuleKey,
         pins: &PinnedObjects,
         id: PinnedObjectId,
         prepared: Option<&PreparedProviderFacts>,
@@ -141,7 +141,7 @@ impl InventoryAttachSet {
             all.push(one);
         }
         // Each further comparison can be a question to the kernel.
-        for object in self.by_content.get(content).into_iter().flatten() {
+        for object in self.by_file.get(file).into_iter().flatten() {
             if all.iter().any(Held::serves) {
                 break;
             }

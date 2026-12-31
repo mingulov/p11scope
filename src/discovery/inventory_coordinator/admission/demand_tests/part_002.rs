@@ -268,7 +268,7 @@ fn preedge_caller_for_demand(
         .pins()
         .summary(object)
         .expect("the lane pins the required object");
-    let key = ModuleKey::known(summary.identity, (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()));
+    let key = ModuleKey::known(summary.identity(), (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()));
     coordinator.registry_mut().apply_admitted(
         Admitted::for_test(caller, pid),
         ModuleInfo {
@@ -617,7 +617,7 @@ fn a_call_dates_the_row_that_is_mapped_and_not_one_that_ended() {
     let registry = coordinator.registry();
     let ended = registry.edges_of(caller).next().unwrap().module;
     let summary = lane_b.subset().pins().summary(object_b).unwrap();
-    let key = ModuleKey::known(summary.identity, Some(summary.sha256.to_string()));
+    let key = ModuleKey::known(summary.identity(), Some(summary.sha256.to_string()));
     let info = ModuleInfo {
         path: summary.path.to_string(),
         key: key.clone(),

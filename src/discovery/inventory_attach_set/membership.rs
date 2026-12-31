@@ -300,12 +300,10 @@ impl InventoryAttachSet {
         let file = |id: &EndpointId| self.endpoints[id.0 as usize].object;
         let seen: BTreeSet<AttachObjectId> = members.iter().map(file).collect();
         let is_other_file = |id: &EndpointId| {
-            let target = &self.objects[file(id).0 as usize];
-            let raw = target.object_key();
-            !target.has_ended()
+            !self.objects[file(id).0 as usize].has_ended()
                 && !seen.contains(&file(id))
-                && self.by_raw.get(&raw).is_some_and(|pair| {
-                    pair.contains(&file(id)) && pair.iter().any(|object| seen.contains(object))
+                && self.by_file.get(key).is_some_and(|files| {
+                    files.contains(&file(id)) && files.iter().any(|object| seen.contains(object))
                 })
         };
         let previous = self.modules.get(key).and_then(|it| it.members.as_ref());

@@ -71,6 +71,15 @@ pub(crate) struct AttachModuleKey {
     pub sha256: String,
 }
 
+impl AttachModuleKey {
+    pub(super) fn of(target: &RetainedInventoryTarget) -> Self {
+        Self {
+            identity: target.identity(),
+            sha256: target.sha256().to_string(),
+        }
+    }
+}
+
 /// The admission verdict the inventory output shows for one module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AttachVerdict {

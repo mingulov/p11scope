@@ -726,7 +726,7 @@ fn prearm_mapped_rows_emit_pre_attach_and_undeclared_windows() {
         .expect("one pinned object");
     let object = summary.id;
     let (key, sha256) = (summary.key, summary.sha256.to_string());
-    let identity = summary.identity;
+    let identity = summary.identity();
     coordinator.absorb_prearm_plan(1_000);
     let delta = coordinator.take_target_delta();
     assert_eq!(delta.endpoints.len(), 2);

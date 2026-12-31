@@ -71,7 +71,7 @@ impl ProviderScene {
                     .pinned()
                     .find(|pin| pin.id == *object)
                     .unwrap();
-                ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()))
+                ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()))
             })
             .collect::<Vec<_>>();
         let physical_a_file = lane

@@ -406,7 +406,7 @@ impl SameCallerProviders {
                     .expect("each provider has an original held target");
                 (
                     pin.path.to_owned(),
-                    ModuleKey::known(pin.identity, Some(pin.sha256.to_owned())),
+                    ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned())),
                 )
             })
             .collect();
@@ -602,7 +602,7 @@ fn native_semantic_multiprovider_candidates_bind_per_provider() {
             (
                 *object,
                 pin.path.to_owned(),
-                ModuleKey::known(pin.identity, Some(pin.sha256.to_owned())),
+                ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned())),
             )
         })
         .collect();
@@ -739,7 +739,7 @@ fn native_semantic_refresh_late_attested_caller_is_not_starved_by_unrelated_mapp
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
     let caller = scene.admit(children[5].id(), 105);
     scene.map_module(caller, children[5].id(), &module, pin.path, 205);
     let attempts = scene
@@ -764,7 +764,7 @@ fn native_semantic_failed_refresh_attempts_remain_bounded_and_fair() {
         AttestedSemanticLane::start(fixture.subset(), &Scope::System, BackendSelection::Auto)
             .unwrap();
     let pin = lane.subset().pins().pinned().next().unwrap();
-    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
     let children: Vec<_> = (0..5).map(|_| OwnedStoppedChild::new()).collect();
     let callers: Vec<_> = children
         .iter()

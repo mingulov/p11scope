@@ -402,7 +402,7 @@ impl RealScene {
                     .find(|pin| pin.id == *id)
                     .unwrap();
                 (
-                    ModuleKey::known(pin.identity, Some(pin.sha256.to_owned())),
+                    ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned())),
                     pin.path.to_owned(),
                 )
             })

@@ -350,7 +350,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // As the pass names it: one identity, however many numbers the
         // containers show for the file.
         let key = ModuleKey::known(
-            summary.identity,
+            summary.identity(),
             (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()),
         );
         let info = match self

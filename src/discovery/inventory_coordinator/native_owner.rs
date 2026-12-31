@@ -363,11 +363,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // the one of the programs that called so far: the one identity
                 // the pass, and with it the attach set, knows them all by.
                 let attach_key = AttachModuleKey {
-                    identity: summary.identity,
+                    identity: summary.identity(),
                     sha256: sha256.clone(),
                 };
                 let verdict = verdicts.get(&attach_key);
-                let key = ModuleKey::known(summary.identity, Some(sha256));
+                let key = ModuleKey::known(summary.identity(), Some(sha256));
                 Some((
                     key.clone(),
                     native_module_info(&self.engine, module, key, verdict),

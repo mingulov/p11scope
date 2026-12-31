@@ -49,9 +49,7 @@
 use crate::attach::AttachBackend;
 use crate::attach::capture::MapperEstimate;
 use crate::capacity::InventoryBudget;
-use crate::discovery::identity::{
-    PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
-};
+use crate::discovery::identity::{PinnedObjectId, PinnedObjects, RetainedInventoryTarget};
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
 use p11scope_providers::{
     FileAnswer, FileChoice, FoundBy, Held, Hooks, LookFor, PassFacts, Relation, choose,
@@ -84,10 +82,13 @@ pub(crate) struct InventoryAttachSet {
     /// for a library and its changed copy.
     by_raw: BTreeMap<ObjectKey, Vec<AttachObjectId>>,
     /// Raw keys recorded in `by_raw` beyond each object's own: views of a
-    /// retained object found by its bytes. Bounded by the
+    /// retained object found by its identity. Bounded by the
     /// endpoint budget.
     aliases: usize,
-    by_content: BTreeMap<PinnedContentKey, Vec<AttachObjectId>>,
+    /// The retained objects of each file, whatever numbers a later pass sees it
+    /// under. A place must not go to an object of another file: its calls would
+    /// belong to two modules, or to none.
+    by_file: BTreeMap<AttachModuleKey, Vec<AttachObjectId>>,
     /// Endpoints each admitted module was last admitted with, and which.
     modules: BTreeMap<AttachModuleKey, ModuleRecord>,
     /// Entries of `by_member` in all, at most `MEMBERSHIP_FACTOR` per endpoint
@@ -143,7 +144,7 @@ impl InventoryAttachSet {
             objects: Vec::new(),
             by_raw: BTreeMap::new(),
             aliases: 0,
-            by_content: BTreeMap::new(),
+            by_file: BTreeMap::new(),
             modules: BTreeMap::new(),
             memberships: 0,
             by_member: BTreeMap::new(),
@@ -205,14 +206,8 @@ impl InventoryAttachSet {
 
 fn module_key(pins: &PinnedObjects, object: PinnedObjectId) -> Option<AttachModuleKey> {
     let summary = pins.summary(object)?;
-    // As before the identity: only an object a scan reported under a
-    // rendering files a key. Pins no scan mapped file nothing, so the
-    // set's budget, verdicts and membership keep their old members.
-    if pins.reported_key(object).is_none() || summary.sha256.is_empty() {
-        return None;
-    }
-    Some(AttachModuleKey {
-        identity: summary.identity,
+    (!summary.sha256.is_empty()).then(|| AttachModuleKey {
+        identity: summary.identity(),
         sha256: summary.sha256.to_string(),
     })
 }

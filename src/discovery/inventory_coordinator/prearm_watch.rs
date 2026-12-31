@@ -552,7 +552,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> bool {
         let pin = pins.summary(object);
         let pin_sha = pin.map(|pin| pin.sha256.to_string()).unwrap_or_default();
-        let pin_identity = pin.map(|pin| pin.identity);
+        let pin_identity = pin.map(|pin| pin.identity());
         self.registry.modules().any(|module| {
             let crate::discovery::caller_registry::ModuleKey::Known { identity, sha256 } =
                 &module.key

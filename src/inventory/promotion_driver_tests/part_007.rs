@@ -414,7 +414,7 @@ fn hold_rediscloses_settlement_after_terminal_commit_applies_calls() {
     assert!(pinning.stale.is_empty());
     let pin = pinning.pins.pinned().next().expect("one pin");
     assert_eq!(pin.id, PinnedObjectId(0), "the pin names object 0");
-    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
     let slot = crate::plan::Slot {
         index: 0,
         descriptor_index: crate::kinds::function_id("C_SignInit").unwrap() + 1,

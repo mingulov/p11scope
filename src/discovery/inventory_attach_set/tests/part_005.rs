@@ -24,8 +24,8 @@ fn a_file_first_held_then_reported_has_one_entry() {
     let sid = id_of(&scan, &lib);
     assert!(scan.was_reported(sid), "the second pass reports");
     assert_eq!(
-        scan.summary(sid).unwrap().identity,
-        held.summary(hid).unwrap().identity,
+        scan.summary(sid).unwrap().identity(),
+        held.summary(hid).unwrap().identity(),
         "one file keeps its identity"
     );
     let plan = lower(&[module(&scan, &lib, &offsets(2))], &scan, policy);
@@ -77,4 +77,69 @@ fn two_passes_with_opposite_first_sights_file_one_module() {
         let members: Vec<_> = set.modules_with_member(EndpointId(id)).collect();
         assert_eq!(members.len(), 1, "endpoint {id} is in {members:?}");
     }
+}
+
+/// Two containers with one library file, and a kernel that says only after both
+/// views have hooks that they are one. Then the first container changes its copy.
+/// In every pass each place belongs to exactly one module, and to the same one.
+#[test]
+fn a_late_answer_moves_no_place_to_another_module() {
+    use crate::discovery::identity::{
+        ScriptedAnswer, fold_newly_opened, let_files_be_on_an_overlay_for_test,
+        let_kernel_say_for_test, with_seen_script,
+    };
+    let _clock = crate::clock::posed::pose();
+    let_kernel_say_for_test(ScriptedAnswer::Unavailable("sha-a"));
+    let dir = tempfile::tempdir().unwrap();
+    let views = ["a.so", "b.so"].map(|name| provider(&dir, name, "provider-bytes"));
+    let mut set = InventoryAttachSet::new(budget(4096));
+    let policy = AdmissionPolicy::Inventory(set.budget());
+    let pass = |set: &mut InventoryAttachSet, files: &[(&Path, u64, &str)]| {
+        let mut pins = PinnedObjects::empty();
+        for (path, minor, sha) in files {
+            assert!(pins.absorb(view_pins(path, *minor, *minor, sha)).is_empty());
+        }
+        let_files_be_on_an_overlay_for_test(&mut pins);
+        fold_newly_opened(&mut pins);
+        let modules: Vec<_> = files
+            .iter()
+            .filter(|(path, _, _)| pins.pinned().any(|pin| Path::new(pin.path) == *path))
+            .map(|(path, _, _)| module(&pins, path, &offsets(2)))
+            .collect();
+        let outcome = set.absorb(&lower(&modules, &pins, policy), &pins);
+        assert!(outcome.gaps.is_empty(), "{:?}", outcome.gaps);
+    };
+    let owners = |set: &InventoryAttachSet, at: &str| -> Vec<AttachModuleKey> {
+        let places = 0..set.len() as u32;
+        places
+            .map(|id| {
+                let members: Vec<_> = set.modules_with_member(EndpointId(id)).collect();
+                assert_eq!(members.len(), 1, "{at}: place {id} is in {members:?}");
+                members[0].clone()
+            })
+            .collect()
+    };
+    let both = [(&*views[0], 102, "sha-a"), (&*views[1], 104, "sha-a")];
+    pass(&mut set, &both);
+    let first = owners(&set, "no answer yet");
+    assert_eq!(first.len(), 4, "both views have hooks of their own");
+    crate::clock::posed::advance(std::time::Duration::from_secs(6));
+    with_seen_script(ScriptedAnswer::OneFile);
+    for _ in 0..2 {
+        pass(&mut set, &both);
+        assert_eq!(owners(&set, "a late answer"), first);
+    }
+    std::fs::write(&views[0], "a copy that was changed in one container").unwrap();
+    for _ in 0..2 {
+        pass(&mut set, &[(&views[0], 106, "sha-c"), (&views[1], 104, "sha-a")]);
+        let now = owners(&set, "a changed copy");
+        assert_eq!(now[..4], first, "no place changes its module");
+        assert_eq!(now.len(), 6, "the copy has its own hooks");
+        assert!((0..2).all(|at| set.had_one_owner(AttachObjectId(at))));
+    }
+    // A new container shows the file that was hooked first, at its places.
+    let c = provider(&dir, "c.so", "provider-bytes");
+    pass(&mut set, &[(&c, 108, "sha-a"), (&views[1], 104, "sha-a")]);
+    assert_eq!(owners(&set, "a third container")[..4], first);
+    assert_eq!(set.len(), 6, "no third place for one function");
 }

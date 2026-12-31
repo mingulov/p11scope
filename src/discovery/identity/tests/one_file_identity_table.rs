@@ -275,6 +275,16 @@
             run: row_ino_reuse_after_delete,
         },
         TableRow {
+            name: "answer_comes_late",
+            kernel: "one file, but the kernel says so only after both views are in use",
+            source: "constructed: the question fails for a moment (memory, rights, load)",
+            answer: ScriptedAnswer::Unavailable(SHA),
+            before: 2,
+            after: 2,
+            cells: TIMED,
+            run: row_answer_comes_late,
+        },
+        TableRow {
             name: "container_ends",
             kernel: "a container ends and takes its name; the file goes on under the other",
             source: "recorded behavior (kept-name test); scene: container stop",

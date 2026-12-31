@@ -521,7 +521,9 @@
         let mut two = two_real_files(&dir, [overlay(102), overlay(104)]);
         assert_eq!(fold_newly_opened(&mut two).1.len(), 1);
         assert_eq!(two.pinned().count(), 2);
+        // Files that got no identity meanwhile are one when it is asked.
         let_kernel_say_for_test(ScriptedAnswer::OneFile);
+        let mut two = two_real_files(&dir, [overlay(102), overlay(104)]);
         assert_eq!(fold_newly_opened(&mut two).1.len(), 0);
         assert_eq!(two.pinned().count(), 1);
     }

@@ -79,7 +79,7 @@ impl AttestedSubset {
                 .zip(other.pins.summary(slot.object))
                 .is_some_and(|(ours, theirs)| {
                     !ours.sha256.is_empty()
-                        && ours.identity == theirs.identity
+                        && ours.identity() == theirs.identity()
                         && ours.sha256 == theirs.sha256
                         && ours.build_id == theirs.build_id
                 })
@@ -115,7 +115,7 @@ impl AttestedSubset {
         if pin.sha256 != sha256 {
             return false;
         }
-        pin.identity == *identity
+        pin.identity() == *identity
     }
 
     /// Tests-only envelope: conversion tests script descriptor shapes
@@ -157,7 +157,7 @@ pub(super) fn provider_object_for_key(
         return None;
     }
     pins.pinned()
-        .find(|pin| pin.sha256 == sha256 && pin.identity == *identity)
+        .find(|pin| pin.sha256 == sha256 && pin.identity() == *identity)
         .map(|pin| pin.id)
 }
 

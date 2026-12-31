@@ -10,17 +10,17 @@ use super::*;
 pub(super) struct LeftOut {
     file: std::sync::Arc<std::fs::File>,
     key: ObjectKey,
-    content: Option<PinnedContentKey>,
+    file_key: Option<AttachModuleKey>,
     reason: String,
 }
 
 type PreparedInput = Result<RetainedInventoryTarget, LeftOut>;
 
 /// The keys under which an input, kept or left out, can be a retained object.
-fn keys_of(input: &PreparedInput) -> (ObjectKey, Option<PinnedContentKey>) {
+fn keys_of(input: &PreparedInput) -> (ObjectKey, Option<AttachModuleKey>) {
     match input {
-        Ok(target) => (target.object_key(), Some(target.content_key())),
-        Err(left_out) => (left_out.key, left_out.content.clone()),
+        Ok(target) => (target.object_key(), Some(AttachModuleKey::of(target))),
+        Err(left_out) => (left_out.key, left_out.file_key.clone()),
     }
 }
 
@@ -33,7 +33,7 @@ pub(super) struct PreparedProviderFacts {
 }
 
 impl PreparedProviderFacts {
-    /// Two files that share no key and no bytes were not compared.
+    /// Two files that share no key and no identity were not compared.
     pub(super) fn relation(&self, object: AttachObjectId, input: PinnedObjectId) -> Relation {
         let known = if (object.0 as usize) < self.base_objects {
             self.existing.get(&(object, input))
@@ -66,13 +66,13 @@ impl PreparedProviderFacts {
             Ok(target) => target.borrowed_file_and_digest().0,
             Err(left_out) => left_out.file.clone(),
         };
-        let (key, content) = keys_of(prepared);
+        let (key, file) = keys_of(prepared);
         pins.file_for(input)
             .is_some_and(|file| std::sync::Arc::ptr_eq(&file, &held))
             && pins
                 .summary(input)
                 .is_some_and(|summary| summary.key == key)
-            && pins.content_key(input) == content
+            && module_key(pins, input) == file
     }
 }
 
@@ -152,7 +152,7 @@ impl InventoryAttachSet {
                     Some(file) => Err(LeftOut {
                         file,
                         key: summary.key,
-                        content: pins.content_key(summary.id),
+                        file_key: module_key(pins, summary.id),
                         reason,
                     }),
                     None => return Err(reason),
@@ -171,7 +171,7 @@ impl InventoryAttachSet {
                 return Err("cgroup provider resolution interrupted".into());
             }
             let mut candidates = BTreeSet::new();
-            let (key, content) = keys_of(prepared);
+            let (key, file) = keys_of(prepared);
             if let Some(objects) = self.by_raw.get(&key) {
                 for object in objects {
                     if !work(1) {
@@ -180,7 +180,7 @@ impl InventoryAttachSet {
                     candidates.insert(*object);
                 }
             }
-            if let Some(objects) = content.and_then(|content| self.by_content.get(&content)) {
+            if let Some(objects) = file.and_then(|file| self.by_file.get(&file)) {
                 for &object in objects {
                     if !work(1) {
                         return Err("cgroup provider resolution interrupted".into());
@@ -202,15 +202,15 @@ impl InventoryAttachSet {
         // Only inputs with a common key can be one file: they are looked up,
         // not found by comparing every input with every other one.
         let mut same_key = BTreeMap::<ObjectKey, Vec<PinnedObjectId>>::new();
-        let mut same_content = BTreeMap::<PinnedContentKey, Vec<PinnedObjectId>>::new();
+        let mut same_file = BTreeMap::<AttachModuleKey, Vec<PinnedObjectId>>::new();
         for (&input, prepared) in &facts.inputs {
             if !work(2) {
                 return Err("cgroup provider input comparison interrupted".into());
             }
-            let (key, content) = keys_of(prepared);
+            let (key, file) = keys_of(prepared);
             same_key.entry(key).or_default().push(input);
-            if let Some(content) = content {
-                same_content.entry(content).or_default().push(input);
+            if let Some(file) = file {
+                same_file.entry(file).or_default().push(input);
             }
         }
         for (&origin, target) in &facts.inputs {
@@ -220,7 +220,7 @@ impl InventoryAttachSet {
             };
             let mut candidates = BTreeSet::new();
             for input in (same_key.get(&target.object_key()).into_iter())
-                .chain(same_content.get(&target.content_key()))
+                .chain(same_file.get(&AttachModuleKey::of(target)))
                 .flatten()
             {
                 if !work(1) {

@@ -56,6 +56,7 @@ include!("tests/one_file_identity_table.rs");
 include!("tests/one_file_identity_table_static.rs");
 include!("tests/one_file_identity_table_timed.rs");
 include!("tests/one_kernel_file.rs");
+include!("tests/one_file_late_answer.rs");
 
 /// Shared-raw scrub, stale-claim site: a view that filed a raw and
 /// then refused it, with a fresh peer sharing the raw, loses its own

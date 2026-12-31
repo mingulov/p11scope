@@ -571,7 +571,7 @@ fn object<'a>(
     CatalogObject {
         path: path.to_string(),
         key: pinned.key,
-        identity: Some(pinned.identity),
+        identity: Some(pinned.identity()),
         sha256: Some(pinned.sha256.to_string()),
         build_id: None,
         identity_source: Some("mountinfo"),

@@ -25,8 +25,10 @@ impl SeenFile for Entry {
         self.own_stands()
     }
 
+    /// One that was given another identity is never known as this one again.
     fn is_known_as(&self, other: &Self) -> bool {
         self.has_the_bytes_of(other)
+            && !self.has_another_identity(other)
             && (self.is_opened_like(other)
                 || self.passes_for(other)
                 || self.takes_second_reading(other)

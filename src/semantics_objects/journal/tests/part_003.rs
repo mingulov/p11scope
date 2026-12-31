@@ -328,7 +328,7 @@ impl AttestationFixture {
             );
         }
         let pin = pins.pinned().next().unwrap();
-        let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+        let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
         let domain = NativeDomainId::mint();
         // The bound incarnation is an owned sleeper, not the test
         // process: custody tests reap the exact pin the primary

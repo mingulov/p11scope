@@ -565,6 +565,15 @@ impl RetainedInventoryTarget {
         &self.entry.path
     }
 
+    /// The one identity of the file, as [`PinnedSummary::identity`].
+    pub(crate) fn identity(&self) -> KernelFileIdentity {
+        self.entry.identity()
+    }
+
+    pub(crate) fn sha256(&self) -> &str {
+        &self.entry.sha256
+    }
+
     pub(crate) fn content_key(&self) -> PinnedContentKey {
         PinnedContentKey::of(&self.entry)
     }
@@ -610,7 +619,7 @@ pub(crate) const PROBED_MAPS_UNPROVEN_NOTE: &str =
 #[derive(Debug, Clone, Copy)]
 pub struct PinnedSummary<'a> {
     pub id: PinnedObjectId,
-    pub identity: KernelFileIdentity,
+    pub(super) entry: &'a Entry,
     pub key: ObjectKey,
     /// For scan-sourced objects this is the *target's* path: it is namespace-relative
     /// and the observer cannot open it. Attach through `attach_path_for` instead.
@@ -624,6 +633,14 @@ pub struct PinnedSummary<'a> {
     /// A witness-proven pre-copy-up observation: pairs with the plain
     /// observation for the same key instead of colliding with it.
     pub pre_copy_up: bool,
+}
+
+impl PinnedSummary<'_> {
+    /// The one identity of the file. It is given out here: it stays from now on,
+    /// so read it where it is used, and not for every pin.
+    pub fn identity(&self) -> KernelFileIdentity {
+        self.entry.identity()
+    }
 }
 
 /// Display identity for an unjoined learned-note key: the one live pin

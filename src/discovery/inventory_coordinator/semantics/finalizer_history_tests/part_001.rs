@@ -286,7 +286,7 @@ fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepare
         .unwrap();
     let fixture = ProviderFixture::new();
     let pin = fixture.pins.pinned().next().unwrap();
-    let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+    let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
     coordinator.registry_mut().note_mapping(
         caller,
         pid,

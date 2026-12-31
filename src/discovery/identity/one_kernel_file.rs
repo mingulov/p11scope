@@ -14,16 +14,29 @@
 //! one name still shows the file as it was, the object is unchanged: a
 //! container that changes its copy, or ends, takes only its own name along.
 //!
-//! `inventory` opens the files anew in every pass, and keeps files that were
-//! named to it apart from those it found. The names of a file are remembered
-//! while anybody uses it, so all of these are one object, with the first name.
+//! `inventory` opens the files anew in every pass, and keeps the files that
+//! were named to it apart from those that it found. The names of a file are
+//! remembered while anybody uses it, so all of these come to one object, under
+//! the name that was there first.
+//!
+//! An identity that was given out never changes ([`names`]). When the kernel says
+//! only after both had one that two known files are one, they stay two for the
+//! rest of the recording: each has its hooks, a call shows at both, and the row
+//! about files without an answer goes on to say so.
 
+mod names;
 mod question;
+mod value;
+
+use self::names::{FirstSight, WeakNames};
+pub(crate) use self::names::{Name, Names};
+pub use self::value::KernelFileIdentity;
 
 #[cfg(test)]
 pub(super) use self::question::KERNEL_NOT_ASKED;
 use self::question::{
-    Question, first_of_each, may_be_one_file, numbers_leave_it_open, taken_for_one_row,
+    Question, first_of_each, may_be_one_file, no_answer_row, numbers_leave_it_open,
+    taken_for_one_row,
 };
 use super::hook_file::HooksLeft;
 use super::*;
@@ -43,213 +56,6 @@ type Rows = BTreeMap<(String, bool), Skipped>;
 /// How the row about files without an answer begins.
 pub(crate) const NO_ANSWER: &str =
     "the kernel could not say whether the files with these bytes are one file";
-
-/// One path to the file of an object, with the file opened through it.
-#[derive(Debug, Clone)]
-pub(crate) struct Name {
-    pub(super) raw: RawObjectInstance,
-    mapping: MappingFileKey,
-    pub(super) fd_dev: u64,
-    pub(super) file: TableHandle,
-    pub(super) kernel: KernelKey,
-    /// As it was pinned: tells names apart. Whether it still is that file is for
-    /// `proof` to say.
-    pub(super) pin: Pin,
-    pub(super) proof: FileProof,
-    mapped: Option<MappedFile>,
-    path: String,
-    pub(super) overlay: bool,
-    probed_maps_unproven: bool,
-    probed_maps_key: Option<ObjectKey>,
-}
-
-impl Name {
-    fn of(entry: &Entry) -> Self {
-        Self {
-            raw: entry.raw.clone(),
-            mapping: entry.mapping,
-            fd_dev: entry.fd_dev,
-            file: entry.file.clone(),
-            kernel: entry.kernel.clone(),
-            pin: entry.pin,
-            proof: entry.proof.clone(),
-            mapped: entry.mapped,
-            path: entry.path.clone(),
-            overlay: entry.overlay,
-            probed_maps_unproven: entry.probed_maps_unproven,
-            probed_maps_key: entry.probed_maps_key,
-        }
-    }
-
-    /// Whether the path still leads to the file it led to. A copy in the upper
-    /// layer always has a new change time.
-    pub(super) fn stands(&self) -> bool {
-        self.proof.stands(&self.file)
-    }
-
-    pub(super) fn ask_for(&self, digest: &str, time: Duration) -> Result<FileAnswer, String> {
-        let again = self.readable_again();
-        self.proof.ask_for(&self.file, digest, again, time)
-    }
-
-    pub(super) fn readable_again(&self) -> bool {
-        !self.overlay && !self.raw.pre_copy_up
-    }
-
-    /// Whether anyone but the list of names has the file open.
-    fn is_held_elsewhere(&self) -> bool {
-        Arc::strong_count(self.file.arc()) > 1
-    }
-
-    fn same_as(&self, other: &Self) -> bool {
-        self.raw == other.raw
-            && self.mapping == other.mapping
-            && self.pin == other.pin
-            && self.fd_dev == other.fd_dev
-            && !are_apart(self.kernel.get(&self.file), other.kernel.get(&other.file))
-    }
-
-    fn same_opening(&self, entry: &Entry) -> bool {
-        let opening = Opening {
-            key: self.raw.key,
-            mapping: self.mapping,
-            fd_dev: self.fd_dev,
-            path: &self.path,
-            file: &self.file,
-            proof: &self.proof,
-        };
-        // A file whose times were read after a touch has those of the copy.
-        !are_apart(self.kernel.get(&self.file), entry.kernel_file())
-            && opening.is_same_file(&Opening::from(entry))
-    }
-
-    fn keys(&self) -> impl Iterator<Item = ObjectKey> {
-        [Some(self.raw.key), self.probed_maps_key]
-            .into_iter()
-            .flatten()
-    }
-
-    /// Whether the key of this name is the one that maps show. Kernels before
-    /// 6.8 show the number of the file below an overlay there, so a path that
-    /// was named to p11scope has another one, or one that is not proven.
-    fn key_is_in_maps(&self) -> bool {
-        !self.probed_maps_unproven && self.probed_maps_key.is_none_or(|key| key == self.raw.key)
-    }
-
-    /// The device and inode for reports, which name a file as maps do.
-    fn reported_key(&self) -> ObjectKey {
-        self.probed_maps_key.unwrap_or(self.raw.key)
-    }
-}
-
-/// All names of an object that has more than one, its present one included.
-/// Copies of an entry share them: that two paths are one file is a fact about
-/// the kernel's files, not about one plan.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Names(Arc<Known>);
-
-#[derive(Debug, Default)]
-struct Known {
-    /// The object goes by the first one that stands. Names with a key that maps
-    /// show come before the others: reports and programs are matched by it.
-    names: Mutex<Vec<Name>>,
-    /// The name the file was first known by, also when nobody uses it any more.
-    /// Module numbers, counts and hooks go by it, so they stay when the
-    /// container ends that was there first.
-    first: OnceLock<(MappingFileKey, u64, Pin)>,
-    /// The kernel said that two of the names are one file.
-    joined: AtomicBool,
-    left: HooksLeft,
-}
-
-impl Names {
-    pub(super) fn list(&self) -> MutexGuard<'_, Vec<Name>> {
-        self.0
-            .names
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    fn is(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-
-    /// Whether both are names of one file. Two lists are not made one everywhere
-    /// when a name is found to be in both.
-    pub(crate) fn are_of_one_file(&self, other: &Self) -> bool {
-        if self.is(other) {
-            return !self.list().is_empty();
-        }
-        let theirs = other.list().clone();
-        let ours = self.list();
-        ours.iter().any(|name| {
-            theirs
-                .iter()
-                .any(|other| name.same_as(other) && name.mapping == other.mapping)
-        })
-    }
-
-    pub(super) fn left(&self) -> &HooksLeft {
-        &self.0.left
-    }
-
-    pub(crate) fn are_several(&self) -> bool {
-        self.list().len() > 1
-    }
-
-    /// The keys under which maps show the file, by any of its names.
-    pub(crate) fn maps_keys(&self) -> Vec<ObjectKey> {
-        self.list().iter().flat_map(Name::keys).collect()
-    }
-
-    /// The device and inode that `stat` shows for the file when a program has it
-    /// mapped, by any of its names. After a change in a container its name
-    /// shows the same for the old file and for the new one: only for a question
-    /// where the wrong file does no harm take `changed` ones too.
-    pub(crate) fn mapped_as(&self, changed: bool) -> Vec<MappedFileIdentity> {
-        let names = self.list();
-        let names = names.iter().filter(|name| changed || name.stands());
-        let shown = names.map(|name| MappedFileIdentity {
-            dev: name.fd_dev,
-            ino: name.pin.parts().0,
-        });
-        shown.collect()
-    }
-
-    fn first_standing(&self) -> Option<Name> {
-        self.list().iter().find(|name| name.stands()).cloned()
-    }
-
-    /// Elsewhere one file has one device and inode, and is one object anyway.
-    pub(super) fn needed_the_kernel(&self) -> bool {
-        self.0.joined.load(Ordering::Relaxed) || self.list().iter().any(|name| name.overlay)
-    }
-
-    fn add(&self, name: Name) {
-        let first = || (name.mapping, name.fd_dev, name.pin);
-        self.0.first.get_or_init(first);
-        let is_first = self.0.first.get() == Some(&first());
-        let mut list = self.list();
-        if !list.iter().any(|known| known.same_as(&name)) {
-            let in_maps = list.iter().take_while(|it| it.key_is_in_maps()).count();
-            let (start, end) = if name.key_is_in_maps() {
-                (0, in_maps)
-            } else {
-                (in_maps, list.len())
-            };
-            // The first name was dropped in between, and is found again.
-            list.insert(if is_first { start } else { end }, name);
-        }
-    }
-
-    /// Never holds both lists: two threads can join the same two either way.
-    fn add_all(&self, other: &Self) {
-        let theirs = other.list().clone();
-        for name in theirs {
-            self.add(name);
-        }
-    }
-}
 
 impl Entry {
     /// The best answer of all names, of which `own` is the one for the file that
@@ -369,6 +175,11 @@ impl Entry {
         if with_seen(|seen| seen.are_apart(files.iter().map(Candidate::file))) {
             return Sameness::Different;
         }
+        if same_bytes && self.has_another_identity(other) {
+            // The answer would come too late. They are to each other what they
+            // were while there was none.
+            return Sameness::CannotTell;
+        }
         let question = Question {
             sha256: self.sha256.clone(),
             path: self.path.clone(),
@@ -386,7 +197,6 @@ impl Entry {
             Ok(_) => {
                 if same_bytes {
                     self.take_names(other);
-                    self.names.0.joined.store(true, Ordering::Relaxed);
                 }
                 Sameness::Same
             }
@@ -484,10 +294,46 @@ impl Entry {
         self.names.are_of_one_file(&other.names)
     }
 
-    /// The mapping, device and pin the object goes by as long as it is known.
-    pub(super) fn known_as(&self) -> (MappingFileKey, u64, Pin) {
-        let own = (self.mapping, self.fd_dev, self.pin);
-        self.names.0.first.get().copied().unwrap_or(own)
+    fn sight(&self) -> FirstSight {
+        (self.mapping, self.fd_dev, self.pin)
+    }
+
+    /// The mapping, device and pin that the file was first known by. This gives
+    /// the identity out, and no list of names that has one goes into another. So
+    /// a file that is known already is looked for first.
+    pub(super) fn known_as(&self) -> FirstSight {
+        if let Some(given) = self.names.given() {
+            return given;
+        }
+        if !self.can_have_names() {
+            return self.names.give(self.sight());
+        }
+        self.names.add(Name::of(self));
+        if let Some(known) = self.known_by_name() {
+            self.names.go_into(&known);
+        }
+        let given = self.names.give(self.sight());
+        with_seen(|seen| seen.remember(&self.sha256, &self.names));
+        given
+    }
+
+    pub(super) fn identity(&self) -> KernelFileIdentity {
+        KernelFileIdentity::of(self.known_as())
+    }
+
+    /// The known file that this one was opened as, without a question.
+    fn known_by_name(&self) -> Option<Names> {
+        let known = with_seen(|seen| seen.known(&self.sha256));
+        known.into_iter().find(|names| {
+            names.list().iter().any(|name| name.same_opening(self))
+                || names.are_of_one_file(&self.names)
+        })
+    }
+
+    /// Whether this and `other`, which has the same bytes, were given different
+    /// identities. Then nothing makes one object of them any more.
+    pub(super) fn has_another_identity(&self, other: &Entry) -> bool {
+        self.names.has_another_identity(&other.names)
     }
 
     /// Whether the object can be found to be the same as another one: not without
@@ -500,15 +346,22 @@ impl Entry {
         self.names.are_several()
     }
 
-    /// Takes over every name of `other`, which is the same file.
+    /// Makes one list of the names of both, which are the same file: the one with
+    /// an identity has them, for all who hold the other. Two that have different
+    /// identities stay apart.
     pub(super) fn take_names(&self, other: &Entry) {
         let can_have = self.can_have_names() && other.can_have_names();
         if !can_have || self.names.is(&other.names) {
             return;
         }
-        self.names.add(Name::of(self));
-        self.names.add(Name::of(other));
-        self.names.add_all(&other.names);
+        let (kept, joins) = if self.names.given().is_none() && other.names.given().is_some() {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        kept.known_as();
+        joins.names.add(Name::of(joins));
+        joins.names.go_into(&kept.names);
     }
 
     /// Goes on under another name that `may_stand` for the object. The hooks
@@ -541,138 +394,11 @@ impl Entry {
     }
 }
 
-/// The one identity of one kernel file, fixed from its first sight to the
-/// end of the recording: the mount-resolved mapping and stat device the
-/// object went by when it was first seen. Every name of the file shares
-/// it. A group of views the kernel joins all at once, with none known
-/// before, mints the least of them, so two sets that saw the same views
-/// in different orders still mint one identity. Only which file the kept
-/// sight names says which file it is — never its size or ctime, so a
-/// touched file keeps its identity and a changed one is told apart by its
-/// digest, not by a new identity. Like device-plus-inode
-/// before it, a number used again for another file after a delete reads
-/// as the same identity; the digest and the pin-change watch tell the
-/// swap apart, exactly as they did for numbers. Only
-/// this module mints it, from the kept triple it remembers; the content
-/// stays private so no other place can rebuild it from numbers or take it
-/// apart. Numbers render for showing only.
-///
-/// Code outside this module cannot build one from numbers:
-///
-/// ```compile_fail,E0560
-/// use p11scope::discovery::identity::KernelFileIdentity;
-/// let _ = KernelFileIdentity { dev_major: 0, dev_minor: 35, ino: 45598 };
-/// ```
-///
-/// ```compile_fail,E0599
-/// use p11scope::discovery::identity::KernelFileIdentity;
-/// let _ = KernelFileIdentity::from_numbers(0, 35, 45598);
-/// ```
-/// What the identity keeps of the kept sight: the mount-resolved device
-/// and inode it renders, plus the stat device that tells same-numbered
-/// files on different mounts apart. No mount id (the kept mount varies
-/// across sets), no size or ctime (a touched file keeps its identity).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct KnownFile {
-    device_major: u64,
-    device_minor: u64,
-    inode: u64,
-    fd_dev: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct KernelFileIdentity {
-    known: KnownFile,
-}
-
-impl KernelFileIdentity {
-    pub(super) fn of(known: (MappingFileKey, u64, Pin)) -> Self {
-        Self {
-            known: KnownFile {
-                device_major: known.0.device_major,
-                device_minor: known.0.device_minor,
-                inode: known.0.inode,
-                fd_dev: known.1,
-            },
-        }
-    }
-
-    /// Test-only identity from numbers: production mints only from the
-    /// first-seen triple through [`PinnedObjects::identity`]. Distinct
-    /// numbers give distinct identities; equal numbers the same one.
-    #[cfg(test)]
-    pub(crate) fn scripted(device_major: u64, device_minor: u64, ino: u64) -> Self {
-        Self {
-            known: KnownFile {
-                device_major,
-                device_minor,
-                inode: ino,
-                fd_dev: device_major,
-            },
-        }
-    }
-}
-
-impl std::fmt::Display for KernelFileIdentity {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let known = self.known;
-        write!(
-            f,
-            "dev {}:{} inode {}",
-            known.device_major, known.device_minor, known.inode
-        )
-    }
-}
-
-impl KernelFileIdentity {
-    /// The brief rendering for disambiguation suffixes: `dev M:m ino I`.
-    /// Showing only, like [`Self`]'s display.
-    pub(crate) fn short(&self) -> String {
-        let known = self.known;
-        format!(
-            "dev {}:{} ino {}",
-            known.device_major, known.device_minor, known.inode
-        )
-    }
-
-    /// Whether the file this identity was fixed from carries this inode
-    /// number: the operator-exclude tiebreak, answered with a bool so no
-    /// numbers leave the identity.
-    pub(crate) fn same_pin_ino(&self, ino: u64) -> bool {
-        self.known.inode == ino
-    }
-
-    /// The `{"device": {"major", "minor"}, "inode"}` output fragment:
-    /// reports show the identity's rendering; the numbers never leave it
-    /// as values.
-    pub(crate) fn json_device_inode(&self) -> serde_json::Value {
-        let known = self.known;
-        serde_json::json!({
-            "device": {"major": known.device_major, "minor": known.device_minor},
-            "inode": known.inode,
-        })
-    }
-
-    /// The flat `{"device_major", "device_minor", "inode"}` output
-    /// fragment, for event rows. Same showing-only rule as
-    /// [`Self::json_device_inode`].
-    pub(crate) fn json_flat_numbers(&self) -> serde_json::Value {
-        let known = self.known;
-        serde_json::json!({
-            "device_major": known.device_major,
-            "device_minor": known.device_minor,
-            "inode": known.inode,
-        })
-    }
-}
-
 impl PinnedObjects {
     /// The one identity of the object: fixed from its first sight, shared
     /// by every name the fold joined into it. `None` for an unknown id.
     pub(crate) fn identity(&self, id: PinnedObjectId) -> Option<KernelFileIdentity> {
-        self.by_id
-            .get(&id)
-            .map(|entry| KernelFileIdentity::of(entry.known_as()))
+        self.by_id.get(&id).map(Entry::identity)
     }
 
     /// Whether a path that still leads to the object shows this device and inode
@@ -800,8 +526,11 @@ impl PinnedObjects {
 /// device number goes to the next container when one has ended.
 #[derive(Default)]
 struct Seen {
-    known: Vec<(String, Weak<Known>)>,
+    known: Vec<(String, WeakNames)>,
     apart: Vec<Vec<Weak<std::fs::File>>>,
+    /// Known files that the kernel called one when both had an identity already:
+    /// the one that was known first, and the other. Asking again changes nothing.
+    told_late: Vec<[WeakNames; 2]>,
     /// By digest: why the kernel did not answer, and when it is asked again.
     unanswered: BTreeMap<String, (String, Instant)>,
     /// Those that no pass has taken yet. No object was lost with them, so they
@@ -811,6 +540,12 @@ struct Seen {
     must_not_ask: bool,
     #[cfg(test)]
     script: Option<ScriptedAnswer>,
+    /// Scripted files under this key count as changed since they were opened.
+    #[cfg(test)]
+    scripted_change: Option<ObjectKey>,
+    /// How often a script was asked.
+    #[cfg(test)]
+    questions: usize,
 }
 
 /// From now on files that may be one stay apart, and a row says so.
@@ -856,8 +591,20 @@ pub(crate) fn let_kernel_say_for_test(answer: ScriptedAnswer) {
 
 /// The kernel answers differently from now on; what it said is still known.
 #[cfg(test)]
-pub(super) fn with_seen_script(answer: ScriptedAnswer) {
+pub(crate) fn with_seen_script(answer: ScriptedAnswer) {
     with_seen(|seen| seen.script = Some(answer));
+}
+
+/// Files that tests make up count as unchanged for a script, but for those under
+/// `key`.
+#[cfg(test)]
+pub(super) fn let_files_count_as_changed_for_test(key: Option<ObjectKey>) {
+    with_seen(|seen| seen.scripted_change = key);
+}
+
+#[cfg(test)]
+pub(super) fn kernel_questions_for_test() -> usize {
+    with_seen(|seen| seen.questions)
 }
 
 #[cfg(test)]
@@ -888,6 +635,16 @@ pub(crate) fn let_files_be_unreadable_for_test(pinned: &mut PinnedObjects) {
     }
 }
 
+#[cfg(not(test))]
+fn counts_as_changed(_: &Name) -> bool {
+    false
+}
+
+#[cfg(test)]
+fn counts_as_changed(name: &Name) -> bool {
+    with_seen(|seen| seen.scripted_change == Some(name.raw.key))
+}
+
 /// A file to ask about: one that is known, or a new object.
 struct Candidate {
     name: Name,
@@ -903,8 +660,9 @@ struct Candidate {
 impl Candidate {
     fn of(entry: &Entry, new: Option<PinnedObjectId>) -> Self {
         let name = entry.standing();
+        let stands = entry.may_be_asked_about() || name.stands();
         Self {
-            stands: entry.may_be_asked_about() || name.stands(),
+            stands: stands && !counts_as_changed(&name),
             name,
             names: entry.names.clone(),
             new,
@@ -914,7 +672,7 @@ impl Candidate {
     /// The known file by a name that stands, else by any.
     fn known(names: Names) -> Option<Self> {
         let standing = names.first_standing();
-        let stands = standing.is_some();
+        let stands = standing.as_ref().is_some_and(|it| !counts_as_changed(it));
         let name = standing.or_else(|| names.list().first().cloned())?;
         Some(Self {
             name,
@@ -933,23 +691,39 @@ impl Seen {
     /// The files with these bytes, but none that the hooks had to leave: when it
     /// is opened again it is a new file, also if nothing was written into it.
     fn known(&mut self, sha256: &str) -> Vec<Names> {
-        self.known.retain(|(_, names)| names.strong_count() > 0);
+        self.known.retain(|(_, names)| names.is_held());
         self.known
             .iter()
             .filter(|(digest, _)| digest == sha256)
-            .filter_map(|(_, names)| names.upgrade().map(Names))
+            .filter_map(|(_, names)| names.upgrade())
             .filter(|names| !names.have_no_hooks())
             .collect()
     }
 
+    /// A list with an identity. It stays in here while anybody holds it.
     fn remember(&mut self, sha256: &str, names: &Names) {
-        self.known
-            .push((sha256.to_string(), Arc::downgrade(&names.0)));
+        if !self.known.iter().any(|(_, known)| known.is(names)) {
+            self.known.push((sha256.to_string(), names.downgrade()));
+        }
     }
 
-    fn forget(&mut self, names: &Names) {
-        self.known
-            .retain(|(_, known)| !std::ptr::eq(known.as_ptr(), Arc::as_ptr(&names.0)));
+    fn note_told_late(&mut self, first: &Names, other: &Names) {
+        let pairs = &mut self.told_late;
+        pairs.retain(|pair| pair.iter().all(WeakNames::is_held));
+        if !pairs
+            .iter()
+            .any(|pair| pair[0].is(first) && pair[1].is(other))
+        {
+            pairs.push([first.downgrade(), other.downgrade()]);
+        }
+    }
+
+    /// The pairs with `names` at one of these places.
+    fn is_told_late(&self, names: &Names, places: &[usize]) -> bool {
+        let is_in_use = |it: &WeakNames| it.upgrade().is_some_and(|it| !it.have_no_hooks());
+        self.told_late
+            .iter()
+            .any(|pair| places.iter().any(|at| pair[*at].is(names)) && pair.iter().all(is_in_use))
     }
 
     fn are_apart<'a>(
@@ -999,25 +773,12 @@ fn least_view(files: &[Candidate], first: &[usize], rep: usize, pinned: &PinnedO
 
 /// Gives every object the names of its file: those that are known by the
 /// opened file, and those that the kernel says are the same.
-fn name_objects(pinned: &mut PinnedObjects) -> Rows {
-    for entry in pinned.by_id.values_mut() {
-        if !entry.can_have_names() {
-            continue;
-        }
-        let known = with_seen(|seen| seen.known(&entry.sha256));
-        if known.iter().any(|names| names.is(&entry.names)) {
-            continue;
-        }
-        // Another copy of the entry may have been joined to a file since, and
-        // left this one a list that is not known any more.
-        let same = |names: &Names| {
-            names.list().iter().any(|name| name.same_opening(entry))
-                || names.are_of_one_file(&entry.names)
-        };
-        if let Some(names) = known.into_iter().find(same) {
-            names.add(Name::of(entry));
-            names.add_all(&entry.names);
-            entry.names = names;
+fn name_objects(pinned: &PinnedObjects) -> Rows {
+    let entries = || pinned.by_id.values().filter(|it| it.can_have_names());
+    for entry in entries().filter(|it| it.names.given().is_none()) {
+        if let Some(known) = entry.known_by_name() {
+            entry.names.add(Name::of(entry));
+            entry.names.go_into(&known);
         }
     }
     let mut rows = BTreeMap::new();
@@ -1030,53 +791,39 @@ fn name_objects(pinned: &mut PinnedObjects) -> Rows {
                 continue;
             }
         };
-        for file in files.iter() {
+        for (at, file) in files.iter().enumerate() {
+            // Known files come before the new ones, so the first of a group is
+            // new only when all are: then the least view is kept, and two sets
+            // that saw the same views in other orders have one identity.
+            let kept = match files[first[at]].new {
+                Some(_) => least_view(&files, &first, first[at], pinned),
+                None => first[at],
+            };
+            if kept == at {
+                continue;
+            }
+            if let Some(id) = files[kept].new {
+                pinned.by_id[&id].known_as();
+            }
             if let Some(id) = file.new {
                 file.names.add(Name::of(&pinned.by_id[&id]));
             }
-        }
-        for (at, file) in files.iter().enumerate() {
-            let rep = first[at];
-            // A known member owns the lowest index of its group, so a fresh
-            // representative means the whole group is fresh: keep the least
-            // view, not the first inserted, so two sets that saw the same
-            // views in different orders mint one identity. A known group
-            // keeps its known names, whatever the order.
-            let kept_at = if files[rep].new.is_some() {
-                least_view(&files, &first, rep, pinned)
-            } else {
-                rep
-            };
-            if kept_at == at {
-                continue;
-            }
-            let kept = &files[kept_at].names;
-            kept.add_all(&file.names);
-            kept.0.joined.store(true, Ordering::Relaxed);
-            with_seen(|seen| seen.forget(&file.names));
-            for entry in pinned.by_id.values_mut() {
-                if entry.names.is(&file.names) {
-                    entry.names = kept.clone();
-                }
+            let kept = &files[kept].names;
+            if !file.names.go_into(kept) {
+                with_seen(|seen| seen.note_told_late(kept, &file.names));
             }
         }
     }
-    for entry in pinned.by_id.values() {
-        if !entry.can_have_names() {
-            continue;
-        }
-        if entry.names.list().is_empty() {
-            entry.names.add(Name::of(entry));
-        }
-        with_seen(|seen| {
-            if !seen
-                .known(&entry.sha256)
-                .iter()
-                .any(|it| it.is(&entry.names))
-            {
-                seen.remember(&entry.sha256, &entry.names);
-            }
+    for entry in entries() {
+        entry.known_as();
+        let told_late = with_seen(|seen| {
+            seen.remember(&entry.sha256, &entry.names);
+            seen.is_told_late(&entry.names, &[0, 1])
         });
+        if told_late {
+            let row = rows.entry((entry.sha256.clone(), false));
+            row.or_insert_with(|| no_answer_row(entry.path.clone(), "until both were in use"));
+        }
     }
     rows
 }

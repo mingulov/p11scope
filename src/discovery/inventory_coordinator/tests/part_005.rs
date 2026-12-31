@@ -130,7 +130,7 @@ pub(super) fn capture_catalog(
             crate::inspect_system::CatalogObject {
                 path: summary.path.to_string(),
                 key: summary.key,
-                identity: Some(summary.identity),
+                identity: Some(summary.identity()),
                 sha256: Some(summary.sha256.to_string()),
                 build_id: None,
                 identity_source: Some("mountinfo"),

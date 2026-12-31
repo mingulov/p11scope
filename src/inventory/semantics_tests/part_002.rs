@@ -175,7 +175,7 @@ impl ProviderFixture {
 
     pub(crate) fn module_key(&self) -> ModuleKey {
         let pin = self.pins.pinned().next().unwrap();
-        ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()))
+        ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()))
     }
 
     pub(crate) fn write_manifest(&self) -> PathBuf {

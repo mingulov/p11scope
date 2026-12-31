@@ -296,7 +296,7 @@
             .unwrap();
         let pins = stub_pins();
         let pin = pins.pinned().next().unwrap();
-        let module = ModuleKey::known(pin.identity, Some(pin.sha256.to_owned()));
+        let module = ModuleKey::known(pin.identity(), Some(pin.sha256.to_owned()));
         coordinator.registry_mut().note_mapping(
             caller,
             pid,

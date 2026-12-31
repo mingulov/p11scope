@@ -368,7 +368,7 @@ fn manifest_pinning_records_probe_rendered_split_key() {
     // the whole semantic subset ("manifest targets unavailable").
     let path = pin.path.to_owned();
     let sha256 = pin.sha256.to_owned();
-    let identity = pin.identity;
+    let identity = pin.identity();
     assert_eq!(
         pinning.pins.id_for_path(&path),
         Some(id),
@@ -499,7 +499,7 @@ fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
     );
     let path = pin.path.to_owned();
     let sha256 = pin.sha256.to_owned();
-    let identity = pin.identity;
+    let identity = pin.identity();
     assert_eq!(
         pinning.pins.id_for_path(&path),
         Some(id),
@@ -635,12 +635,12 @@ fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
     let sha256 = pin.sha256.to_owned();
     // The joint-label pre-filter is the third mirror of the provider
     // proof: it names the pin's identity, whichever rendering named it.
-    let split_module = ModuleKey::known(pin.identity, Some(sha256.clone()));
+    let split_module = ModuleKey::known(pin.identity(), Some(sha256.clone()));
     assert!(
         module_key_names_object(&pinning.pins, id, &split_module),
         "the pre-filter names the pin's identity"
     );
-    let fd_module = ModuleKey::known(pin.identity, Some(sha256));
+    let fd_module = ModuleKey::known(pin.identity(), Some(sha256));
     assert!(
         module_key_names_object(&pinning.pins, id, &fd_module),
         "the pre-filter keeps naming the same identity"

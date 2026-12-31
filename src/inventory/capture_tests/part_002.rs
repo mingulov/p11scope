@@ -534,7 +534,7 @@ impl Scene {
             (
                 summary.key,
                 summary.sha256.to_string(),
-                summary.identity,
+                summary.identity(),
             )
         };
         let object = crate::inspect_system::CatalogObject {

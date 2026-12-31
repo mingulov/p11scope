@@ -85,7 +85,6 @@ mod oracle {
             .ok()
     }
 
-    // oracle-pin: file=crates/discover/src/isolation.rs item=read_fence_context hash=4e7eaec92b2d336aae919fd03086ed24cfb931c20820550b59ac82ad2609a01c shape=10:1b2ca27720759565b6a26e28d0336d89e8d3a3f56e287001c3467b5276ac4578
     pub fn status_threads(status: &str) -> Option<u32> {
         status
             .lines()

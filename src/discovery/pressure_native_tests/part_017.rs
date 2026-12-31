@@ -394,8 +394,8 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
     let (planned, attached) = late_hooks(&engine, &session);
+    assert!(planned > 0, "{WHAT}: the functions that it exports are planned");
     assert_eq!(planned, attached, "{WHAT}: planned hooks are attached");
     program.call_again(WHAT);
     while !(late_initialize_hooked(&engine, &session) && engine.refresh_queue.is_empty()) {
@@ -403,6 +403,8 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Nobody named it, so its table made it a found library.
+    assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
     program.use_again(WHAT);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(

@@ -16,6 +16,8 @@ use support::DieWithParent as _;
 mod support;
 include!("manifest_pinning/part_001.rs");
 
+#[path = "../src/test_support/runtime_manifest.rs"]
+mod runtime_manifest;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 include!("manifest_pinning/part_002.rs");

@@ -118,7 +118,7 @@ pub fn legacy_manifest(provider: &Path) -> Result<Manifest, String> {
             detail: format!("only {} of {} words readable", functions.len(), names.len()),
         }
     };
-    let (objects, provenance_objects) = objects.finish();
+    let (objects, provenance_objects) = objects.finish()?;
     Ok(Manifest {
         schema: SCHEMA.to_string(),
         module_path: path.to_owned(),
@@ -242,8 +242,8 @@ impl Objects {
         }
     }
 
-    fn finish(self) -> (Vec<ObjectRecord>, Vec<ProvenanceObject>) {
-        let (major, minor, inode) = file_key(&self.path);
+    fn finish(self) -> Result<(Vec<ObjectRecord>, Vec<ProvenanceObject>), String> {
+        let (major, minor, inode) = file_key(&self.path)?;
         let mut objects = vec![ObjectRecord {
             id: 0,
             path: self.path.clone(),
@@ -259,7 +259,7 @@ impl Objects {
         let mut others: Vec<_> = self.others.into_values().collect();
         others.sort_by_key(|(id, _, _)| *id);
         for (id, path, identity) in others {
-            let (major, minor, inode) = file_key(&path);
+            let (major, minor, inode) = file_key(&path)?;
             objects.push(ObjectRecord {
                 id,
                 path: path.clone(),
@@ -273,18 +273,17 @@ impl Objects {
                 identity,
             });
         }
-        (objects, provenance)
+        Ok((objects, provenance))
     }
 }
 
-/// Major, minor and inode numbers of the file at `path`, for provenance.
-/// The device split follows the kernel's `new_encode_dev` layout.
-fn file_key(path: &str) -> (u64, u64, u64) {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return (0, 0, 0);
-    };
-    let dev = meta.dev();
-    let major = (dev >> 8) & 0xfff;
-    let minor = (dev & 0xff) | ((dev >> 12) & 0xfff00);
-    (major, minor, meta.ino())
+/// Major, minor and inode numbers of the file at `path`, for provenance:
+/// the same mount-table key the pinning files pins under, so the plan
+/// finds the manifest's objects among the pins.
+fn file_key(path: &str) -> Result<(u64, u64, u64), String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let key = p11scope_manifest::identity::mapping_file_key(&file)?;
+    let inode = file.metadata().map_err(|error| error.to_string())?.ino();
+    Ok((key.device_major, key.device_minor, inode))
 }

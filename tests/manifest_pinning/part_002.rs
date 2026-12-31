@@ -620,6 +620,32 @@ fn script_manifest(provider: &Path) -> Manifest {
     serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap()
 }
 
+/// The test-only runtime walk (the engine and pre-arm tests use it for
+/// fixtures whose tables exist only at run time) produces a manifest
+/// that validates, pins and plans: 68 resolved legacy functions, one
+/// slot each, every one authorized.
+#[test]
+fn runtime_walked_matrix_manifest_validates_pins_and_plans() {
+    let provider = compatibility_fixture("walker-matrix", &["-DMATRIX_INTERFACES=1".into()]);
+    let manifest = runtime_manifest::legacy_manifest(&provider).unwrap();
+    assert_eq!(manifest.surfaces.len(), 1);
+    assert_eq!(manifest.surfaces[0].functions.len(), 68);
+    assert!(
+        manifest.surfaces[0]
+            .functions
+            .iter()
+            .all(|function| matches!(function.resolution, Resolution::Resolved { .. })),
+        "every matrix slot is set"
+    );
+    let problems = p11scope::manifest_input::validate_structure(&manifest);
+    assert!(problems.is_empty(), "{problems:?}");
+    let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
+    let plan = manifest_plan(&[manifest], &pins);
+    assert_eq!(plan.entries_seen, 68);
+    assert_eq!(plan.slots.len(), 68);
+    assert!(plan.slots.iter().all(|slot| slot.semantic_authorized));
+}
+
 #[test]
 fn script_manifests_for_selection_fixtures_validate() {
     for mode in [

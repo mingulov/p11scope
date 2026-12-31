@@ -468,6 +468,9 @@ impl ReportReason {
         if reason.contains(crate::discovery::identity::NO_ANSWER) {
             return Some(SharedOverlayUncertainty);
         }
+        if reason.starts_with(crate::discovery::identity::TOLD_LATE) {
+            return Some(SameFileFoundLate);
+        }
         if reason.contains("physical identity is ambiguous") {
             return Some(PhysicalIdentityAmbiguity);
         }

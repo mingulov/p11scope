@@ -20,11 +20,13 @@
 //!
 //! An identity that was given out never changes ([`names`]). When the kernel says
 //! only after both had one that two known files are one, they stay two for the
-//! rest of the recording: each has its hooks, a call shows at both, and the row
-//! about files without an answer goes on to say so.
+//! rest of the recording: each has its hooks, totals can count a call twice, and a
+//! row of its own says so in every pass.
 
 mod names;
 mod question;
+#[cfg(test)]
+mod scripted;
 mod value;
 
 use self::names::{FirstSight, WeakNames};
@@ -32,11 +34,13 @@ pub(crate) use self::names::{Name, Names};
 pub use self::value::KernelFileIdentity;
 
 #[cfg(test)]
-pub(super) use self::question::KERNEL_NOT_ASKED;
+pub(super) use self::question::{KERNEL_NOT_ASKED, TRIES};
 use self::question::{
-    Question, first_of_each, may_be_one_file, no_answer_row, numbers_leave_it_open,
-    taken_for_one_row,
+    Question, Unanswered, about, again_at_once, first_of_each, may_be_one_file,
+    numbers_leave_it_open, taken_for_one_row, told_late_row,
 };
+#[cfg(test)]
+pub(crate) use self::scripted::*;
 use super::hook_file::HooksLeft;
 use super::*;
 use crate::discovery::instances::MappedFileIdentity;
@@ -48,13 +52,23 @@ use std::time::{Duration, Instant};
 /// not answer.
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 
-/// By digest, and whether the files were taken for one: rows about files that
-/// got no answer.
-type Rows = BTreeMap<(String, bool), Skipped>;
+/// By digest: rows about files that got no answer in time.
+type Rows = BTreeMap<(String, Doubt), Skipped>;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Doubt {
+    KeptApart,
+    TakenForOne,
+    /// One row for each file, by its path.
+    ToldLate(String),
+}
 
 /// How the row about files without an answer begins.
 pub(crate) const NO_ANSWER: &str =
     "the kernel could not say whether the files with these bytes are one file";
+/// How the row begins about a file that the kernel called one with another too late.
+pub(crate) const TOLD_LATE: &str =
+    "the kernel said only after both were in use that this is the same file as";
 
 impl Entry {
     /// The best answer of all names, of which `own` is the one for the file that
@@ -188,7 +202,10 @@ impl Entry {
         match question.answer() {
             Err(row) => {
                 if same_bytes {
-                    with_seen(|seen| seen.untold.insert((self.sha256.clone(), false), row));
+                    with_seen(|seen| {
+                        seen.untold
+                            .insert((self.sha256.clone(), Doubt::KeptApart), row)
+                    });
                 }
                 by_numbers
             }
@@ -243,8 +260,9 @@ impl Entry {
         if passes {
             let row = taken_for_one_row(&other.path);
             with_seen(|seen| {
-                seen.untold.remove(&(self.sha256.clone(), false));
-                seen.untold.insert((self.sha256.clone(), true), row);
+                seen.untold.remove(&(self.sha256.clone(), Doubt::KeptApart));
+                seen.untold
+                    .insert((self.sha256.clone(), Doubt::TakenForOne), row);
             });
         }
         passes
@@ -257,11 +275,13 @@ impl Entry {
             return Ok(same);
         }
         let own = self.standing();
-        // A changed file can be looked at, not hooked.
-        let settled = usize::from(!own.stands());
         let files = [own.file.arc(), other];
-        let first = first_of_each(&self.sha256, &files, settled, || {
-            settled == 1 || own.stands()
+        let first = again_at_once(|_| {
+            // A changed file can be looked at, not hooked.
+            let settled = usize::from(!own.stands());
+            first_of_each(&self.sha256, &files, settled, || {
+                settled == 1 || own.stands()
+            })
         })?;
         Ok(first[1] == 0)
     }
@@ -299,22 +319,53 @@ impl Entry {
     }
 
     /// The mapping, device and pin that the file was first known by. This gives
-    /// the identity out, and no list of names that has one goes into another. So
-    /// a file that is known by this very name is looked for first. No file is
-    /// read for that: [`name_objects`] does so before the files are used.
+    /// the identity out, and it stays, so a file that was never compared is
+    /// compared with the known ones here: nobody can read an identity too early.
+    /// After that it is a read of memory.
     pub(super) fn known_as(&self) -> FirstSight {
         if let Some(given) = self.names.given() {
             return given;
         }
         if self.can_have_names() {
-            let known = with_seen(|seen| seen.known(&self.sha256));
-            let own = Name::of(self);
-            let is_own = |names: &Names| names.list().iter().any(|name| name.same_as(&own));
-            if let Some(known) = known.into_iter().find(is_own) {
-                self.names.go_into(&known);
+            self.look_for_known();
+        }
+        self.settle()
+    }
+
+    /// Joins the known file that this one is, by its names or by the answer of the
+    /// kernel. Without an answer the next pass has the row.
+    fn look_for_known(&self) {
+        self.names.add(Name::of(self));
+        if let Some(known) = self.known_by_name() {
+            self.names.go_into(&known);
+            return;
+        }
+        let Some(question) = about(&[(None, self)]) else {
+            return;
+        };
+        match question.answer() {
+            Ok((files, first)) => {
+                // This one is the last, after the known ones.
+                let kept = &files[first[files.len() - 1]].names;
+                if !kept.is(&self.names) && self.names.go_into(kept) {
+                    kept.were_joined_by_kernel();
+                }
+            }
+            Err(row) => {
+                let key = (self.sha256.clone(), Doubt::KeptApart);
+                with_seen(|seen| drop(seen.untold.insert(key, row)));
             }
         }
-        self.names.give(self.sight())
+    }
+
+    /// Gives out the identity of a file that was compared, and makes it a known one.
+    fn settle(&self) -> FirstSight {
+        let given = self.names.give(self.sight());
+        if self.can_have_names() {
+            self.names.add(Name::of(self));
+            with_seen(|seen| seen.remember(&self.sha256, &self.names));
+        }
+        given
     }
 
     pub(super) fn identity(&self) -> KernelFileIdentity {
@@ -533,8 +584,8 @@ struct Seen {
     /// Known files that the kernel called one when both had an identity already:
     /// the one that was known first, and the other. Asking again changes nothing.
     told_late: Vec<[WeakNames; 2]>,
-    /// By digest: why the kernel did not answer, and when it is asked again.
-    unanswered: BTreeMap<String, (String, Instant)>,
+    /// By digest.
+    unanswered: BTreeMap<String, Unanswered>,
     /// Those that no pass has taken yet. No object was lost with them, so they
     /// are not among the rows of [`PinnedObjects::absorb`].
     untold: Rows,
@@ -569,80 +620,6 @@ fn with_seen<R>(ask: impl FnOnce(&mut Seen) -> R) -> R {
         static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::default();
     }
     SEEN.with_borrow_mut(ask)
-}
-
-/// What a test lets the kernel say about files with the same bytes.
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScriptedAnswer {
-    OneFile,
-    Apart,
-    /// No answer for the files with this digest; the others are one file.
-    Unavailable(&'static str),
-}
-
-#[cfg(test)]
-pub(crate) fn let_kernel_say_for_test(answer: ScriptedAnswer) {
-    with_seen(|seen| {
-        *seen = Seen {
-            script: Some(answer),
-            ..Seen::default()
-        }
-    });
-}
-
-/// The kernel answers differently from now on; what it said is still known.
-#[cfg(test)]
-pub(crate) fn with_seen_script(answer: ScriptedAnswer) {
-    with_seen(|seen| seen.script = Some(answer));
-}
-
-/// Files that tests make up count as unchanged for a script, but for those under
-/// `key`.
-#[cfg(test)]
-pub(super) fn let_files_count_as_changed_for_test(key: Option<ObjectKey>) {
-    with_seen(|seen| seen.scripted_change = key);
-}
-
-#[cfg(test)]
-pub(super) fn kernel_questions_for_test() -> usize {
-    with_seen(|seen| seen.questions)
-}
-
-#[cfg(test)]
-pub(crate) fn let_files_be_on_an_overlay_for_test(pinned: &mut PinnedObjects) {
-    for entry in pinned.by_id.values_mut() {
-        entry.overlay = true;
-        for name in entry.names.list().iter_mut() {
-            name.overlay = true;
-        }
-    }
-}
-
-/// As if the files were opened just now and nobody had asked who they are.
-#[cfg(test)]
-pub(crate) fn let_files_be_new_for_test(pinned: &mut PinnedObjects) {
-    for entry in pinned.by_id.values_mut() {
-        entry.names = Names::default();
-    }
-}
-
-/// Maps shows the files under `key`, `stat` under the number they have.
-#[cfg(test)]
-pub(crate) fn let_maps_show_for_test(pinned: &mut PinnedObjects, key: ObjectKey) {
-    for entry in pinned.by_id.values_mut() {
-        entry.probed_maps_key = Some(key);
-    }
-}
-
-/// The open files can be asked for their metadata, not read.
-#[cfg(test)]
-pub(crate) fn let_files_be_unreadable_for_test(pinned: &mut PinnedObjects) {
-    for entry in pinned.by_id.values_mut() {
-        if let Ok(file) = std::fs::OpenOptions::new().write(true).open(&entry.path) {
-            entry.file = TableHandle::for_test(Arc::new(file));
-        }
-    }
 }
 
 #[cfg(not(test))]
@@ -728,12 +705,14 @@ impl Seen {
         }
     }
 
-    /// The pairs with `names` at one of these places.
-    fn is_told_late(&self, names: &Names, places: &[usize]) -> bool {
-        let is_in_use = |it: &WeakNames| it.upgrade().is_some_and(|it| !it.have_no_hooks());
+    /// The pairs with `names` at one of these places, of which both are in use.
+    fn told_late(&self, names: &Names, places: &[usize]) -> Vec<[Names; 2]> {
+        let in_use = |it: &WeakNames| it.upgrade().filter(|it| !it.have_no_hooks());
         self.told_late
             .iter()
-            .any(|pair| places.iter().any(|at| pair[*at].is(names)) && pair.iter().all(is_in_use))
+            .filter(|pair| places.iter().any(|at| pair[*at].is(names)))
+            .filter_map(|[first, other]| Some([in_use(first)?, in_use(other)?]))
+            .collect()
     }
 
     fn are_apart<'a>(
@@ -804,7 +783,7 @@ fn name_objects(pinned: &PinnedObjects) -> Rows {
         let (files, first) = match question.answer() {
             Ok(answer) => answer,
             Err(row) => {
-                rows.insert((sha256, false), row);
+                rows.insert((sha256, Doubt::KeptApart), row);
                 continue;
             }
         };
@@ -820,7 +799,7 @@ fn name_objects(pinned: &PinnedObjects) -> Rows {
                 continue;
             }
             if let Some(id) = files[kept].new {
-                pinned.by_id[&id].known_as();
+                pinned.by_id[&id].settle();
             }
             if let Some(id) = file.new {
                 file.names.add(Name::of(&pinned.by_id[&id]));
@@ -834,15 +813,12 @@ fn name_objects(pinned: &PinnedObjects) -> Rows {
         }
     }
     for entry in entries() {
-        entry.known_as();
-        entry.names.add(Name::of(entry));
-        let told_late = with_seen(|seen| {
-            seen.remember(&entry.sha256, &entry.names);
-            seen.is_told_late(&entry.names, &[0, 1])
-        });
-        if told_late {
-            let row = rows.entry((entry.sha256.clone(), false));
-            row.or_insert_with(|| no_answer_row(entry.path.clone(), "until both were in use"));
+        // All of them were compared above.
+        entry.settle();
+        for [first, other] in with_seen(|seen| seen.told_late(&entry.names, &[0, 1])) {
+            let path = other.path();
+            let row = told_late_row(path.clone(), &first.path());
+            rows.insert((entry.sha256.clone(), Doubt::ToldLate(path)), row);
         }
     }
     rows

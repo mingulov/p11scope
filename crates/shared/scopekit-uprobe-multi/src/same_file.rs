@@ -102,6 +102,22 @@ fn no_answer(why: &'static str) -> io::Error {
     io::Error::other(why)
 }
 
+/// No answer because somebody wrote in between: the next try can have one.
+fn no_answer_yet(why: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, why)
+}
+
+/// Whether the same question can have an answer a moment later: something was in
+/// short supply, or a file was written while it was looked at. Missing rights and a
+/// kernel that cannot do it stay.
+pub fn can_answer_a_moment_later(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Interrupted
+        || matches!(
+            error.raw_os_error(),
+            Some(libc::EAGAIN | libc::EBUSY | libc::EMFILE | libc::ENFILE | libc::ENOMEM)
+        )
+}
+
 /// In which views a hook on `file` shows.
 fn shown_by_hook(views: &[View], file: &File, hooker: &mut Hooker) -> io::Result<Vec<bool>> {
     let read = || {
@@ -123,12 +139,12 @@ fn shown_by_hook(views: &[View], file: &File, hooker: &mut Hooker) -> io::Result
             .map(|(view, before)| match view.first_bytes()? {
                 now if now == *before => Ok(false),
                 BREAKPOINT if view.is_private_copy()? => Ok(true),
-                _ => Err(no_answer("a file changed while it was looked at")),
+                _ => Err(no_answer_yet("a file changed while it was looked at")),
             })
             .collect::<io::Result<Vec<_>>>()?;
         drop(hook);
         if read()? != before || answer.as_ref().is_some_and(|answer| *answer != shown) {
-            return Err(no_answer("a file changed while it was looked at"));
+            return Err(no_answer_yet("a file changed while it was looked at"));
         }
         answer = Some(shown);
     }
@@ -290,9 +306,15 @@ impl View {
         // the other address and answers with an error.
         let read = unsafe { libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0) };
         match read {
-            -1 => Err(io::Error::last_os_error()),
+            -1 => Err(match io::Error::last_os_error() {
+                // Nothing of the page is in the file any more.
+                error if error.raw_os_error() == Some(libc::EFAULT) => {
+                    no_answer_yet("a file was cut short")
+                }
+                error => error,
+            }),
             read if read as usize == VIEW_BYTES => Ok(bytes),
-            _ => Err(no_answer("a file was cut short")),
+            _ => Err(no_answer_yet("a file was cut short")),
         }
     }
 
@@ -403,8 +425,27 @@ mod tests {
             .unwrap()
             .set_len(0)
             .unwrap();
-        assert!(view.first_bytes().is_err());
+        let error = view.first_bytes().unwrap_err();
+        assert!(can_answer_a_moment_later(&error), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_short_failure_is_worth_another_question() {
+        let from = io::Error::from_raw_os_error;
+        for errno in [
+            libc::ENOMEM,
+            libc::EMFILE,
+            libc::ENFILE,
+            libc::EAGAIN,
+            libc::EINTR,
+        ] {
+            assert!(can_answer_a_moment_later(&from(errno)), "{errno}");
+        }
+        for errno in [libc::EPERM, libc::EACCES, libc::ENOSYS, libc::EOPNOTSUPP] {
+            assert!(!can_answer_a_moment_later(&from(errno)), "{errno}");
+        }
+        assert!(!can_answer_a_moment_later(&no_answer("an empty file")));
     }
 
     /// Somebody who writes the breakpoint into a file does not make it the

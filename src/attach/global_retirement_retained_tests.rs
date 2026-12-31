@@ -69,9 +69,11 @@ fn merge_cross_custody_twins_select_retained_close_exact_gap() {
 /// marked and the episode counts without an exact gap.
 #[test]
 fn merge_cross_custody_twins_select_retained_count_gap_without_exact() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (dir, _pins_a, target) = fixture();
     let path = dir.path().join("provider");
-    let pins_b = test_fixture::real_scan_pin(&path, None, 1, test_fixture::SHA);
+    // Seen through another mount: under one name it would be known again.
+    let pins_b = test_fixture::real_scan_pin(&path, None, 2, test_fixture::SHA);
     let object_b = pins_b.pinned().next().unwrap().id;
     let mut session = GlobalSession::default();
     session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
@@ -96,7 +98,6 @@ fn merge_cross_custody_twins_select_retained_count_gap_without_exact() {
         },
     );
     let survivor = twin_b.clone();
-    let _nonunique = fake::set_numbers_are_unique(false);
     session
         .retirements
         .select_retained(std::slice::from_ref(&survivor));

@@ -101,7 +101,7 @@ def producer_reasons():
     assert not families, families
     assert (
         len(entry) == 2
-        and len(discovery) == 33
+        and len(discovery) == 34
         and len(run_tree) == 3
         and len(learned) == 24
         and len(metrics) == 1

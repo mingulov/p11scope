@@ -17,6 +17,7 @@ use std::rc::Rc;
 /// must still resolve to a counted gap instead of wedging reselect.
 #[test]
 fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (dir, _pins_a, target) = fixture();
     let mut sibling = target.clone();
     sibling.slot.index = 1;
@@ -31,7 +32,8 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
     // A re-scan repins the same file into a fresh store: distinct open
     // descriptions sharing pin, digest, mapping and device numbers.
     let path = dir.path().join("provider");
-    let pins_b = test_fixture::real_scan_pin(&path, None, 1, test_fixture::SHA);
+    // Seen through another mount: under one name it would be known again.
+    let pins_b = test_fixture::real_scan_pin(&path, None, 2, test_fixture::SHA);
     let object_b = pins_b.pinned().next().unwrap().id;
     let revive = |slot_target: &RetainedStaticTarget, index: u32, descriptor: u32| {
         let mut revived = slot_target.clone();
@@ -42,7 +44,6 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
         revived.held = Some(pins_b.retain_inventory_target(object_b).unwrap());
         revived
     };
-    let _nonunique = fake::set_numbers_are_unique(false);
     let revival_a = revive(&target, 7, 9);
     let revival_b = revive(&sibling, 1, 3);
     session
@@ -95,12 +96,14 @@ fn merge_unproven_name_table_filesystem_counts_gap_without_wedging() {
 /// twins resolved by select.
 #[test]
 fn merge_unproven_inode32_filesystem_counts_gap_without_wedging() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (dir, _pins_a, target) = fixture();
     let mut session = GlobalSession::default();
     session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
     session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
     let path = dir.path().join("provider");
-    let pins_b = test_fixture::real_scan_pin(&path, None, 1, test_fixture::SHA);
+    // Seen through another mount: under one name it would be known again.
+    let pins_b = test_fixture::real_scan_pin(&path, None, 2, test_fixture::SHA);
     let object_b = pins_b.pinned().next().unwrap().id;
     let (target0, pair) = {
         let point = session.retirements.points.get(&0).expect("retired point");
@@ -121,7 +124,6 @@ fn merge_unproven_inode32_filesystem_counts_gap_without_wedging() {
             unproven_merge: false,
         },
     );
-    let _nonunique = fake::set_numbers_are_unique(false);
     let mut comeback = target;
     comeback.slot.index = 9;
     comeback.slot.descriptor_index = 11;
@@ -152,6 +154,7 @@ fn merge_unproven_inode32_filesystem_counts_gap_without_wedging() {
 /// verdict at all, so select_retained merges them exactly.
 #[test]
 fn merge_same_description_select_retained_ignores_uniqueness_verdict() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (_dir, _pins, target) = fixture();
     let mut session = GlobalSession::default();
     session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
@@ -174,7 +177,6 @@ fn merge_same_description_select_retained_ignores_uniqueness_verdict() {
     );
     let mut survivor = target0.clone();
     survivor.slot.index = 7;
-    let _nonunique = fake::set_numbers_are_unique(false);
     session
         .retirements
         .select_retained(std::slice::from_ref(&survivor));
@@ -200,6 +202,7 @@ fn merge_same_description_select_retained_ignores_uniqueness_verdict() {
 /// Same-description twins through select need no uniqueness verdict.
 #[test]
 fn merge_same_description_select_ignores_uniqueness_verdict() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (_dir, pins, target) = fixture();
     let mut session = GlobalSession::default();
     session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);
@@ -220,7 +223,6 @@ fn merge_same_description_select_ignores_uniqueness_verdict() {
             unproven_merge: false,
         },
     );
-    let _nonunique = fake::set_numbers_are_unique(false);
     let mut comeback = target;
     comeback.slot.index = 9;
     comeback.slot.descriptor_index = 11;
@@ -250,6 +252,7 @@ fn merge_same_description_select_ignores_uniqueness_verdict() {
 /// uniqueness verdict.
 #[test]
 fn merge_same_description_retire_ignores_uniqueness_verdict() {
+    let _nonunique = fake::set_numbers_are_unique(false);
     let (_dir, pins, target) = fixture();
     let mut sibling = target.clone();
     sibling.slot.index = 1;
@@ -262,7 +265,6 @@ fn merge_same_description_retire_ignores_uniqueness_verdict() {
     );
     session.retire(UProbeScope::AllProcesses, false, BTreeSet::new());
     assert_eq!(session.retirements.summary(), PhysicalGapSummary::default());
-    let _nonunique = fake::set_numbers_are_unique(false);
     let mut revival_a = target.clone();
     revival_a.slot.index = 7;
     revival_a.slot.descriptor_index = 9;

@@ -51,6 +51,9 @@ pub(crate) const ENTRY_UNAVAILABLE: &str = "function entry unavailable";
 pub(crate) const DISCOVERY_UNAVAILABLE: &str = "discovery unavailable";
 pub(crate) const TABLE_UNAVAILABLE: &str = "function table unavailable in file-backed data";
 pub(crate) const SHARED_OVERLAY_UNCERTAINTY: &str = "provider files with the same bytes could not be compared by the kernel; a call may be counted at more than one of them, or be missing";
+/// The kernel said it when both had hooks and an identity already
+/// ([`crate::discovery::identity::TOLD_LATE`]).
+pub(crate) const SAME_FILE_FOUND_LATE: &str = "a provider file was found to be the same file as another one only after both were in use; totals can count its calls twice";
 /// Another file under a known number got no hooks (`FileRefusal::text`).
 pub(crate) const FILE_NOT_PROVEN: &str = p11scope_providers::FileRefusal::NotProven.text();
 pub(crate) const FILE_OTHER_FILE: &str = p11scope_providers::FileRefusal::OtherFile.text();
@@ -354,6 +357,7 @@ pub(crate) enum ReportReason {
     DiscoveryUnavailable,
     TableUnavailable,
     SharedOverlayUncertainty,
+    SameFileFoundLate,
     FileNotProven,
     FileOtherFile,
     FileThirdFile,
@@ -447,12 +451,13 @@ pub(crate) enum ReportReason {
 
 impl ReportReason {
     /// Every reason in canonical order: the order the generated file lists.
-    pub(crate) const ALL: &[ReportReason; 94] = &[
+    pub(crate) const ALL: &[ReportReason; 95] = &[
         ReportReason::NullPointer,
         ReportReason::EntryUnavailable,
         ReportReason::DiscoveryUnavailable,
         ReportReason::TableUnavailable,
         ReportReason::SharedOverlayUncertainty,
+        ReportReason::SameFileFoundLate,
         ReportReason::FileNotProven,
         ReportReason::FileOtherFile,
         ReportReason::FileThirdFile,

@@ -56,6 +56,7 @@ impl ReportReason {
             DiscoveryUnavailable => "DISCOVERY_UNAVAILABLE",
             TableUnavailable => "TABLE_UNAVAILABLE",
             SharedOverlayUncertainty => "SHARED_OVERLAY_UNCERTAINTY",
+            SameFileFoundLate => "SAME_FILE_FOUND_LATE",
             FileNotProven => "FILE_NOT_PROVEN",
             FileOtherFile => "FILE_OTHER_FILE",
             FileThirdFile => "FILE_THIRD_FILE",
@@ -157,6 +158,7 @@ impl ReportReason {
             DiscoveryUnavailable => super::DISCOVERY_UNAVAILABLE,
             TableUnavailable => super::TABLE_UNAVAILABLE,
             SharedOverlayUncertainty => super::SHARED_OVERLAY_UNCERTAINTY,
+            SameFileFoundLate => super::SAME_FILE_FOUND_LATE,
             FileNotProven => super::FILE_NOT_PROVEN,
             FileOtherFile => super::FILE_OTHER_FILE,
             FileThirdFile => super::FILE_THIRD_FILE,
@@ -264,6 +266,7 @@ impl ReportReason {
             DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile
@@ -415,6 +418,7 @@ impl ReportReason {
             | DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile

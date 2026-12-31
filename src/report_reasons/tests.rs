@@ -70,7 +70,7 @@ fn first_difference(expected: &str, actual: &str) -> String {
 #[test]
 fn vocabulary_tables_are_closed_and_unique() {
     let all = ReportReason::ALL;
-    assert_eq!(all.len(), 94);
+    assert_eq!(all.len(), 95);
     let mut names = std::collections::BTreeSet::new();
     let mut texts = std::collections::BTreeSet::new();
     for reason in all {

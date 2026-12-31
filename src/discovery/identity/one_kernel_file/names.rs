@@ -269,6 +269,13 @@ impl Names {
         shown.collect()
     }
 
+    /// The path of the name that it goes by, for messages only.
+    pub(super) fn path(&self) -> String {
+        let names = self.list();
+        let name = names.iter().find(|it| it.stands()).or(names.first());
+        name.map(|it| it.path.clone()).unwrap_or_default()
+    }
+
     pub(super) fn first_standing(&self) -> Option<Name> {
         self.list().iter().find(|name| name.stands()).cloned()
     }

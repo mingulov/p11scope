@@ -54,6 +54,86 @@
         assert_eq!(known.len(), want + 1, "{at}: the files plus the copy");
     }
 
+    fn row_answer_fails_for_a_moment(row: &TableRow, dir: &tempfile::TempDir, first: First, when: When) {
+        let at = cell_name(row, first, when);
+        // No time passes: the second question comes at once.
+        let _clock = crate::clock::posed::pose();
+        let mut pinned = stage_overlay_pair(dir, first, &at);
+        let mut known = Vec::new();
+        look(&mut pinned, &mut known, row.before, &at);
+        look(&mut pinned, &mut known, row.after, &at);
+        assert_eq!(known.len(), 1, "{at}");
+        quiet(&mut pinned, &at);
+    }
+
+    /// Whoever reads the identity of a file that no pass compared yet, gets the one
+    /// of the known file: with any other one it would stay two files for good.
+    fn row_identity_read_before_comparison(
+        row: &TableRow,
+        dir: &tempfile::TempDir,
+        first: First,
+        when: When,
+    ) {
+        let at = cell_name(row, first, when);
+        let mut keys = [overlay(102), overlay(104)];
+        if first == First::B {
+            keys.reverse();
+        }
+        for one_is_compared in [true, false] {
+            let at = format!("{at} one_is_compared={one_is_compared}");
+            let_kernel_say_for_test(row.answer);
+            let mut pinned = two_real_files(dir, [keys[0]]);
+            let mut known = Vec::new();
+            if one_is_compared {
+                look(&mut pinned, &mut known, row.before, &at);
+            }
+            assert!(pinned.absorb(two_real_files(dir, [keys[1]])).is_empty());
+            own_all_raws(&mut pinned);
+            let ids: Vec<_> = pinned.pinned().map(|it| it.id).collect();
+            let read: BTreeSet<_> = ids.iter().map(|id| pinned.owned_timing_key(*id)).collect();
+            assert_eq!((ids.len(), read.len()), (2, 1), "{at}: {read:?}");
+            look(&mut pinned, &mut known, row.after, &at);
+            assert_eq!(known.len(), 1, "{at}");
+            quiet(&mut pinned, &at);
+        }
+    }
+
+    /// The kernel is not asked for ever, and what fails for good is asked once.
+    #[test]
+    fn a_question_is_repeated_at_once_only_while_that_can_help() {
+        use super::one_kernel_file::TRIES;
+        for (answer, questions, objects) in [
+            (ScriptedAnswer::OneFileAfterFailures(TRIES - 1), TRIES, 1),
+            (ScriptedAnswer::OneFileAfterFailures(TRIES), TRIES, 2),
+            (ScriptedAnswer::Unavailable(SHA), 1, 2),
+        ] {
+            let _clock = crate::clock::posed::pose();
+            let_kernel_say_for_test(answer);
+            let dir = tempfile::tempdir().unwrap();
+            let mut pinned = two_real_files(&dir, [overlay(102), overlay(104)]);
+            let (_, rows) = fold_same_kernel_files(&mut pinned);
+            assert_eq!(kernel_questions_for_test(), questions, "{answer:?}");
+            assert_eq!(pinned.pinned().count(), objects, "{answer:?}");
+            assert_eq!(rows.len(), objects - 1, "{answer:?}: {rows:?}");
+        }
+    }
+
+    /// Two files had no answer a moment ago. A third one that comes now is asked
+    /// about: its identity is given out in this pass and stays.
+    #[test]
+    fn a_new_file_does_not_inherit_a_failure_from_before() {
+        let _clock = crate::clock::posed::pose();
+        let_kernel_say_for_test(ScriptedAnswer::Unavailable(SHA));
+        let dir = tempfile::tempdir().unwrap();
+        let mut all = two_real_files(&dir, [overlay(102), overlay(104)]);
+        fold_newly_opened(&mut all);
+        let first = identity_under(&all, overlay(102));
+        with_seen_script(ScriptedAnswer::OneFile);
+        let mut third = two_real_files(&dir, [overlay(106)]);
+        fold_newly_opened(&mut third);
+        assert_eq!(identity_under(&third, overlay(106)), first);
+    }
+
     /// The doubt is told in each pass, before the answer and after it: both
     /// views have hooks, and a call shows at both.
     #[test]
@@ -74,9 +154,13 @@
             assert_eq!((folded, rows.len(), pass.pinned().count()), (0, 1, 2), "{rows:?}");
             assert_eq!(
                 crate::render::capture_skipped_out(&rows[0]).reason,
-                crate::report_reasons::SHARED_OVERLAY_UNCERTAINTY,
+                crate::report_reasons::SAME_FILE_FOUND_LATE,
                 "{rows:?}"
             );
+            // Which two they are is said to who looks for the cause.
+            let path = pass.pinned().next().unwrap().path;
+            assert_eq!(rows[0].subject, path);
+            assert!(rows[0].reason.contains(path), "{rows:?}");
             assert_eq!(keys.map(|key| identity_under(&pass, key)), before);
         }
         // A third container comes: its view is the file that was known first.
@@ -197,14 +281,15 @@
         // The same path opened again is the known file at once.
         let again = two_real_files(&dir, [keys[0]]);
         assert_eq!(identity_under(&again, keys[0]), first);
-        // Of another path nobody knows it, and what was said is kept.
+        // Another path is compared when it is read.
         let mut pass = two_real_files(&dir, [keys[1]]);
         let copy = pass.clone();
         let read = identity_under(&pass, keys[1]);
         let (_, rows) = fold_newly_opened(&mut pass);
         assert_eq!(identity_under(&pass, keys[1]), read);
         assert_eq!(identity_under(&copy, keys[1]), read);
-        assert_eq!(rows.len(), usize::from(read != first), "{rows:?}");
+        assert_eq!(read, first);
+        assert!(rows.is_empty(), "{rows:?}");
     }
 
     /// A file whose identity was read is the known one when its first comparison

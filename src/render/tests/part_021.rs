@@ -433,6 +433,10 @@ fn every_internal_skip_publishes_a_documented_reason() {
             SHARED_OVERLAY_UNCERTAINTY,
         ),
         (
+            &format!("{} /private/lib.so", crate::discovery::identity::TOLD_LATE),
+            crate::report_reasons::SAME_FILE_FOUND_LATE,
+        ),
+        (
             "physical identity is ambiguous for object 9",
             PHYSICAL_IDENTITY_AMBIGUITY,
         ),

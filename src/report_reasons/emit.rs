@@ -91,6 +91,7 @@ impl ReportReason {
             DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile
@@ -261,6 +262,7 @@ impl ReportReason {
             | DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile
@@ -320,6 +322,7 @@ impl ReportReason {
             | DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile
@@ -413,6 +416,7 @@ impl ReportReason {
             | DiscoveryUnavailable
             | TableUnavailable
             | SharedOverlayUncertainty
+            | SameFileFoundLate
             | FileNotProven
             | FileOtherFile
             | FileThirdFile

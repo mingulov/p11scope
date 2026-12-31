@@ -625,8 +625,8 @@ pub struct PinnedSummary<'a> {
 }
 
 impl PinnedSummary<'_> {
-    /// The one identity of the file. It is given out here: it stays from now on,
-    /// so read it where it is used, and not for every pin.
+    /// The one identity of the file. It is given out here and stays from now on. A
+    /// file that no pass compared yet is compared first, so any moment is right.
     pub fn identity(&self) -> KernelFileIdentity {
         self.entry.identity()
     }

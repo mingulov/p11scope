@@ -531,7 +531,10 @@ its own file from then on.
 The kernel cannot always answer, for example when the library lies on a file
 system mounted `noexec`. The files are then hooked one by one as before, so no
 call is lost, but a call can still count twice. The report is partial then and
-says that provider files with the same bytes could not be compared. On kernels
+says that provider files with the same bytes could not be compared. A question
+that fails for a moment is asked again at once. When the kernel answers only
+after both files were in use, they stay two in this recording, and the report
+says that totals can count the calls of one of them twice. On kernels
 before 6.8 the two paths can also carry one file number; without an answer from
 the kernel such files are then left out until the capture ends, also when the
 kernel could answer later, and the report names them as a gap. With

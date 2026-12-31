@@ -56,7 +56,7 @@ pub use closing::{
     UnsafeToClose, do_links_keep_their_file, is_refusal, is_unsafe_to_link, links_keep_their_file,
 };
 pub use own_code::{OwnCode, is_own_code};
-pub use same_file::{first_same_file, may_set_single_hooks};
+pub use same_file::{can_answer_a_moment_later, first_same_file, may_set_single_hooks};
 
 pub const BPF_LINK_CREATE: u32 = 28;
 pub const BPF_PROG_LOAD: u32 = 5;

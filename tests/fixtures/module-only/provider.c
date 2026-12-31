@@ -9,6 +9,8 @@
  *   HEAP_TABLE (with EXPORT_GFL)       the table is made while running
  *   HEAP_300 (with EXPORT_GFL and GI)  a fixed 2.40 table; the 3.0 table is
  *                                      made while running, of other functions
+ *   VENDOR_LIST (with EXPORT_GFL)      a fixed list under a vendor's name, of
+ *                                      other functions
  *   FORWARD (with EXPORT_GFL)          the table leads into another library
  *   BACKEND                            that other library (b_ names)
  * Every function answers CKR_OK and nothing else.
@@ -211,6 +213,16 @@ static struct table_300 *get_300(void)
     }
     return t;
 }
+#endif
+
+#ifdef VENDOR_LIST
+#define OWN(name) HIDDEN ck_ulong v_##name(void) { last_called = ID_##name; return 0; }
+FUNCTIONS_240(OWN)
+#define OWN_TARGET(name) v_##name,
+static struct table_240 vendor_table = { { 2, 40 }, { FUNCTIONS_240(OWN_TARGET) } };
+__attribute__((used)) static struct interface vendor_list[] = {
+    { "Vendor list", &vendor_table, 0 },
+};
 #endif
 
 VISIBLE_GFL ck_ulong C_GetFunctionList(struct table_240 **out)

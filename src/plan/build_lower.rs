@@ -216,7 +216,9 @@ pub(super) fn getter_export_authorized(
 /// through a staged slot. Memory tables keep the legs above.
 fn staged_table_names(module: &ReconciledModule, index: usize) -> bool {
     let scanned = &module.scanned;
-    if !scanned.is_read_from_file() {
+    // A list that the file itself calls a vendor's has its own order.
+    if !scanned.is_read_from_file() || table_has_only_opaque_interfaces(index, &scanned.interfaces)
+    {
         return false;
     }
     let table = &scanned.tables[index];

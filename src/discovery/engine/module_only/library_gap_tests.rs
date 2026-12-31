@@ -739,4 +739,20 @@ fn a_library_of_which_only_the_table_getter_was_called_is_named() {
 }
 
 /// One batch after a look at the pinned files.
+/// A list that the file itself calls a vendor's has its own order: its
+/// functions are hooked without standard names.
+#[test]
+fn a_vendor_list_of_a_listed_file_gets_no_standard_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let so = cell_provider(dir.path(), "vendor.so", &["-DEXPORT_GFL", "-DVENDOR_LIST"]);
+    let engine = module_only_capture(std::slice::from_ref(&so));
+    let plan = engine.publish.plan();
+    let active = || plan.slots.iter().filter(|slot| plan.is_active(slot.index));
+    let signs = active().filter(|slot| slot.names.iter().any(|name| name == "C_SignInit"));
+    assert_eq!(signs.count(), 1, "the standard list alone names it");
+    // The other list's 68 are hooked all the same.
+    let unnamed = active().filter(|slot| slot.names.iter().all(|name| name == "unknown"));
+    assert_eq!(unnamed.count(), 68);
+}
+
 mod rewritten;

@@ -617,17 +617,13 @@
         assert_eq!(when, When::Still);
         let at = cell_name(row, first, when);
         scopekit_identity::file::opened::fake::let_numbers_repeat((7, 7));
-        let a_key = ObjectKey {
+        let key = ObjectKey {
             device: Device { major: 0, minor: 27 },
             inode: 219,
         };
-        let b_key = ObjectKey {
-            device: Device { major: 0, minor: 27 },
-            inode: 220,
-        };
         let f1 = backing_file(dir, "a.so");
         let f2 = backing_file(dir, "b.so");
-        let mut a = forged_pin(a_key, SHA, &f1);
+        let mut a = forged_pin(key, SHA, &f1);
         set_mount(
             &mut a,
             MappingFileKey {
@@ -639,33 +635,36 @@
             libc::makedev(0, 27),
             false,
         );
-        let mut b = forged_pin(b_key, "ffffffff", &f2);
+        let mut b = forged_pin(key, "ffffffff", &f2);
         set_mount(
             &mut b,
             MappingFileKey {
                 mount_id: 51,
                 device_major: 0,
                 device_minor: 27,
-                inode: 220,
+                inode: 219,
             },
             libc::makedev(0, 27),
             false,
         );
+        review_single_pin(&mut b, MountNamespaceId { device: 1, inode: 99 });
         let mut pinned = PinnedObjects::empty();
         let mut known = Vec::new();
-        match first {
+        let (skipped, digest) = match first {
             First::A => {
                 absorb(&mut pinned, a, &at);
-                absorb(&mut pinned, b, &at);
+                (absorb(&mut pinned, b, &at), SHA)
             }
             First::B => {
                 absorb(&mut pinned, b, &at);
-                absorb(&mut pinned, a, &at);
+                (absorb(&mut pinned, a, &at), "ffffffff")
             }
-        }
+        };
+        // The first one is not mixed with other bytes under its number.
+        assert!(!skipped.is_empty(), "{at}: the refusal must be loud");
         look(&mut pinned, &mut known, row.before, &at);
         look(&mut pinned, &mut known, row.before, &at);
-        apart_entries(&pinned, &at);
-        quiet(&mut pinned, &at);
+        assert_eq!(pinned.pinned().next().unwrap().sha256, digest, "{at}");
+        assert_eq!(pinned.raw_to_id.len(), 1, "{at}: only the first stays filed");
     }
 

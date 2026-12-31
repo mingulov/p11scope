@@ -258,7 +258,11 @@
     /// A plain pin keyed by the live numbers of its backing file.
     fn live_pin(dir: &tempfile::TempDir, name: &str, sha: &str) -> (PinnedObjects, ObjectKey) {
         use std::os::unix::fs::MetadataExt;
-        let file = backing_file(dir, name);
+        let path = dir.path().join(name);
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => Arc::new(file),
+            Err(_) => backing_file(dir, name),
+        };
         let meta = file.metadata().unwrap();
         let key = ObjectKey {
             device: Device {
@@ -293,25 +297,28 @@
         let mut pinned = PinnedObjects::empty();
         absorb(&mut pinned, staged, &at);
         let mut known = Vec::new();
-        let rename = |dir: &tempfile::TempDir| {
+        // A program loads it under the new name after that.
+        let rename = |pinned: &mut PinnedObjects| {
             std::fs::rename(dir.path().join("lib.so"), dir.path().join("moved.so")).unwrap();
+            let (moved, _) = live_pin(dir, "moved.so", SHA);
+            assert!(absorb(pinned, moved, &at).is_empty(), "{at}: it is the known file");
         };
         match when {
             When::Still => panic!("{at}: timed row"),
             When::Before => {
-                rename(dir);
+                rename(&mut pinned);
                 look(&mut pinned, &mut known, row.after, &at);
                 look(&mut pinned, &mut known, row.after, &at);
             }
             When::Between => {
                 look(&mut pinned, &mut known, row.before, &at);
-                rename(dir);
+                rename(&mut pinned);
                 look(&mut pinned, &mut known, row.after, &at);
             }
             When::After => {
                 look(&mut pinned, &mut known, row.before, &at);
                 look(&mut pinned, &mut known, row.before, &at);
-                rename(dir);
+                rename(&mut pinned);
                 look(&mut pinned, &mut known, row.after, &at);
             }
         }

@@ -4,6 +4,18 @@
 
 use super::*;
 
+/// What the identity keeps of the kept sight: the mount-resolved device
+/// and inode it renders, plus the stat device that tells same-numbered
+/// files on different mounts apart. No mount id (the kept mount varies
+/// across sets), no size or ctime (a touched file keeps its identity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct KnownFile {
+    device_major: u64,
+    device_minor: u64,
+    inode: u64,
+    fd_dev: u64,
+}
+
 /// What a file was first seen as: the device and inode of its mapping and the
 /// device that `stat` gave. All names of the file have this one identity, and it
 /// never changes. Views that are joined at once, with none known before, have the
@@ -17,29 +29,30 @@ use super::*;
 ///
 /// Only this module makes one, and the numbers in it are for showing.
 ///
-/// Code outside this module cannot build one from numbers:
+/// Code outside this module can compare two of them:
 ///
-/// ```compile_fail,E0560
+/// ```
 /// use p11scope::discovery::identity::KernelFileIdentity;
-/// let _ = KernelFileIdentity { dev_major: 0, dev_minor: 35, ino: 45598 };
+/// fn is_one_file(one: &KernelFileIdentity, other: &KernelFileIdentity) -> bool {
+///     let KernelFileIdentity { .. } = one;
+///     one == other
+/// }
 /// ```
 ///
-/// ```compile_fail,E0599
+/// It cannot look inside, nor make one:
+///
+/// ```compile_fail,E0451
 /// use p11scope::discovery::identity::KernelFileIdentity;
-/// let _ = KernelFileIdentity::from_numbers(0, 35, 45598);
+/// fn is_one_file(one: &KernelFileIdentity, other: &KernelFileIdentity) -> bool {
+///     let KernelFileIdentity { known: _, .. } = one;
+///     one == other
+/// }
 /// ```
-/// What the identity keeps of the kept sight: the mount-resolved device
-/// and inode it renders, plus the stat device that tells same-numbered
-/// files on different mounts apart. No mount id (the kept mount varies
-/// across sets), no size or ctime (a touched file keeps its identity).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct KnownFile {
-    device_major: u64,
-    device_minor: u64,
-    inode: u64,
-    fd_dev: u64,
-}
-
+///
+/// ```compile_fail,E0624
+/// use p11scope::discovery::identity::KernelFileIdentity;
+/// let make = KernelFileIdentity::of;
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KernelFileIdentity {
     known: KnownFile,

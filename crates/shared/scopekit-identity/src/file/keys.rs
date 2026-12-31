@@ -194,8 +194,7 @@ impl StatFileId {
         let born = (statx.mask() & STATX_BTIME != 0 && (sec != 0 || nsec != 0))
             .then(|| {
                 u64::try_from(sec).ok().and_then(|secs| {
-                    std::time::UNIX_EPOCH
-                        .checked_add(std::time::Duration::new(secs, nsec))
+                    std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nsec))
                 })
             })
             .flatten();

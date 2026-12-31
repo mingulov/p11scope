@@ -52,7 +52,7 @@ jobs:
           in="$RUNNER_TEMP/privileged-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover" \
+          chmod +x "$in/lib-tests" "$in/bin/p11scope" \
             "$in/bin/p11scope-release"
           python3 -I scripts/ci/privileged_shards.py "$in/selectors.txt" "${{ matrix.shard }}" "$SHARDS" >"$RUNNER_TEMP/shard.txt"
           echo "shard ${{ matrix.shard }} of $SHARDS campaign $CAMPAIGN: $(wc -l <"$RUNNER_TEMP/shard.txt") cells"
@@ -79,7 +79,6 @@ jobs:
           sudo -n env PKCS11_HEADER_DIR="$header" \
             P11SCOPE_E2E_OBSERVER="$in/bin/p11scope" \
             P11SCOPE_E2E_RELEASE_OBSERVER="$in/bin/p11scope-release" \
-            P11SCOPE_DISCOVER_BIN="$in/bin/p11scope-discover" \
             P11SCOPE_KNOWN_FAILING_RESULTS="$out/run/known-failing-results.json" \
             P11SCOPE_KNOWN_FAILING_HOST=github \
             scripts/run-privileged-lib-tests.sh "$in/lib-tests" "$out/run" --exact-selectors "${extra[@]}" "${cells[@]}" || rc=$?
@@ -130,7 +129,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/privileged-inputs-journal"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
+          chmod +x "$in/lib-tests" "$in/bin/p11scope"
           sudo -n true
           uname -a
           grep -m1 '^model name' /proc/cpuinfo
@@ -205,7 +204,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/privileged-inputs-journal"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
+          chmod +x "$in/lib-tests" "$in/bin/p11scope"
           sudo -n true
           uname -a
           # Presence comes from the journal build's own list, never from a
@@ -535,7 +534,7 @@ jobs:
           in="$RUNNER_TEMP/privileged-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
+          chmod +x "$in/lib-tests" "$in/bin/p11scope"
           # Selectors come from the curated --list sections, never from a
           # hand-kept copy: a renamed cell fails the count check loudly.
           awk '/^btrfs \(/{f=1;next} /^(overlay|expected-failures) \(/{f=0} f' "$in/list.txt" \
@@ -594,36 +593,6 @@ jobs:
             exit 1
           fi
           test "$rc" -eq 0
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        name: Run the discover btrfs-subvolume cell as the runner user
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 022
-          in="$RUNNER_TEMP/privileged-inputs"
-          (cd "$in" && sha256sum --check SHA256SUMS)
-          # Artifacts do not keep the executable bit.
-          chmod +x "$in/bin/p11scope-discover"
-          out="$RUNNER_TEMP/privileged-btrfs-out"
-          cell_out="$out/discover-cell"
-          mkdir -m 700 "$cell_out"
-          img="$out/run/discover-btrfs.img"
-          mnt="$out/run/discover-btrfs-mnt"
-          cleanup() {
-            sudo -n scripts/ci/prepare-btrfs-tmpdir.sh --teardown "$img" "$mnt" || true
-          }
-          trap cleanup EXIT
-          got=$(sudo -n scripts/ci/prepare-btrfs-tmpdir.sh "$img" "$mnt")
-          test "$got" = "$mnt"
-          sub="$mnt/sub"
-          sudo -n install -d -m 700 -o "$(id -u)" -g "$(id -g)" "$sub"
-          scripts/ci/discover-btrfs-subvol.sh "$in/bin/p11scope-discover" "$sub" "$cell_out"
-          python3 -I scripts/ci/check-cell-results.py "$cell_out/results.jsonl" --require discover-btrfs-subvol \
-            --known-failing-results "$cell_out/known-failing-results.json" \
-            --known-failing-runner cell:scripts/ci/discover-btrfs-subvol.sh \
-            --known-failing-host github
-          trap - EXIT
-          cleanup
       - name: Upload the btrfs results and logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -633,7 +602,6 @@ jobs:
             ${{ runner.temp }}/privileged-btrfs-out/run/results.txt
             ${{ runner.temp }}/privileged-btrfs-out/run/logs/
             ${{ runner.temp }}/privileged-btrfs-out/run/evidence/
-            ${{ runner.temp }}/privileged-btrfs-out/discover-cell/
             ${{ runner.temp }}/privileged-xfail-out/run/results.txt
             ${{ runner.temp }}/privileged-xfail-out/run/logs/
           if-no-files-found: warn
@@ -664,7 +632,7 @@ jobs:
           in="$RUNNER_TEMP/privileged-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
           # Artifacts do not keep the executable bit.
-          chmod +x "$in/lib-tests" "$in/bin/p11scope" "$in/bin/p11scope-discover"
+          chmod +x "$in/lib-tests" "$in/bin/p11scope"
           # Selectors come from the curated --list sections, never from a
           # hand-kept copy: a renamed cell fails the count check loudly.
           awk '/^overlay \(/{f=1;next} /^expected-failures \(/{f=0} f' "$in/list.txt" \

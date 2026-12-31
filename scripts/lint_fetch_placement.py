@@ -145,17 +145,6 @@ OPAQUE_EXEC_FLAGS = frozenset({"-c", "-m", "-e"})
 # varcmds names the variable commands permitted in command position,
 # with the provenance each value is reviewed against.
 LINTED_FILES = {
-    "scripts/verify-discover-containers.sh": {
-        "funcs": {"self_test": 1, "discover_usage": 1,
-                  "facts_identity_valid": 1, "bind_prepared_ledger": 1,
-                  "network_readback": 1, "cleanup_network": 1,
-                  "cleanup": 1, "create_owned": 1,
-                  "create_discover_network": 1, "run_discover": 2},
-        "varcmds": {"LANE14_PYTHON", "LANE14_STABLE_CARGO"},
-        # The one opaque execution: stdlib secrets only, no network.
-        "opaque_exec": {("LANE14_PYTHON", "-c",
-                         "import secrets; print(secrets.token_hex(16))")},
-    },
     "scripts/fetch-retry.sh": {
         # "@" is the delegation mechanism itself: the function runs
         # its fetch argv as "$@" (bare) or under timeout (wrapped).
@@ -840,8 +829,7 @@ def main(argv):
         print(f"placement lint: {error}", file=sys.stderr)
         return 1
     if not args.file and not args.job:
-        files = ["scripts/verify-discover-containers.sh",
-                 "scripts/fetch-retry.sh"]
+        files = sorted(LINTED_FILES)
         jobs = list(WORKFLOW_JOBS)
         enforce_visit = True
     else:

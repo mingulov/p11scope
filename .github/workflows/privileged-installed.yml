@@ -52,7 +52,7 @@ jobs:
           ulimit -n 65536
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           uname -a
           test -r /sys/kernel/btf/vmlinux
           doctor_status=0
@@ -221,7 +221,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           stock_ver=$(dpkg-query -W -f='${Version}' softhsm2)
           echo "stock SoftHSM: $stock_ver"
           case "$stock_ver" in
@@ -294,7 +294,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/pkcs11-check-smoke-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
@@ -349,7 +349,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out_kry="$GITHUB_WORKSPACE/pkcs11-check-providers-kryoptic-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
@@ -397,7 +397,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out_has="$GITHUB_WORKSPACE/pkcs11-check-providers-haskoki-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0
@@ -445,7 +445,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out_nss="$GITHUB_WORKSPACE/pkcs11-check-providers-nss-softokn-out"
           # No suite probes this one: identical-results is recorded, not gated.
           allow_extra=(--allow-nonqualifying "nss-softokn-identical-results")
@@ -485,7 +485,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/cli-ia32-out"
           cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_PUBLIC_CLI_ONLY_IA32=1 scripts/qualify-public-cli.sh "$in/p11scope" "$out/cells" || cell_rc=$?
@@ -541,9 +541,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --status --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           observer_sha=$(sha256sum "$in/p11scope" | cut -d' ' -f1)
-          discover_sha=$(sha256sum "$in/p11scope-discover" | cut -d' ' -f1)
+          manifest_script_sha=$(sha256sum scripts/p11scope-manifest.py | cut -d' ' -f1)
           nss_version=$(dpkg-query -W -f='${Version}' libnss3)
           softokn=$(dpkg-query -L libnss3 | awk '/\/libsoftokn3\.so$/ { print }')
           if [[ "$softokn" == *$'\n'* || ! -f "$softokn" ]]; then
@@ -564,7 +564,7 @@ jobs:
               >"$private/harness.log" 2>&1 || rc=$?
           fi
           sudo -n python3 -I scripts/ci/fips-ci-receipt.py "$private/out" "$rc" \
-            "$GITHUB_SHA" "$observer_sha" "$discover_sha" "$(uname -r)" "$nss_version" "$softokn" \
+            "$GITHUB_SHA" "$observer_sha" "$manifest_script_sha" "$(uname -r)" "$nss_version" "$softokn" \
             >"$RUNNER_TEMP/nss-fips-receipt.json" || {
               echo '::error::NSS FIPS host observation did not qualify; see the safe receipt.'
               exit 1
@@ -583,7 +583,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           mkdir -m 700 "$RUNNER_TEMP/browser-tmp"
           # Typed strict-browser stream: the runner executes the suite under
           # typed-python-suite.py, merges one result document with the
@@ -692,7 +692,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/root-integration-out"
           cell_rc=0
           sudo -n scripts/ci/run-root-integration.sh "$in/p11scope" "$out" "$GITHUB_WORKSPACE/root-test-bins" || cell_rc=$?

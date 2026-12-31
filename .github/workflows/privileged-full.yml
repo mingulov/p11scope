@@ -50,7 +50,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/pkcs11-check-full-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
@@ -133,7 +133,7 @@ jobs:
           umask 022
           in="$RUNNER_TEMP/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/pkcs11-check-providers-full-${{ matrix.provider }}-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
           cell_rc=0

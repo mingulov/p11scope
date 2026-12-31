@@ -176,14 +176,14 @@ jobs:
         run: |
           set -euo pipefail
           toolchain=$(cat .release-rust-version)
-          cargo +"$toolchain" build --locked --offline -p p11scope -p p11scope-discover
+          cargo +"$toolchain" build --locked --offline -p p11scope
           cargo +"$toolchain" test --locked --offline --lib --no-run --message-format=json >"$RUNNER_TEMP/lib-build.jsonl"
           lib=$(jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .target.name == "p11scope" and (.target.kind | any(. == "lib"))) | .executable' "$RUNNER_TEMP/lib-build.jsonl" | grep -v '^null$' | tail -1)
           test -x "$lib"
           out="$RUNNER_TEMP/privileged-inputs-default"
           mkdir -p "$out/bin"
           cp -p "$lib" "$out/lib-tests"
-          cp -p target/debug/p11scope target/debug/p11scope-discover "$out/bin/"
+          cp -p target/debug/p11scope "$out/bin/"
           # One pause cell judges times that only the release program keeps.
           cargo +"$toolchain" build --locked --offline --release -p p11scope
           cp -p target/release/p11scope "$out/bin/p11scope-release"
@@ -211,7 +211,7 @@ jobs:
             default) test "$count" -eq "$declared" ;;
             long|all) test "$count" -eq $((declared + long_declared)) ;;
           esac
-          (cd "$out" && sha256sum lib-tests bin/p11scope bin/p11scope-discover bin/p11scope-release selectors.txt >SHA256SUMS)
+          (cd "$out" && sha256sum lib-tests bin/p11scope bin/p11scope-release selectors.txt >SHA256SUMS)
           cat "$out/SHA256SUMS"
       - name: Prove the default object carries no gate
         shell: bash
@@ -325,11 +325,11 @@ jobs:
             test -x "$exe"
             cp -p "$exe" "$out/$name"
           done
-          cp -p target/debug/p11scope target/debug/p11scope-discover "$out/"
-          (cd "$out" && sha256sum run_tree module_only_cli prearm_witness_cli p11scope p11scope-discover >SHA256SUMS)
+          cp -p target/debug/p11scope "$out/"
+          (cd "$out" && sha256sum run_tree module_only_cli prearm_witness_cli p11scope >SHA256SUMS)
           cat "$out/SHA256SUMS"
           # No product build may read a file the reuse table calls test-only.
-          python3 -I scripts/ci/reuse_plan.py check-depinfo target/debug/p11scope.d target/debug/p11scope-discover.d
+          python3 -I scripts/ci/reuse_plan.py check-depinfo target/debug/p11scope.d
       - name: Build P11SCOPE_JOURNAL_PROOF=1 and run root_proof_tests
         shell: bash
         run: |
@@ -413,14 +413,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo +"$(cat .release-rust-version)" build --locked --offline --release -p p11scope -p p11scope-discover
+          cargo +"$(cat .release-rust-version)" build --locked --offline --release -p p11scope
           out="$RUNNER_TEMP/release-inputs"
           mkdir -p "$out"
-          cp -p target/release/p11scope target/release/p11scope-discover "$out/"
-          (cd "$out" && sha256sum p11scope p11scope-discover >SHA256SUMS)
+          cp -p target/release/p11scope "$out/"
+          (cd "$out" && sha256sum p11scope >SHA256SUMS)
           cat "$out/SHA256SUMS"
       - name: Check that no test-only file is a product input
-        run: python3 -I scripts/ci/reuse_plan.py check-depinfo target/release/p11scope.d target/release/p11scope-discover.d
+        run: python3 -I scripts/ci/reuse_plan.py check-depinfo target/release/p11scope.d
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-inputs
@@ -491,14 +491,14 @@ jobs:
           toolchain=$(cat .release-rust-version)
           # The journal flavor pins FULL-512 for second-flavor coverage
           # while the product default stays wide.
-          cargo +"$toolchain" build --locked --offline --no-default-features -p p11scope -p p11scope-discover
+          cargo +"$toolchain" build --locked --offline --no-default-features -p p11scope
           cargo +"$toolchain" test --locked --offline --no-default-features --lib --no-run --message-format=json >"$RUNNER_TEMP/lib-build.jsonl"
           lib=$(jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .target.name == "p11scope" and (.target.kind | any(. == "lib"))) | .executable' "$RUNNER_TEMP/lib-build.jsonl" | grep -v '^null$' | tail -1)
           test -x "$lib"
           out="$RUNNER_TEMP/privileged-inputs-journal"
           mkdir -p "$out/bin"
           cp -p "$lib" "$out/lib-tests"
-          cp -p target/debug/p11scope target/debug/p11scope-discover "$out/bin/"
+          cp -p target/debug/p11scope "$out/bin/"
           # FULL-512 binary: the 21 wide-only cells do not exist here, so
           # verify the FULL-512 curation explicitly (a silent gating
           # change fails instead of flipping coverage).
@@ -508,7 +508,7 @@ jobs:
           # in privileged-counter-flavor), not the sharded campaign;
           # keep the list for the presence checks.
           awk '/^default \(/{f=1;next} /^(long|skipped) \(/{f=0} f' "$out/list.txt" | sed 's/ :: .*//' | grep -v '^$' >"$out/selectors.txt"
-          (cd "$out" && sha256sum lib-tests bin/p11scope bin/p11scope-discover selectors.txt >SHA256SUMS)
+          (cd "$out" && sha256sum lib-tests bin/p11scope selectors.txt >SHA256SUMS)
           cat "$out/SHA256SUMS"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -588,8 +588,7 @@ jobs:
           cargo +"$(cat .release-rust-version)" build --locked --offline
           test -x target/debug/p11scope
           # The journal leg needs a manifest for the guest SoftHSM.
-          cargo +"$(cat .release-rust-version)" build --locked --offline -p p11scope-discover
-          test -x target/debug/p11scope-discover
+          test -f scripts/p11scope-manifest.py
       - name: Prove the gate-1 object carries the gate
         shell: bash
         run: |
@@ -677,8 +676,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/bpf-load-gate1-inputs"
-          cp -p target/debug/p11scope target/debug/p11scope-discover "$RUNNER_TEMP/probe/verifier-stats-probe.so" "$RUNNER_TEMP/bpf-load-gate1-inputs/"
-          (cd "$RUNNER_TEMP/bpf-load-gate1-inputs" && sha256sum p11scope p11scope-discover verifier-stats-probe.so > SHA256SUMS)
+          cp -p target/debug/p11scope "$RUNNER_TEMP/probe/verifier-stats-probe.so" "$RUNNER_TEMP/bpf-load-gate1-inputs/"
+          (cd "$RUNNER_TEMP/bpf-load-gate1-inputs" && sha256sum p11scope verifier-stats-probe.so > SHA256SUMS)
           cat "$RUNNER_TEMP/bpf-load-gate1-inputs/SHA256SUMS"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

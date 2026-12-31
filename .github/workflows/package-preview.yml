@@ -298,7 +298,7 @@ jobs:
           grep -q '^Doctor:' doctor.txt
           grep -q 'capture available' doctor.txt
           grep -q '^Binary: /usr/bin/p11scope (p11scope ' doctor.txt
-          p11scope-discover --version
+          p11scope-manifest --help
       - name: Install capture-cell dependencies
         shell: bash
         run: |
@@ -359,7 +359,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/scripts/check-capture-evidence.py" clean-metrics "$work/observed.json" "$GITHUB_WORKSPACE/spike/expected.txt" | tee "$work/evidence-oracle.log"
           sudo apt-get remove -y p11scope
           test ! -e /usr/bin/p11scope
-          test ! -e /usr/bin/p11scope-discover
+          test ! -e /usr/bin/p11scope-manifest
           test ! -e /usr/share/doc/p11scope
       - name: Install and smoke-test the RPM package in Fedora
         shell: bash
@@ -387,7 +387,7 @@ jobs:
             grep -q "^Doctor:" /tmp/doctor.txt
             grep -q "missing CAP_BPF" /tmp/doctor.txt
             grep -q "setcap" /tmp/doctor.txt
-            p11scope-discover --version
+            p11scope-manifest --help
             dnf install -y python3 softhsm
             python3 -c "import ctypes, time; ctypes.CDLL(\"/usr/lib64/pkcs11/libsofthsm2.so\"); print(\"ready\", flush=True); time.sleep(60)" >/tmp/target.out &
             target=$!
@@ -397,7 +397,7 @@ jobs:
             python3 -I -c "import json; d = json.load(open(\"/tmp/inventory.json\")); assert d[\"edges\"] and any(p.endswith(\"libsofthsm2.so\") for m in d[\"modules\"] for p in m[\"paths\"])"
             dnf remove -y p11scope
             test ! -e /usr/bin/p11scope
-            test ! -e /usr/bin/p11scope-discover
+            test ! -e /usr/bin/p11scope-manifest
             test ! -e /usr/share/doc/p11scope
           '
   # The observer image recipe, qualified here from the packaged FULL musl

@@ -3363,9 +3363,9 @@ class CellOutputHandbackTests(unittest.TestCase):
             fake.chmod(0o755)
         inputs = temp / "runner" / "release-inputs"
         inputs.mkdir(parents=True)
-        for name in ("p11scope", "p11scope-discover"):
+        for name in ("p11scope",):
             (inputs / name).write_text("binary\n", encoding="utf-8")
-        subprocess.run("sha256sum p11scope p11scope-discover >SHA256SUMS",
+        subprocess.run("sha256sum p11scope >SHA256SUMS",
                        shell=True, cwd=inputs, check=True)
         workspace = temp / "ws"
         workspace.mkdir()

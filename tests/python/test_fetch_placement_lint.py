@@ -28,20 +28,15 @@ import lint_fetch_placement  # noqa: E402
 
 CHECKER = ROOT / "scripts" / "lint_fetch_placement.py"
 DRIVER = ROOT / "scripts" / "lint-fetch-placement.sh"
-LANE = "scripts/verify-discover-containers.sh"
+LANE = "scripts/fetch-retry.sh"
 LIB = "scripts/fetch-retry.sh"
 OVERLAY_FILES = (
-    "scripts/verify-discover-containers.sh",
     "scripts/fetch-retry.sh",
     "scripts/cleanup-traps.sh",
     "scripts/prepared-dependency-tools.sh",
     ".github/workflows/package-preview.yml",
 )
-# A stable production call; payloads append live lines after it.
-LANE_ANCHOR = (
-    'retry_fetch discover:musl-pull 3 30 300 -- \\\n'
-    '    docker pull -q "$DISCOVER_MUSL_PLATFORM_IMAGE"\n'
-)
+# A stable production tail; payloads append live lines after it.
 LIB_ANCHOR = '    return "$retry_fetch_rc"\n}\n'
 
 # (label, target, payload, want_exit_zero, present, absent)
@@ -121,7 +116,7 @@ SHELL_CASES = (
      'alias pull="docker pull"\n',
      False, "aliases defeat", ()),
     ("varcmd opaque string", LANE,
-     '"$LANE14_PYTHON" -c \'import os\'\n',
+     '"$@" -c \'import os\'\n',
      False, "unpinned opaque code", ()),
     ("setpriv pull", LANE,
      "setpriv --reuid=65534 docker pull -q img\n",
@@ -142,7 +137,7 @@ SHELL_CASES = (
      "wget -q https://example.invalid/x\n",
      False, "wget fetch outside retry_fetch", ()),
     ("varcmd fetch verb", LANE,
-     '"$LANE14_PYTHON" pull\n',
+     '"$@" pull\n',
      False, "fetch verb outside retry_fetch", ()),
     ("sh -c literal pull", LANE,
      "sh -c 'docker pull -q img'\n",
@@ -253,7 +248,7 @@ class PlacementLintTests(unittest.TestCase):
 
     def mutate_shell(self, target, payload):
         source = (ROOT / target).read_text()
-        anchor = LANE_ANCHOR if target == LANE else LIB_ANCHOR
+        anchor = LIB_ANCHOR
         self.assertEqual(
             source.count(anchor), 1, f"mutant anchor drifted in {target}")
         return source.replace(anchor, anchor + payload, 1)
@@ -364,8 +359,8 @@ class PlacementLintTests(unittest.TestCase):
         # A silently emptied scope must not read as green.
         match = re.search(r"(\d+) units, (\d+) calls", output)
         self.assertIsNotNone(match, output)
-        self.assertGreaterEqual(int(match.group(1)), 26)
-        self.assertGreaterEqual(int(match.group(2)), 400)
+        self.assertGreaterEqual(int(match.group(1)), 15)
+        self.assertGreaterEqual(int(match.group(2)), 100)
 
     def test_driver_green(self):
         env = {**os.environ, "SHFMT_BIN": self.shfmt}

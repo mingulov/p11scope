@@ -20,8 +20,6 @@ fn receipt_receipt_lane14_release_work_is_private_and_single_owner() {
         "OFFICIAL_TARGET=\"$WORK/release-official\"",
         "CANARY_WORK=\"$WORK/canaries\"",
         "ATTACH_WORK=$WORK",
-        "DISCOVER_BASE=$WORK",
-        "DISCOVER_WORK=\"$DISCOVER_BASE/discover\"",
     ] {
         assert!(
             release.contains(relationship),
@@ -31,7 +29,6 @@ fn receipt_receipt_lane14_release_work_is_private_and_single_owner() {
     for invocation in [
         "P11SCOPE_RECEIPT_WORK=\"$CANARY_WORK\" sh scripts/verify-canaries.sh",
         "P11SCOPE_RECEIPT_WORK=\"$ATTACH_WORK\" sh scripts/verify-attach-e2e.sh",
-        "P11SCOPE_RECEIPT_WORK=\"$DISCOVER_BASE\" \\\n    sh scripts/verify-discover-containers.sh",
         "\"$CANARY_WORK\"/feature-build/release/build/p11scope/*/out/p11scope-ebpf",
     ] {
         assert!(
@@ -91,38 +88,6 @@ fn receipt_receipt_lane14_release_work_is_private_and_single_owner() {
         "poisoned rootless invocation reached rm"
     );
     assert_eq!(fs::read(&sentinel).unwrap(), b"must survive\n");
-}
-
-#[test]
-fn lane14_container_ownership_follows_creation_not_names() {
-    let output = Command::new("python3")
-        .args([
-            "-I",
-            "tests/python/test_prepared_container_driver.py",
-            "PreparedContainerDriverTests",
-        ])
-        .output()
-        .expect("run the complete native container-driver suite");
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(output.status.success(), "container-driver suite: {report}");
-    let count = report
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("Ran ")?
-                .split_whitespace()
-                .next()?
-                .parse::<usize>()
-                .ok()
-        })
-        .unwrap_or(0);
-    assert!(
-        count > 0 && !report.contains("skipped="),
-        "container-driver suite must run nonempty without skips: {report}"
-    );
 }
 
 #[test]

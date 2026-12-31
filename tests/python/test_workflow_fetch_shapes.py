@@ -168,7 +168,7 @@ class WorkflowFetchShapeTests(unittest.TestCase):
         """A temp root with one workflow replaced (scripts copied along)."""
         root = Path(tempfile.mkdtemp(prefix="fetch-shapes-overlay-"))
         self.addCleanup(shutil.rmtree, root, True)
-        for name in ("verify-discover-containers.sh", "fetch-retry.sh",
+        for name in ("fetch-retry.sh",
                      "cleanup-traps.sh", "prepared-dependency-tools.sh"):
             target = root / "scripts" / name
             target.parent.mkdir(parents=True, exist_ok=True)

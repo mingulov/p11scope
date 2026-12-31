@@ -110,7 +110,7 @@ jobs:
           set -euo pipefail
           (cd cli-test-inputs && sha256sum --check SHA256SUMS)
           mkdir -p target/debug/deps
-          install -m 0755 cli-test-inputs/p11scope cli-test-inputs/p11scope-discover target/debug/
+          install -m 0755 cli-test-inputs/p11scope target/debug/
           for name in run_tree module_only_cli prearm_witness_cli; do
             install -m 0755 "cli-test-inputs/$name" "target/debug/deps/$name-shipped"
           done
@@ -140,7 +140,7 @@ jobs:
           umask 022
           in="$GITHUB_WORKSPACE/release-inputs"
           (cd "$in" && sha256sum --check SHA256SUMS)
-          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          chmod +x "$in/p11scope"
           out="$GITHUB_WORKSPACE/cli-out"
           kf_host=github
           if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
@@ -729,12 +729,11 @@ jobs:
         run: |
           set -o pipefail
           # Artifacts do not keep the executable bit.
-          chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope" \
-            "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover"
+          chmod +x "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope"
           module=$(python3 -I scripts/release-matrix-contract.py --select-module)
           test -f "$module"
           mkdir -p "$GITHUB_WORKSPACE/bpf-load-gate1-journal/out"
-          "$GITHUB_WORKSPACE/bpf-load-gate1-inputs/p11scope-discover" --module "$module" \
+          python3 -I scripts/p11scope-manifest.py "$module" \
             -o "$GITHUB_WORKSPACE/bpf-load-gate1-journal/manifest.json"
           scripts/check-bpf-load-journal.sh --object journal-gate1 \
             --expect-journal "$BPF_EXPECT_JOURNAL" \

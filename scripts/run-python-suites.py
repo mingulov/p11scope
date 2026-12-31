@@ -286,7 +286,6 @@ DRIVEN = {
     "test_ordinary_build_callers.py": _ARTIFACT_CONTRACTS,
     "test_owned_process_group.py": _ARTIFACT_CONTRACTS,
     "test_prepared_abi_driver.py": _ARTIFACT_CONTRACTS,
-    "test_prepared_container_driver.py": _ARTIFACT_CONTRACTS,
     "test_prepared_four_callers.py": _ARTIFACT_CONTRACTS,
     "test_prepared_release_drivers.py": _ARTIFACT_CONTRACTS,
     "test_process_session_dying_members.py": _ARTIFACT_CONTRACTS,

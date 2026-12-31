@@ -375,6 +375,7 @@ pub(crate) fn discovered_fixture() -> DiscoveredModule {
         build_id: Some("aabb".into()),
         layer: None,
         objects: vec![ObjectSummary {
+            identity: None,
             dev: (8, 1),
             ino: 11,
             sha256: Some(sha),

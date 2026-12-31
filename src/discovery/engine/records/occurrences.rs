@@ -40,21 +40,25 @@ pub(in crate::discovery::engine) fn canonical_sources(
 /// object — and each snapshot already holds one entry per object. A later
 /// snapshot of the *same* object with a grown source set is that object
 /// described better, not a second object, so it coalesces rather than
-/// accumulating. Entries that differ in anything but `sources` are left
-/// distinct: this merge unions ownership, it never discards an identity fact.
+/// accumulating. It is the same object by its identity and digest: its numbers
+/// and its path are others when the container ends that was there first. Without an
+/// identity, entries that differ in anything but `sources` are left distinct.
 pub(in crate::discovery::engine) fn merge_object_summaries(
     retained: &mut Vec<render::ObjectSummary>,
     incoming: Vec<render::ObjectSummary>,
 ) {
-    let identity = |object: &render::ObjectSummary| render::ObjectSummary {
+    let without_sources = |object: &render::ObjectSummary| render::ObjectSummary {
         sources: Vec::new(),
         ..object.clone()
     };
+    let is_same = |one: &render::ObjectSummary, other: &render::ObjectSummary| {
+        if one.identity.is_some() && other.identity.is_some() {
+            return one.identity == other.identity && one.sha256 == other.sha256;
+        }
+        without_sources(one) == without_sources(other)
+    };
     for object in incoming {
-        match retained
-            .iter_mut()
-            .find(|known| identity(known) == identity(&object))
-        {
+        match retained.iter_mut().find(|known| is_same(known, &object)) {
             Some(known) => known.sources = canonical_sources(&known.sources, &object.sources),
             None => retained.push(object),
         }

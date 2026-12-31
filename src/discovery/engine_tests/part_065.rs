@@ -756,6 +756,7 @@ fn system_scope_sweeps_proc_for_sorted_unique_tgids() {
 
 fn merged_object(sources: Vec<&'static str>) -> render::ObjectSummary {
     render::ObjectSummary {
+        identity: None,
         dev: (0, 30),
         ino: 12_043_768,
         sha256: Some("5f48fcc1".into()),
@@ -819,6 +820,32 @@ fn one_physical_object_keeps_one_objects_entry_across_a_source_change() {
         retained.objects,
         vec![merged_object(vec!["scan", "manifest"])]
     );
+}
+
+/// The numbers and the path of an object are others when the container ends that
+/// was there first. It is still one entry; a copy with the same numbers is not.
+#[test]
+fn one_file_keeps_one_objects_entry_when_a_container_ends() {
+    use crate::discovery::identity::KernelFileIdentity;
+    let identity = Some(KernelFileIdentity::scripted(0, 30, 12_043_768));
+    let mut retained = merged_module(vec!["scan"]);
+    retained.objects[0].identity = identity;
+    let first = retained.objects[0].clone();
+    let mut later = merged_module(vec!["scan", "manifest"]);
+    later.objects[0].identity = identity;
+    later.objects[0].dev = (0, 31);
+    later.objects[0].path = "/other/freeze-provider.so".into();
+    merge_discovered_module(&mut retained, later.clone());
+    assert_eq!(retained.objects.len(), 1);
+    assert_eq!(
+        (retained.objects[0].dev, &retained.objects[0].path),
+        (first.dev, &first.path)
+    );
+    assert_eq!(retained.objects[0].sources, vec!["scan", "manifest"]);
+    later.objects[0].dev = first.dev;
+    later.objects[0].sha256 = Some("other bytes".into());
+    merge_discovered_module(&mut retained, later);
+    assert_eq!(retained.objects.len(), 2);
 }
 
 /// Two genuinely different objects still both appear.

@@ -90,6 +90,7 @@ pub(super) fn discovery_evidence(
     let summary_of = |id, path: &str| {
         let pin = pinned.summary(id)?;
         Some(render::ObjectSummary {
+            identity: Some(pin.identity()),
             dev: (pin.key.device.major, pin.key.device.minor),
             ino: pin.key.inode,
             // Absent, not empty: nothing hashed it, so there is no digest to

@@ -611,6 +611,10 @@ pub struct ManifestReplacement {
 /// the path is a label.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ObjectSummary {
+    /// Tells objects apart, together with the digest; the numbers below repeat and
+    /// change. `None` when nothing pinned the object.
+    #[serde(skip)]
+    pub identity: Option<crate::discovery::identity::KernelFileIdentity>,
     pub dev: (u64, u64),
     pub ino: u64,
     /// `None` when nothing pinned this object, so no digest was ever taken —

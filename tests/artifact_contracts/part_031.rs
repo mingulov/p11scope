@@ -17,6 +17,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
     };
 
     let object = ObjectSummary {
+        identity: None,
         dev: (8, 1),
         ino: 4242,
         sha256: Some("11".repeat(32)),

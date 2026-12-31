@@ -36,6 +36,7 @@ impl PublishState {
         self.discovery = discovery;
         self.counters = counters;
         self.identity_mismatches = identity_mismatches;
+        self.settle_early_notes();
         // Initial discovery bypasses the live rebuild: the first tick's full
         // build re-establishes stability when it commits.
         self.note_plan_moved();
@@ -96,6 +97,7 @@ impl PublishState {
         self.modules = next.modules;
         self.counters.corroboration = next.corroboration;
         self.counters.manifest_fallbacks = next.manifest_fallbacks;
+        self.settle_early_notes();
         self.note_mutation();
     }
 
@@ -111,11 +113,13 @@ impl PublishState {
         InstalledModulesBacking,
         plan::InstalledPlanBacking,
     )> {
-        Some((
+        let replaced = (
             pins.install_ready(&mut self.pinned).ok()?,
             modules.install_ready(&mut self.modules).ok()?,
             plan.swap_ready(&mut self.plan).ok()?,
-        ))
+        );
+        self.settle_early_notes();
+        Some(replaced)
     }
 
     /// Exchanges the corroboration and fallback proofs with a collected

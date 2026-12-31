@@ -7,6 +7,7 @@
 use super::*;
 
 mod commit;
+mod early_notes;
 mod evidence;
 mod facts;
 mod pins;
@@ -16,6 +17,7 @@ pub(in crate::discovery::engine) use self::skips::report_new_gaps;
 pub(in crate::discovery::engine) use self::skips::untold_gaps;
 
 pub(in crate::discovery::engine) use self::commit::CommittedState;
+use self::early_notes::EarlyNotes;
 pub(in crate::discovery::engine) use self::evidence::SeenUse;
 pub(in crate::discovery::engine) use self::facts::ProjectionInputs;
 
@@ -45,6 +47,12 @@ owned_state! {
         plan: plan::AttachPlan,
         pinned: PinnedObjects,
         discovery: render::DiscoveryEvidence,
+        /// Files that a program could use before all their functions were
+        /// hooked. The rows about it do not say which files they are about.
+        used_early: EarlyNotes,
+        /// Files with a function table that was never read, so functions of
+        /// theirs never got a hook.
+        never_hooked: EarlyNotes,
         /// Host-sized Detailed slot ceiling, computed once at the first
         /// rebuild and reused by every later one: possible CPUs and MemTotal
         /// are boot-constant, and the plan, the loaded STATS map and the
@@ -314,6 +322,8 @@ impl PublishState {
             plan: plan::build_from_reconciled_modules(&[]),
             pinned: PinnedObjects::empty(),
             discovery: render::DiscoveryEvidence::default(),
+            used_early: EarlyNotes::default(),
+            never_hooked: EarlyNotes::default(),
             slot_sizing: None,
             capture_facts: CaptureFacts::default(),
             modules: Vec::new(),

@@ -168,12 +168,6 @@ owned_state! {
         /// inventory refresh consumed them: shallow-idle frames must not
         /// skip the apply that attaches the new file.
         learned_unapplied: bool,
-        /// Files that a program could use before all their functions were
-        /// hooked. The rows about it do not say which files they are about.
-        used_early: BTreeSet<(ObjectKey, Option<KernelFile>)>,
-        /// Files with a function table that was never read, so functions of
-        /// theirs never got a hook.
-        never_hooked: BTreeSet<(ObjectKey, Option<KernelFile>)>,
         /// The drain was shut down orderly (joined): its channel closing
         /// afterwards is the expected terminal state, not drain death.
         /// Genuine loss at shutdown rides the drain's lost-tail report.
@@ -201,36 +195,6 @@ impl LearnState {
     /// Nothing learned waits to be staged or applied.
     pub(in crate::discovery::engine) fn is_idle(&self) -> bool {
         !self.learned_unapplied && self.pending_learned.is_empty()
-    }
-
-    /// A program could use the file before all its functions were hooked. A
-    /// library and its changed copy have one key: `kernel` says which it was.
-    pub(in crate::discovery::engine) fn note_used_early(
-        &mut self,
-        key: ObjectKey,
-        kernel: Option<KernelFile>,
-    ) {
-        self.used_early.insert((key, kernel));
-    }
-
-    pub(in crate::discovery::engine) fn note_never_hooked(
-        &mut self,
-        key: ObjectKey,
-        kernel: Option<KernelFile>,
-    ) {
-        self.never_hooked.insert((key, kernel));
-    }
-
-    pub(in crate::discovery::engine) fn never_hooked(
-        &self,
-    ) -> &BTreeSet<(ObjectKey, Option<KernelFile>)> {
-        &self.never_hooked
-    }
-
-    pub(in crate::discovery::engine) fn used_early(
-        &self,
-    ) -> &BTreeSet<(ObjectKey, Option<KernelFile>)> {
-        &self.used_early
     }
 
     /// Something was staged that no accepted attach has consumed yet.
@@ -345,7 +309,6 @@ impl LearnState {
             run_learned_alias_refused: 0,
             learned_staged_files: 0,
             learned_event_loss: 0,
-            never_hooked: BTreeSet::new(),
             learned_cap_skipped: 0,
             learned_proof_gaps: 0,
             owned_learned_staged: BTreeSet::new(),
@@ -364,7 +327,6 @@ impl LearnState {
             merge_tables_dropped: 0,
             learned_frame_owed: false,
             learned_unapplied: false,
-            used_early: BTreeSet::new(),
             learned_close_expected: false,
             #[cfg(test)]
             learned_unlink_before_pin_for_test: None,

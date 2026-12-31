@@ -582,7 +582,7 @@ impl Engine {
                 if !candidate.run_learned && scanned.contains_key(&input.key) {
                     if !covered.contains(&input.key) {
                         row_owed = true;
-                        self.learn.note_used_early(input.key, id.kernel);
+                        self.publish.note_used_early(input.key, id.kernel);
                     }
                     if crate::run::capture_diagnostics_on() {
                         eprintln!(
@@ -610,7 +610,7 @@ impl Engine {
                     && !self.member_stops.staged_by_stop(&id)
                 {
                     row_owed = true;
-                    self.learn.note_used_early(input.key, id.kernel);
+                    self.publish.note_used_early(input.key, id.kernel);
                 }
             }
         }

@@ -560,7 +560,7 @@ fn a_copy_is_not_covered_by_the_scan_of_the_library_before_it() {
         assert_eq!(files_the_first_use_row(&lab.engine), is_named, "{case}");
         let staged = lab.engine.learned_staged_files_for_test();
         assert_eq!(staged, u64::from(by_run), "{case}");
-        let early = lab.engine.learn.used_early().iter();
+        let early = lab.engine.publish.used_early().files();
         let early: Vec<_> = early.map(|(_, file)| file.map(|it| it.key())).collect();
         let copy = can_ask.then_some(COPY);
         assert_eq!(early, Vec::from_iter(is_named.then_some(copy)), "{case}");
@@ -596,12 +596,10 @@ fn the_report_names_the_copy_that_was_used_before_its_hooks() {
         for row in &mut engine.publish.discovery.modules {
             row.first_loaded_by = None;
         }
-        engine.learn.note_used_early(key, kernel);
+        engine.publish.note_used_early(key, kernel);
         let learned = engine.learn.staged_pairs();
         let seen = crate::discovery::engine::publish::SeenUse {
             begins_ns: Some(100),
-            went_on: engine.learn.used_early(),
-            never_hooked: engine.learn.never_hooked(),
             learned: &learned,
             programs_are_held: true,
         };

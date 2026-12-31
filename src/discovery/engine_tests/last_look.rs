@@ -128,8 +128,6 @@ fn a_library_that_left_the_plan_keeps_what_was_seen_of_it() {
         let learned = engine.learn.staged_pairs();
         let seen = crate::discovery::engine::publish::SeenUse {
             begins_ns: Some(100),
-            went_on: engine.learn.used_early(),
-            never_hooked: engine.learn.never_hooked(),
             learned: &learned,
             programs_are_held: held,
         };
@@ -158,8 +156,6 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
     let learned = engine.learn.staged_pairs();
     let seen = crate::discovery::engine::publish::SeenUse {
         begins_ns: Some(100),
-        went_on: engine.learn.used_early(),
-        never_hooked: engine.learn.never_hooked(),
         learned: &learned,
         programs_are_held: false,
     };
@@ -184,8 +180,6 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
     let learned = engine.learn.staged_pairs();
     let seen = crate::discovery::engine::publish::SeenUse {
         begins_ns: Some(100),
-        went_on: engine.learn.used_early(),
-        never_hooked: engine.learn.never_hooked(),
         learned: &learned,
         programs_are_held: false,
     };
@@ -204,4 +198,74 @@ fn a_program_that_uses_a_library_late_then_unloads_it_before_the_end() {
     told.verdict();
     assert_eq!(told.completeness, "PARTIAL");
     assert!(crate::render::early_calls_line(&told).is_none());
+}
+
+/// A file was used before its hooks under a name that ends with its container.
+/// The row of the file still says so, and a file that nobody can name any more
+/// is not passed over in silence.
+#[test]
+fn an_early_use_is_not_forgotten_when_the_container_ends() {
+    use crate::discovery::engine::publish::{CommittedState, SeenUse};
+    use crate::discovery::identity::PinnedObjects;
+    use crate::discovery::identity::test_fixture::{end_view, folded_two_views_in_order};
+    use crate::discovery::inventory_attach_set::tests as fx;
+    use crate::render::EarlyUse;
+    use crate::report_reasons::LEARNED_NOTE_UNPINNED_REASON;
+    let dir = tempfile::tempdir().unwrap();
+    let lib = fx::provider(&dir, "lib.so", "provider-bytes");
+    let pins = folded_two_views_in_order(&lib, [102, 104], "sha-a");
+    let key = pins.pinned().next().unwrap().key;
+    assert_eq!(key.device.minor, 102);
+    let mut unknown = key;
+    unknown.inode += 1;
+    let commit = |engine: &mut Engine, pins: &PinnedObjects| {
+        let budget = crate::capacity::InventoryBudget::new(4096, 4096 * 8).unwrap();
+        let policy = crate::plan::AdmissionPolicy::Inventory(budget);
+        let modules = vec![fx::module(pins, &lib, &fx::offsets(2))];
+        engine.publish.commit(CommittedState {
+            plan: fx::lower(&modules, pins, policy),
+            pinned: pins.clone(),
+            modules,
+            corroboration: Vec::new(),
+            manifest_fallbacks: Vec::new(),
+        });
+    };
+    for (is_used_early, noted_first) in [(true, false), (true, true), (false, false), (false, true)]
+    {
+        for (noted, lost) in [(key, false), (unknown, true)] {
+            let case = format!("early {is_used_early}, first {noted_first}, lost {lost}");
+            let mut engine = Engine::empty();
+            let mut pins = pins.clone();
+            let note = |engine: &mut Engine| match is_used_early {
+                true => engine.publish.note_used_early(noted, None),
+                false => engine.publish.note_never_hooked(noted, None),
+            };
+            if noted_first {
+                note(&mut engine);
+            }
+            commit(&mut engine, &pins);
+            if !noted_first {
+                note(&mut engine);
+            }
+            let mut row = merged_module(vec!["scan"]);
+            row.id = engine.publish.plan.modules[0].id;
+            engine.publish.discovery.modules.push(row);
+            end_view(&mut pins, 102);
+            commit(&mut engine, &pins);
+            let learned = engine.learn.staged_pairs();
+            let seen = SeenUse {
+                begins_ns: Some(100),
+                learned: &learned,
+                programs_are_held: true,
+            };
+            let prearm = &engine.prearm_watch.prearm;
+            (engine.publish).judge_early_use(prearm, &seen, |_, _| Some(200));
+            let discovery = &engine.publish.discovery;
+            let is_named = discovery.modules[0].early_use == EarlyUse::BeforeHooks;
+            assert_eq!(is_named, !lost, "{case}");
+            let gaps = discovery.modules_skipped.iter();
+            let gaps = gaps.filter(|it| it.reason == LEARNED_NOTE_UNPINNED_REASON);
+            assert_eq!(gaps.count(), usize::from(lost), "{case}");
+        }
+    }
 }

@@ -5,19 +5,14 @@
 //! no later projection carries them.
 
 use super::*;
-use crate::discovery::identity::kernel_key::KernelFile;
 use crate::render::completeness::{FirstUse, LibraryTimes};
 
 /// What the engine saw of programs that use libraries.
 pub(in crate::discovery::engine) struct SeenUse<'a> {
     /// When what was there at the start had its hooks.
     pub(in crate::discovery::engine) begins_ns: Option<u64>,
-    /// Files with which a program went on before they were hooked.
-    pub(in crate::discovery::engine) went_on: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
-    /// Files with functions that never got a hook.
-    pub(in crate::discovery::engine) never_hooked: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
     /// Files the drain staged: their loads were observed.
-    pub(in crate::discovery::engine) learned: &'a BTreeSet<(ObjectKey, Option<KernelFile>)>,
+    pub(in crate::discovery::engine) learned: &'a BTreeSet<super::early_notes::NotedFile>,
     /// Each new program and each load is stopped until the hooks are set.
     pub(in crate::discovery::engine) programs_are_held: bool,
 }
@@ -25,7 +20,7 @@ pub(in crate::discovery::engine) struct SeenUse<'a> {
 /// A library that left the plan, as one that was loaded late, used and
 /// unloaded: its row says what was seen of it last. A scan that found it only
 /// during the capture means a program could use it before it was hooked.
-fn judge_a_gone_row(row: &mut render::DiscoveredModule, seen: &SeenUse<'_>) {
+fn judge_a_gone_row(row: &mut render::DiscoveredModule, seen: &SeenUse) {
     let found_late = row.sources.contains(&"scan")
         && row
             .unobserved_windows
@@ -92,9 +87,8 @@ impl PublishState {
         seen: &SeenUse<'_>,
         hooked_at: impl Fn(PinnedObjectId, &[plan::AttachKey]) -> Option<u64>,
     ) {
-        let went_on = self.modules_of(seen.went_on);
-        let never_hooked = self.modules_of(seen.never_hooked);
-        let learned = self.modules_of(seen.learned);
+        let (went_on, never_hooked) = self.take_early_notes();
+        let learned = self.modules_of_staged(seen.learned);
         for row in &mut self.discovery.modules {
             let object = (self.plan.modules.iter())
                 .find(|module| module.id == row.id)
@@ -157,32 +151,6 @@ impl PublishState {
             }
             .early_use();
         }
-    }
-
-    /// The modules of these files.
-    fn modules_of(
-        &self,
-        files: &BTreeSet<(ObjectKey, Option<KernelFile>)>,
-    ) -> BTreeSet<plan::ModuleId> {
-        let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
-        let mut found = BTreeSet::new();
-        for (key, kernel) in files {
-            let pins = self.pinned();
-            let only = pins
-                .resolve_exact_note_target(*key, &planned)
-                .or_else(|| pins.resolve_split_note_target(*key, &planned));
-            let named = match only {
-                Some(file) => BTreeSet::from([file]),
-                None => pins.files_under(*key, *kernel),
-            };
-            let modules = self.plan.modules.iter();
-            found.extend(
-                modules
-                    .filter(|it| named.contains(&it.object))
-                    .map(|it| it.id),
-            );
-        }
-        found
     }
 
     /// Renders the current state of each module's watch. A row whose module

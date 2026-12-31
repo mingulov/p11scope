@@ -234,7 +234,7 @@ impl Engine {
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
             let row = render::DiscoveredModule {
-                early_use: if self.learn.used_early().iter().any(|(it, _)| it == key) {
+                early_use: if self.publish.was_used_early(*key) {
                     crate::render::EarlyUse::BeforeHooks
                 } else {
                     crate::render::EarlyUse::Nothing

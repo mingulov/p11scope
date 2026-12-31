@@ -209,7 +209,7 @@ impl CaptureInputs {
     ) -> Vec<Skipped> {
         let mut taken = Vec::new();
         self.staged_skips.retain(|skip| {
-            if skip.subject == subject {
+            if skip.subject == subject || target_paths_equal(&skip.subject, subject) {
                 taken.push(skip.clone());
                 false
             } else {

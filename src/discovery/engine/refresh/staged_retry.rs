@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::discovery::engine::module_only::count_trusted_reservation_rows;
+use crate::discovery::identity::target_paths_equal;
 
 impl Engine {
     /// The staged files with no pin yet: what the next pass asks again.
@@ -17,16 +18,16 @@ impl Engine {
         if self.inputs.staged_requested().is_empty() {
             return Vec::new();
         }
-        let pinned: BTreeSet<&Path> = self
-            .inputs
-            .named_inputs()
-            .iter()
-            .map(|input| Path::new(&input.path))
-            .collect();
         self.inputs
             .staged_requested()
             .iter()
-            .filter(|path| !pinned.contains(path.as_path()))
+            .filter(|path| {
+                // A pin records the path without `..` and `//`.
+                !self.inputs.named_inputs().iter().any(|input| {
+                    Path::new(&input.path) == path.as_path()
+                        || target_paths_equal(&input.path, &path.to_string_lossy())
+                })
+            })
             .cloned()
             .collect()
     }

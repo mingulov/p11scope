@@ -606,3 +606,45 @@ fn ended_capture_of_one_file(dir: &std::path::Path, replaced: bool) -> (Engine, 
     );
     (engine, first, second)
 }
+
+/// A listed path spelled with `..` names the same file as its pin: once
+/// hooked it is not asked for again in every pass.
+#[test]
+fn a_listed_path_with_parent_steps_is_pinned_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let tabled = tabled_library(dir.path());
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let spelled = dir.path().join("sub/../tabled.so");
+    let engine = module_only_capture(std::slice::from_ref(&spelled));
+    assert!(
+        !engine.publish.plan().slots.is_empty(),
+        "hooked: {tabled:?}"
+    );
+    assert_eq!(engine.unhooked_staged_files(), Vec::<PathBuf>::new());
+}
+
+/// The gap of a file that appears later goes away however the listed path
+/// was spelled.
+#[test]
+fn a_late_file_listed_with_a_double_slash_loses_its_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let spelled = PathBuf::from(format!("{}//late.so", dir.path().display()));
+    let mut engine = module_only_capture(std::slice::from_ref(&spelled));
+    let gaps = |engine: &Engine| {
+        let kept = engine.inputs.staged_skips().len();
+        let base = engine
+            .cgroup
+            .base_counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.subject.ends_with("late.so"))
+            .count();
+        (kept, base)
+    };
+    assert_eq!(gaps(&engine), (1, 1));
+    std::fs::copy(tabled_library(dir.path()), &spelled).expect("the provider appears");
+    tick_once(&mut engine);
+    assert!(!engine.publish.plan().slots.is_empty());
+    assert_eq!(gaps(&engine), (0, 0));
+    assert_eq!(engine.unhooked_staged_files(), Vec::<PathBuf>::new());
+}

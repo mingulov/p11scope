@@ -8,6 +8,7 @@
 )]
 
 use super::*;
+use p11scope_file_functions::standard_name_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
@@ -139,5 +140,27 @@ pub(crate) fn presented_label(
 pub(super) fn drop_transparent_unknown(names: &mut Vec<String>) {
     if names.len() > 1 {
         names.retain(|name| name != UNKNOWN_FUNCTION_NAME);
+        let mut claims = names.drain(..).map(|name| (name, false)).collect();
+        one_name_per_function(&mut claims);
+        names.extend(claims.into_keys());
+    }
+}
+
+/// Several spellings of one function (`C_Sign`, `NSC_Sign`) are one name,
+/// the standard one, with the right that any of them has. A spelling that
+/// stands alone stays as the file has it.
+pub(super) fn one_name_per_function(claims: &mut BTreeMap<String, bool>) {
+    let shared = |name: &String| {
+        let standard = standard_name_of(name)?;
+        let mut others = claims.keys().filter(|other| *other != name);
+        others
+            .any(|other| standard_name_of(other) == Some(standard))
+            .then(|| (name.clone(), standard))
+    };
+    let spellings: Vec<_> = claims.keys().filter_map(shared).collect();
+    for (name, standard) in spellings {
+        if let Some(authorized) = claims.remove(&name) {
+            *claims.entry(standard.to_string()).or_insert(false) |= authorized;
+        }
     }
 }

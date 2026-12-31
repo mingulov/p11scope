@@ -812,6 +812,7 @@ pub(super) fn merge(
             if slot.name_authority.len() > 1 {
                 slot.name_authority.remove(UNKNOWN_FUNCTION_NAME);
             }
+            one_name_per_function(&mut slot.name_authority);
             let names: Vec<_> = slot.name_authority.keys().cloned().collect();
             // Reasons survive only beside a final `unknown`: an authorized
             // name displaced them together with the unknown claim.

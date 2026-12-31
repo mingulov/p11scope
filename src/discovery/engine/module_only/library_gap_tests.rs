@@ -755,4 +755,25 @@ fn a_vendor_list_of_a_listed_file_gets_no_standard_names() {
     assert_eq!(unnamed.count(), 68);
 }
 
+/// A second export name of one function, in NSS's spelling, is no second
+/// function: its calls are not doubtful and its arguments are read.
+#[test]
+fn another_spelling_of_a_function_is_no_second_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let so = cell_provider(dir.path(), "nss.so", &["-DNSS_ALIAS"]);
+    let engine = module_only_capture(std::slice::from_ref(&so));
+    let plan = engine.publish.plan();
+    let getter = (plan.slots.iter())
+        .find(|slot| {
+            plan.is_active(slot.index)
+                && slot
+                    .names
+                    .iter()
+                    .any(|name| name.ends_with("GetFunctionList"))
+        })
+        .expect("the getter is hooked");
+    assert_eq!(getter.names, ["C_GetFunctionList"]);
+    assert!(!getter.aliased && !getter.semantic_ambiguous, "{getter:?}");
+}
+
 mod rewritten;

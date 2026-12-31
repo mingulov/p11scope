@@ -5,6 +5,8 @@
  * What a build exports and where its table lives is chosen with -D:
  *   EXPORT_GFL, EXPORT_GI, EXPORT_GIL  exactly that "get" function
  *   EXPORT_NSS                         only NSC_GetFunctionList and FC_GetFunctionList
+ *   NSS_ALIAS                          NSC_GetFunctionList is a second name of
+ *                                      the list's own C_GetFunctionList
  *   EXPORT_ALL                         every C_ function
  *   HEAP_TABLE (with EXPORT_GFL)       the table is made while running
  *   HEAP_300 (with EXPORT_GFL and GI)  a fixed 2.40 table; the 3.0 table is
@@ -256,6 +258,11 @@ VISIBLE_GIL ck_ulong C_GetInterfaceList(struct interface *out, ck_ulong *count)
     *count = 1;
     return 0;
 }
+
+#ifdef NSS_ALIAS
+EXPORTED ck_ulong NSC_GetFunctionList(struct table_240 **out)
+    __attribute__((alias("C_GetFunctionList")));
+#endif
 
 #ifdef EXPORT_NSS
 EXPORTED ck_ulong NSC_GetFunctionList(struct table_240 **out)

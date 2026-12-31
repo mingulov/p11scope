@@ -99,23 +99,7 @@ impl AttestedSubset {
         object: PinnedObjectId,
         module: &ModuleKey,
     ) -> bool {
-        let ModuleKey::Known {
-            identity,
-            sha256: Some(sha256),
-        } = module
-        else {
-            return false;
-        };
-        if !self.required.contains_key(&object) || sha256.is_empty() {
-            return false;
-        }
-        let Some(pin) = self.pins.summary(object) else {
-            return false;
-        };
-        if pin.sha256 != sha256 {
-            return false;
-        }
-        pin.identity() == *identity
+        self.required.contains_key(&object) && module_key_names_object(&self.pins, object, module)
     }
 
     /// Tests-only envelope: conversion tests script descriptor shapes
@@ -146,18 +130,8 @@ pub(super) fn provider_object_for_key(
     pins: &PinnedObjects,
     module: &ModuleKey,
 ) -> Option<PinnedObjectId> {
-    let ModuleKey::Known {
-        identity,
-        sha256: Some(sha256),
-    } = module
-    else {
-        return None;
-    };
-    if sha256.is_empty() {
-        return None;
-    }
     pins.pinned()
-        .find(|pin| pin.sha256 == sha256 && pin.identity() == *identity)
+        .find(|pin| is_pin_of(pin, module))
         .map(|pin| pin.id)
 }
 
@@ -171,10 +145,21 @@ pub(crate) fn module_key_names_object(
     object: PinnedObjectId,
     key: &ModuleKey,
 ) -> bool {
-    let ModuleKey::Known { identity, .. } = key else {
+    pins.summary(object).is_some_and(|pin| is_pin_of(&pin, key))
+}
+
+/// Whether the pin is the file of the module key: its identity and its digest. A
+/// written copy can have the numbers of its original. A key without a digest names
+/// no file.
+fn is_pin_of(pin: &PinnedSummary<'_>, key: &ModuleKey) -> bool {
+    let ModuleKey::Known {
+        identity,
+        sha256: Some(sha256),
+    } = key
+    else {
         return false;
     };
-    pins.identity(object) == Some(*identity)
+    !sha256.is_empty() && pin.sha256 == sha256 && pin.identity() == *identity
 }
 
 pub(crate) struct SubsetPreparation {

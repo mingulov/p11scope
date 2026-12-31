@@ -645,6 +645,14 @@ fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
         module_key_names_object(&pinning.pins, id, &fd_module),
         "the pre-filter keeps naming the same identity"
     );
+    // A written copy can have the numbers of its original.
+    for sha256 in [Some("the digest of a copy".to_owned()), None] {
+        let copy = ModuleKey::known(pin.identity(), sha256);
+        assert!(
+            !module_key_names_object(&pinning.pins, id, &copy),
+            "the pre-filter refuses other bytes under the same identity"
+        );
+    }
     // ... but neither a recycled inode on the split device nor a key
     // without comparable file identity.
     let reused = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(split.device.major, split.device.minor, split.inode.wrapping_add(1)), Some(pin.sha256.to_owned()));

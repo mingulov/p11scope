@@ -269,3 +269,55 @@ fn an_early_use_is_not_forgotten_when_the_container_ends() {
         }
     }
 }
+
+/// The same when the library is in no program any more: its row has no module in
+/// the plan, and the note is still read.
+#[test]
+fn an_early_use_is_not_forgotten_when_the_library_left_the_plan() {
+    use crate::discovery::engine::publish::{CommittedState, SeenUse};
+    use crate::discovery::identity::{PinnedObjects, test_fixture};
+    use crate::discovery::inventory_attach_set::tests as fx;
+    use crate::render::EarlyUse;
+    let dir = tempfile::tempdir().unwrap();
+    let lib = fx::provider(&dir, "lib.so", "provider-bytes");
+    let pins = test_fixture::real_scan_pin(&lib, None, 1, "sha-a");
+    let key = pins.pinned().next().unwrap().key;
+    for note in ["used early", "never hooked", "none"] {
+        let mut engine = Engine::empty();
+        let commit = |engine: &mut Engine, pins: &PinnedObjects, modules: Vec<_>| {
+            let budget = crate::capacity::InventoryBudget::new(4096, 4096 * 8).unwrap();
+            let policy = crate::plan::AdmissionPolicy::Inventory(budget);
+            engine.publish.commit(CommittedState {
+                plan: fx::lower(&modules, pins, policy),
+                pinned: pins.clone(),
+                modules,
+                corroboration: Vec::new(),
+                manifest_fallbacks: Vec::new(),
+            });
+        };
+        let modules = vec![fx::module(&pins, &lib, &fx::offsets(2))];
+        commit(&mut engine, &pins, modules);
+        let mut row = merged_module(vec!["scan"]);
+        row.id = engine.publish.plan.modules[0].id;
+        engine.publish.discovery.modules.push(row);
+        match note {
+            "used early" => engine.publish.note_used_early(key, None),
+            "never hooked" => engine.publish.note_never_hooked(key, None),
+            _ => {}
+        }
+        commit(&mut engine, &PinnedObjects::empty(), Vec::new());
+        let learned = engine.learn.staged_pairs();
+        let seen = SeenUse {
+            begins_ns: Some(100),
+            learned: &learned,
+            programs_are_held: true,
+        };
+        (engine.publish).judge_early_use(&engine.prearm_watch.prearm, &seen, |_, _| None);
+        let wanted = match note {
+            "none" => EarlyUse::Nothing,
+            _ => EarlyUse::BeforeHooks,
+        };
+        let found = engine.publish.discovery.modules[0].early_use;
+        assert_eq!(found, wanted, "{note}");
+    }
+}

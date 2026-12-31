@@ -148,8 +148,8 @@ else
     [ -z "$STUB_ARGS" ] || refuse "live mode refuses --stub-arg"
     case "$INSTALLED" in /*) ;; *) INSTALLED="$PWD/$INSTALLED" ;; esac
     [ -x "$INSTALLED" ] || refuse "no installed observer at $INSTALLED"
-    DISCOVER="$(dirname "$INSTALLED")/p11scope-discover"
-    [ -x "$DISCOVER" ] || refuse "no installed discover alongside $INSTALLED"
+    MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(dirname "$INSTALLED")/p11scope-manifest}
+    [ -f "$MANIFEST_SCRIPT" ] || refuse "no installed manifest script alongside $INSTALLED"
     MODE=live
 fi
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
@@ -272,11 +272,9 @@ if [ "$MODE" = live ]; then
     INSTALLED_SIZE=$(stat -c%s "$INSTALLED")
     mkdir -p "$WORK/installed"
     chmod 700 "$WORK/installed"
-    rm -f "$WORK/installed/p11scope" "$WORK/installed/p11scope-discover"
+    rm -f "$WORK/installed/p11scope"
     install -m 0555 "$INSTALLED" "$WORK/installed/p11scope"
-    install -m 0555 "$DISCOVER" "$WORK/installed/p11scope-discover"
     INSTALLED_COPY="$WORK/installed/p11scope"
-    DISCOVER_COPY="$WORK/installed/p11scope-discover"
     chmod 500 "$WORK/installed"
     python3 -I scripts/system-scope-receipt.py file --path "$INSTALLED" \
         > "$WORK/installed-source.identity.json"
@@ -302,11 +300,11 @@ echo "=== private softhsm token ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label sys-scope-soak --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
+echo "=== manifest ==="
 if [ "$MODE" = live ]; then
-    "$DISCOVER_COPY" --module "$MODULE" -o "$WORK/manifest.json"
+    python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/manifest.json"
 else
-    # Dry-run writes its own labeled manifest: no discover binary runs,
+    # Dry-run writes its own labeled manifest: no manifest script runs,
     # so trials need no cargo lane at all.
     cat > "$WORK/manifest.json" <<EOF
 {"schema": "soak-dry-run-manifest/v1", "module": "$MODULE", "note": "shape stand-in; the stub checks existence only"}

@@ -220,7 +220,7 @@ test -f "$MODULE" || { echo "SoftHSM2 not installed at $MODULE"; exit 1; }
 
 echo "=== build ==="
 scripts/cargo.sh "+$(cat .release-rust-version)" build --locked --release --workspace
-DISCOVER=./target/release/p11scope-discover
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
 P11SCOPE=./target/release/p11scope
 gcc -O0 -o "$WORK/hammer" "$FIX/hammer.c" -ldl
 
@@ -228,8 +228,8 @@ echo "=== private softhsm token ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label bench-overhead --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
-"$DISCOVER" --module "$MODULE" -o "$WORK/manifest.json"
+echo "=== manifest ==="
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/manifest.json"
 
 echo "=== machine ==="
 KERNEL=$(uname -r)

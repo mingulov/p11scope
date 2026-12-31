@@ -218,8 +218,8 @@ echo "=== observe (manifest-free: memory scan only) ==="
 run_lane observed-scan clean-metrics
 assert_lane_evidence scan "$WORK/observed-scan.json"
 
-echo "=== discover (the helper still produces a manifest, for the corroboration lane) ==="
-"$WORK/build/release/p11scope-discover" --module "$MODULE" -o "$WORK/manifest.json"
+echo "=== manifest (for the corroboration lane) ==="
+python3 -I -S "${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}" "$MODULE" -o "$WORK/manifest.json"
 
 echo "=== observe (manifest corroborated against the scan) ==="
 run_lane observed clean-metrics-corroborated --manifest "$WORK/manifest.json"

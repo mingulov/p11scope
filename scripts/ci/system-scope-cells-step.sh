@@ -13,7 +13,7 @@ set -euo pipefail
 umask 022
 ulimit -n 65536
 test -x "$PWD/target/release/p11scope"
-test -x "$PWD/target/release/p11scope-discover"
+test -f "$PWD/scripts/p11scope-manifest.py"
 if pgrep -x 'cargo|rustc' >/dev/null; then
   echo "compiler still active before capture" >&2
   exit 1

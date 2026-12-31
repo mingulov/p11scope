@@ -169,7 +169,7 @@ keyops_private_token() {
 keyops_ledger_token() {
     if [ "$SELFTEST" != 1 ]; then
         keyops_private_token "$1" 1234
-        "$DISCOVER" --module "$PROVIDER" -o "$WORK/manifest.json" || die "discover failed"
+        python3 -I -S "$MANIFEST_SCRIPT" "$PROVIDER" -o "$WORK/manifest.json" || die "manifest failed"
         MANIFEST=$WORK/manifest.json
     else
         MANIFEST=${KEYOPS_SELFTEST_MANIFEST:-$WORK/manifest.json}

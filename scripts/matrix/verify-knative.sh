@@ -1748,7 +1748,7 @@ RUSTC="$P11SCOPE_PREPARED_STABLE_RUSTC" \
     "$P11SCOPE_PREPARED_STABLE_CARGO" build --locked --offline --release \
         --workspace --target-dir "$PRODUCT"
 lane13_record_file_fact p11scope "$PRODUCT/release/p11scope"
-lane13_record_file_fact p11scope_discover "$PRODUCT/release/p11scope-discover"
+lane13_record_file_fact manifest_script "${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}"
 lane13_record_generated_bpf
 mkdir -p "$WORK/build" "$WORK/provider-safe"
 timeout --signal=TERM --kill-after=5s 60s gcc -O0 -o "$WORK/build/harness" \
@@ -1833,7 +1833,7 @@ PROVIDER_REAL=$(timeout --signal=TERM --kill-after=5s 60s kubectl exec "$ANCHOR"
     readlink -f "$MODULE_IN_POD")
 PROVIDER_DIR=${PROVIDER_REAL%/*}
 PROVIDER_NAME=${PROVIDER_REAL##*/}
-# This lane keeps the copy-and-discover apparatus every other container lane
+# This lane keeps the copy-and-manifest apparatus every other container lane
 # dropped, and must. The whole point is attaching *before the pod exists*: the
 # service is scaled to zero, so at attach time there is no process to scan and
 # no mapping to read. Only a manifest, taken from an anchor pod that runs the
@@ -1844,8 +1844,8 @@ capped_container_tar "$WORK/provider.tar" \
     timeout --signal=TERM --kill-after=5s 60s kubectl exec "$ANCHOR" -- \
     tar -chC "$PROVIDER_DIR" .
 tar -xf "$WORK/provider.tar" -C "$WORK/provider-safe"
-    discover_copied_provider "$WORK/provider-safe" "$PROVIDER_NAME" \
-        "$PRODUCT/release/p11scope-discover" "/proc/$ANCHOR_PID/root$PROVIDER_DIR" \
+    manifest_copied_provider "$WORK/provider-safe" "$PROVIDER_NAME" \
+        "${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}" "/proc/$ANCHOR_PID/root$PROVIDER_DIR" \
         "$WORK/manifest-host.json"
 lane13_record_file_fact copied_provider "$WORK/provider-safe/$PROVIDER_NAME"
 lane13_record_manifest_provider "$WORK/manifest-host.json" \

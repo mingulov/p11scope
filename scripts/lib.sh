@@ -740,16 +740,16 @@ wait_for_capture_ready() {
     return 1
 }
 
-# Discover on the host copy of a container's provider directory and rewrite
+# Manifest the host copy of a container's provider directory and rewrite
 # the manifest for the container's mount namespace:
-#   discover_copied_provider SAFE_ROOT PROVIDER_BASENAME DISCOVER_BIN TARGET_DIR OUT_MANIFEST
-discover_copied_provider() {
+#   manifest_copied_provider SAFE_ROOT PROVIDER_BASENAME MANIFEST_SCRIPT TARGET_DIR OUT_MANIFEST
+manifest_copied_provider() {
     dcp_module="$1/$2"
     test -f "$dcp_module" && [ ! -L "$dcp_module" ] || {
         echo "copied provider is not a regular file" >&2
         return 1
     }
-    timeout --signal=TERM --kill-after=5s 60s "$3" --module "$dcp_module" -o "$5.raw" || return 1
+    timeout --signal=TERM --kill-after=5s 60s python3 -I -S "$3" "$dcp_module" -o "$5.raw" || return 1
     rewrite_container_manifest "$5.raw" "$5" "$1" "$4" || return 1
     rm -f "$5.raw"
 }

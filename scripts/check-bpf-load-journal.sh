@@ -9,7 +9,7 @@
 # OBSERVER is the prebuilt observer under test (a build with the journal
 # object; it must live on the vng shared filesystem, never under /var/tmp
 # which the shared fs hides), PROBE the verifier-stats probe built by
-# `measure-verifier-headroom.py build`, MANIFEST a p11scope-discover manifest
+# `measure-verifier-headroom.py build`, MANIFEST a manifest-script manifest
 # for the guest-visible SoftHSM provider, OUTDIR an existing empty directory
 # under /home/user/.cache/p11scope-vng/<tag>/ shared with the guests.
 # Default kernels: v6.6.157 v6.12.111 v6.18.58 v7.3.1 v7.4.

@@ -31,8 +31,8 @@
 #                     one generated key: rc 0, fixture key listed, a positive external
 #                     C_FindObjects on the pinned module, and no
 #                     (provider, name) group with two nonzero rows.
-# Every observed run passes --manifest for a p11scope-discover
-# manifest of libsoftokn3 (generated here). NSS softokn still reads
+# Every observed run passes --manifest for a manifest of libsoftokn3
+# (generated here with the manifest script). NSS softokn still reads
 # PARTIAL (3 undecoded vendor interfaces; the manifest lists the C
 # tables, the scan also finds the FC tables): the driver cells pin that
 # exact typed gap shape (scripts/ci/fips_internal_checks.py
@@ -70,8 +70,9 @@ for tool in certutil modutil cc python3; do
   command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
 done
 [ -x "$P11SCOPE" ] || missing="$missing observer-binary"
-DISCOVER="$(dirname "$P11SCOPE")/p11scope-discover"
-[ -x "$DISCOVER" ] || missing="$missing discover-helper"
+HERE_FIPS=$(cd "$(dirname "$0")" && pwd) || exit 2
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$HERE_FIPS/p11scope-manifest.py}
+[ -f "$MANIFEST_SCRIPT" ] || missing="$missing manifest-script"
 [ "$(id -u)" = 0 ] || missing="$missing root"
 if [ -n "$missing" ]; then
   for cell in fips-fc-single fips-c-single fips-internal-split fips-certutil; do
@@ -122,15 +123,15 @@ done
 
 # M2: manifest the provider, so attested semantics confirm the names
 # (without it the report is PARTIAL and the COMPLETE assertions fail).
-# The helper executes provider code in its own process; run it as the
-# invoking user when one is known, else as this root.
+# The script only reads the provider file; run it as the invoking user
+# when one is known, else as this root, so the manifest is owned right.
 MANIFEST=$WORK/softokn-manifest.json
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-  sudo -n -u "$SUDO_USER" "$DISCOVER" --module "$SOFTOKN" -o "$MANIFEST" >/dev/null 2>&1 \
-    || { echo "harness error: p11scope-discover failed" >&2; exit 2; }
+  sudo -n -u "$SUDO_USER" python3 -I -S "$MANIFEST_SCRIPT" "$SOFTOKN" -o "$MANIFEST" >/dev/null 2>&1 \
+    || { echo "harness error: manifest script failed" >&2; exit 2; }
 else
-  "$DISCOVER" --module "$SOFTOKN" -o "$MANIFEST" >/dev/null 2>&1 \
-    || { echo "harness error: p11scope-discover failed" >&2; exit 2; }
+  python3 -I -S "$MANIFEST_SCRIPT" "$SOFTOKN" -o "$MANIFEST" >/dev/null 2>&1 \
+    || { echo "harness error: manifest script failed" >&2; exit 2; }
 fi
 
 judge_driver() { # report.json ledger_line tolerate

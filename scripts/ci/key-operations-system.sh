@@ -90,8 +90,8 @@ DRIVER=$REPO/scripts/ci/key_operations_fixture.py
 QUALIFY=${KEYOPS_SELFTEST_QUALIFY:-$REPO/scripts/qualify-key-operations.py}
 LEDGER_CHECK=${KEYOPS_SELFTEST_LEDGER_CHECK:-$REPO/scripts/key-operation-ledger.py}
 GENCALLS_SRC=$REPO/tests/fixtures/joint-throughput/gen-calls.c
-DISCOVER_DEFAULT=$(dirname "$P11SCOPE")/p11scope-discover
-DISCOVER=${KEYOPS_SELFTEST_DISCOVER:-$DISCOVER_DEFAULT}
+MANIFEST_SCRIPT_DEFAULT=$REPO/scripts/p11scope-manifest.py
+MANIFEST_SCRIPT=${KEYOPS_SELFTEST_MANIFEST_SCRIPT:-${P11SCOPE_MANIFEST_SCRIPT:-$MANIFEST_SCRIPT_DEFAULT}}
 
 keyops_work_dir system
 . scripts/cleanup-traps.sh
@@ -101,7 +101,7 @@ if [ "$SELFTEST" != 1 ]; then
     command -v time >/dev/null || missing "GNU time"
     command -v bpftool >/dev/null || missing "bpftool"
     sudo -n true 2>/dev/null || missing "passwordless sudo"
-    [ -x "$DISCOVER" ] || missing "p11scope-discover beside $P11SCOPE"
+    [ -f "$MANIFEST_SCRIPT" ] || missing "manifest script $MANIFEST_SCRIPT"
     keyops_require_lock
 fi
 TIME_BIN=$(command -v time) || missing "GNU time"

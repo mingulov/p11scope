@@ -5,7 +5,7 @@
 # Runs the owner's public pkcs11-check suite (PyPI, pinned 0.3.5, DEFAULT
 # crash isolation) against SoftHSM (probed path) in three legs: (a) alone,
 # (b) under `p11scope run` (default, no manifest), (c) under `p11scope run
-# --manifest` (manifest from p11scope-discover, the verify-oracle shape).
+# --manifest` (manifest from the manifest script, the verify-oracle shape).
 # Fresh SoftHSM token per leg; PINs via P11TEST_PIN/P11TEST_SO_PIN env,
 # never echoed; --rv-trace -o json oracle. Hard checks (in
 # pkcs11_check_cell_compare.py): identical result sets across a/b/c,
@@ -30,12 +30,12 @@ case $MODE in
   *) echo "pkcs11-check-cell: P11CHECK_MODE must be smoke or full, got '$MODE'" >&2; exit 2 ;;
 esac
 P11CHECK_BIN=${P11CHECK_BIN:-pkcs11-check}
-DISCOVER=${P11SCOPE_DISCOVER_BIN:-$(dirname "$P")/p11scope-discover}
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$HERE/../p11scope-manifest.py}
 for tool in softhsm2-util python3 setpriv; do
   command -v "$tool" >/dev/null 2>&1 || { echo "pkcs11-check-cell: missing prerequisite: $tool" >&2; exit 77; }
 done
 command -v "$P11CHECK_BIN" >/dev/null 2>&1 || { echo "pkcs11-check-cell: missing prerequisite: $P11CHECK_BIN (pip install --require-hashes -r scripts/ci/pkcs11-check-requirements.txt)" >&2; exit 77; }
-[ -x "$DISCOVER" ] || { echo "pkcs11-check-cell: no executable discover helper: $DISCOVER" >&2; exit 77; }
+[ -f "$MANIFEST_SCRIPT" ] || { echo "pkcs11-check-cell: manifest script missing: $MANIFEST_SCRIPT" >&2; exit 77; }
 [ -z "${P11TEST_PIN:-}" ] && { echo "pkcs11-check-cell: P11TEST_PIN env must be set (throwaway token PIN, never echoed)" >&2; exit 2; }
 [ -z "${P11TEST_SO_PIN:-}" ] && { echo "pkcs11-check-cell: P11TEST_SO_PIN env must be set (throwaway SO PIN, never echoed)" >&2; exit 2; }
 # The observer drops `run` children to the sudo invoker; leg (a) uses the
@@ -73,7 +73,7 @@ COMPARE=$HERE/pkcs11_check_cell_compare.py
 # report proves it; any other miss fails.
 FLOOR=1.0
 echo "pkcs11-check-cell: mode=$MODE module=$MODULE floor=$FLOOR"
-echo "pkcs11-check-cell: suite=$HAVE_VER observer=$P discover=$DISCOVER run as $RUNUID:$RUNGID"
+echo "pkcs11-check-cell: suite=$HAVE_VER observer=$P manifest_script=$MANIFEST_SCRIPT run as $RUNUID:$RUNGID"
 make_token() {
   leg=$1
   dir=$OUT/leg-$leg
@@ -92,8 +92,8 @@ for leg in a b c; do
   make_token "$leg" || { echo "pkcs11-check-cell: token init failed for leg $leg" >&2; exit 2; }
 done
 chown "$RUNUID:$RUNGID" "$OUT" 2>/dev/null || true
-# The verify-oracle manifest shape: discover the SoftHSM module now.
-"$DISCOVER" --module "$MODULE" -o "$OUT/manifest.json" || { echo "pkcs11-check-cell: discover failed" >&2; exit 2; }
+# The verify-oracle manifest shape: manifest the SoftHSM module now.
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$OUT/manifest.json" || { echo "pkcs11-check-cell: manifest failed" >&2; exit 2; }
 [ -s "$OUT/manifest.json" ] || { echo "pkcs11-check-cell: empty manifest" >&2; exit 2; }
 suite_args() {
   leg=$1

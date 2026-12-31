@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 # run-matrix.sh: run the provider matrix on a Fedora test host.
-# Delivers a dev-tip observer + discover helper, the cell scripts and the
-# pinned provider artifacts to ~/p11scope-live/<task>/ on the host, runs
-# one cell per provider through lane-run.sh (shared bpf, one lane hold
-# per cell), collects out/ back, prints the per-provider table, and
-# deletes the task folder unless --keep.
+# Delivers a dev-tip observer, the cell scripts (including the manifest
+# script) and the pinned provider artifacts to ~/p11scope-live/<task>/
+# on the host, runs one cell per provider through lane-run.sh (shared
+# bpf, one lane hold per cell), collects out/ back, prints the
+# per-provider table, and deletes the task folder unless --keep.
 #
-# Usage: run-matrix.sh --host HOST --task NAME --p11scope BIN --discover BIN
+# Usage: run-matrix.sh --host HOST --task NAME --p11scope BIN
 #   [--mode smoke|full] [--providers a,b,c] [--lane bpf|test]
 #   [--collect DIR] [--extra-deliver PATH...] [--keep] [--print-plan]
 #
@@ -24,7 +24,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
-HOST=; TASK=; P11SCOPE=; DISCOVER=
+HOST=; TASK=; P11SCOPE=
 MODE=smoke
 PROVIDERS=softhsm2-2.7,softhsm2-2.6,kryoptic,haskoki,bouncyhsm,freehsm,opensc,p11kit-proxy,nss-softokn,p11kit-managed,p11kit-unmanaged,kryoptic-static-embed
 LANE=bpf
@@ -36,7 +36,6 @@ while [ $# -gt 0 ]; do
     --host) HOST=$2; shift 2 ;;
     --task) TASK=$2; shift 2 ;;
     --p11scope) P11SCOPE=$2; shift 2 ;;
-    --discover) DISCOVER=$2; shift 2 ;;
     --mode) MODE=$2; shift 2 ;;
     --providers) PROVIDERS=$2; shift 2 ;;
     --lane) LANE=$2; shift 2 ;;
@@ -73,9 +72,7 @@ if [ "$PRINT_PLAN" = yes ]; then
   exit 0
 fi
 [ -n "$P11SCOPE" ] || { echo "run-matrix: --p11scope is required" >&2; exit 2; }
-[ -n "$DISCOVER" ] || { echo "run-matrix: --discover is required" >&2; exit 2; }
 [ -x "$P11SCOPE" ] || { echo "run-matrix: no executable observer: $P11SCOPE" >&2; exit 2; }
-[ -x "$DISCOVER" ] || { echo "run-matrix: no executable discover helper: $DISCOVER" >&2; exit 2; }
 for x in "${EXTRA[@]}"; do
   [ -e "$x" ] || { echo "run-matrix: --extra-deliver missing: $x" >&2; exit 2; }
 done
@@ -89,12 +86,14 @@ FREE_KB=$($SSH "df -k ~ | awk 'NR==2 {print \$4}'") || { echo "run-matrix: df ch
 case $FREE_KB in ''|*[!0-9]*) echo "run-matrix: cannot parse host free space" >&2; exit 2 ;; esac
 if [ "$FREE_KB" -lt 5242880 ]; then echo "run-matrix: host has under 5 GB free; refusing" >&2; exit 2; fi
 echo "run-matrix: host free: $((FREE_KB / 1024)) MB"
-# Deliver: binaries, the scripts subtree (mirroring repo/scripts/ so the
-# cell resolves its helpers), the pinned requirements, extras.
+# Deliver: the observer binary, the scripts subtree (mirroring
+# repo/scripts/ so the cell resolves its helpers, including the manifest
+# script), the pinned requirements, extras.
 STAGE=$(mktemp -d "${TMPDIR:-/var/tmp}/p11matrix-stage.XXXXXX") || exit 2
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/bin" "$STAGE/repo/scripts/ci" "$STAGE/repo/scripts/provider-matrix/providers"
-cp -p "$P11SCOPE" "$DISCOVER" "$STAGE/bin/" || exit 2
+cp -p "$P11SCOPE" "$STAGE/bin/" || exit 2
+cp -p "$REPO/scripts/p11scope-manifest.py" "$STAGE/repo/scripts/" || exit 2
 cp -p "$REPO/scripts/ci/provider-matrix-cell.sh" "$REPO/scripts/ci/provider_matrix_cell_compare.py" \
   "$REPO/scripts/ci/pkcs11_check_cell_compare.py" "$REPO/scripts/ci/fetch-provider.sh" \
   "$REPO/scripts/ci/pkcs11-check-requirements.txt" "$STAGE/repo/scripts/ci/" || exit 2
@@ -114,7 +113,6 @@ trap - EXIT
 SHA_LOCAL=$(mktemp "${TMPDIR:-/var/tmp}/p11matrix-sha.XXXXXX") || exit 2
 {
   echo "$(sha256sum "$P11SCOPE" | cut -d' ' -f1)  $TASKDIR/bin/$(basename "$P11SCOPE")"
-  echo "$(sha256sum "$DISCOVER" | cut -d' ' -f1)  $TASKDIR/bin/$(basename "$DISCOVER")"
 } >"$SHA_LOCAL"
 $SSH "sha256sum -c --quiet" <"$SHA_LOCAL" || { echo "run-matrix: binary sha mismatch on arrival" >&2; rm -f "$SHA_LOCAL"; exit 2; }
 rm -f "$SHA_LOCAL"
@@ -133,7 +131,7 @@ for p in "${PROVIDER_LIST[@]}"; do
   echo "run-matrix: === cell $p ==="
   rc=0
   # shellcheck disable=SC2029
-  $SSH "TASKDIR='$TASKDIR' ~/p11scope-live/lane-run.sh shared '$LANE' env TASK_DIR='$TASKDIR' REPO='$TASKDIR/repo' OUT='$TASKDIR/out/$p' P11SCOPE='$TASKDIR/bin/$(basename "$P11SCOPE")' DISCOVER='$TASKDIR/bin/$(basename "$DISCOVER")' P11CHECK='$TASKDIR/venv/bin/pkcs11-check' PINS='$TASKDIR/pins.env' MODE='$MODE' OBS_SUDO='sudo -n' bash '$TASKDIR/repo/scripts/provider-matrix/remote-cell.sh' '$p'" || rc=$?
+  $SSH "TASKDIR='$TASKDIR' ~/p11scope-live/lane-run.sh shared '$LANE' env TASK_DIR='$TASKDIR' REPO='$TASKDIR/repo' OUT='$TASKDIR/out/$p' P11SCOPE='$TASKDIR/bin/$(basename "$P11SCOPE")' P11CHECK='$TASKDIR/venv/bin/pkcs11-check' PINS='$TASKDIR/pins.env' MODE='$MODE' OBS_SUDO='sudo -n' bash '$TASKDIR/repo/scripts/provider-matrix/remote-cell.sh' '$p'" || rc=$?
   echo "run-matrix: cell $p rc=$rc"
   echo "$rc" >"$COLLECT/$p.ssh-exit"
   case $rc in

@@ -32,7 +32,7 @@
 #
 # Exit: 0 every qualified cell passed; 1 a cell failed; 2 harness error;
 #   77 a prerequisite is missing (binary, gcc, python3, softhsm2-util,
-#   SoftHSM module, p11scope-discover, or root for live runs).
+#   SoftHSM module, the manifest script, or root for live runs).
 #
 # Live runs must be under the privileged lock and as root:
 #   flock /var/tmp/p11scope-ws-tmp/privileged.lock \
@@ -47,7 +47,7 @@
 # - The brief command omits --manifest, but the Joint lane only starts
 #   with an attested manifest (src/inventory/mod.rs: no manifests means
 #   no Session and no semantic gap at all). Without it the cell would be
-#   vacuous, so this script always generates one via p11scope-discover
+#   vacuous, so this script always generates one with the manifest script
 #   and passes --manifest. The --module flag narrows the scan.
 # - Fault bursts reuse the induced-gaps hammer (scripts/fixtures/hammer.c,
 #   back-to-back C_GenerateRandom) that overflows small rings; inventory
@@ -571,15 +571,11 @@ softhsm_private_conf "$SOFTHSM_DIR/softhsm2.conf" "$SOFTHSM_DIR/tokens" || exit 
 softhsm2-util --init-token --free --label jointstall --so-pin 1234 --pin 1234 >/dev/null \
     || die "softhsm2-util --init-token failed" 2
 
-DISCOVER=""
-for candidate in "$(dirname "$P11SCOPE")/p11scope-discover" p11scope-discover; do
-    case $candidate in */*) [ -x "$candidate" ] && DISCOVER=$candidate && break ;;
-    *) command -v "$candidate" >/dev/null && DISCOVER=$(command -v "$candidate") && break ;; esac
-done
-[ -n "$DISCOVER" ] || { echo "joint-stall-live: p11scope-discover not found beside $P11SCOPE or on PATH" >&2; exit 77; }
-log "discover: $DISCOVER"
-"$DISCOVER" --module "$MODULE" -o "$OUTDIR/manifest.json" \
-    || die "p11scope-discover failed" 2
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$REPO/scripts/p11scope-manifest.py}
+[ -f "$MANIFEST_SCRIPT" ] || { echo "joint-stall-live: manifest script not found: $MANIFEST_SCRIPT" >&2; exit 77; }
+log "manifest script: $MANIFEST_SCRIPT"
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$OUTDIR/manifest.json" \
+    || die "manifest script failed" 2
 
 HOST=$(hostname); KERNEL=$(uname -r)
 log "host=$HOST kernel=$KERNEL seed=$SEED runs=$RUNS dmin=$DMIN dmax=$DMAX long=$LONG key_ops=$KEY_OPS"

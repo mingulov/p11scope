@@ -33,8 +33,8 @@
 #   verify-fork-scope.sh ABSENT_EVIDENCE_ROOT   receipt run: builds the
 #       product from this clean checkout with the prepared toolchain;
 #   P11SCOPE_BIN=/abs/p11scope verify-fork-scope.sh   direct run against a
-#       prebuilt product (P11SCOPE_DISCOVER_BIN defaults to its sibling
-#       p11scope-discover), in a fresh private work directory
+#       prebuilt product (P11SCOPE_MANIFEST_SCRIPT defaults to the
+#       checkout's script), in a fresh private work directory
 #       (P11SCOPE_MATRIX_TMPDIR, else TMPDIR, else /tmp).
 set -eu
 cd "$(dirname "$0")/../.."
@@ -133,14 +133,14 @@ cleanup() {
 . scripts/cleanup-traps.sh
 
 echo "=== build product + fork-harness ==="
-if ! matrix_prebuilt_product with-discover; then
+if ! matrix_prebuilt_product with-script; then
     RUSTC="$P11SCOPE_PREPARED_STABLE_RUSTC" \
         P11SCOPE_PREPARED_BPF_CARGO="$P11SCOPE_PREPARED_BPF_CARGO" \
         P11SCOPE_PREPARED_BPF_RUSTC="$P11SCOPE_PREPARED_BPF_RUSTC" \
         "$P11SCOPE_PREPARED_STABLE_CARGO" build --locked --offline --release --workspace \
         --target-dir "$PRODUCT"
     P11SCOPE_EXE=$(realpath "$PRODUCT/release/p11scope")
-    P11SCOPE_DISCOVER_EXE=$(realpath "$PRODUCT/release/p11scope-discover")
+    MANIFEST_SCRIPT_EXE=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
 fi
 matrix_report_product
 gcc -O0 -o "$WORK/fork-harness" scripts/matrix/fork-harness.c -ldl
@@ -150,7 +150,7 @@ echo "=== softhsm token (private, disposable) ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label forkscope --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
+echo "=== manifest ==="
 # This lane keeps its manifest, and must. Nothing has dlopened the provider when
 # the observer attaches -- the parent harness has not been exec'd and the
 # children do not exist yet, which is the whole point of the test -- so the
@@ -158,7 +158,7 @@ echo "=== discover ==="
 # can describe a provider that is not mapped yet; the capture reports it as
 # uncorroborated, and that is the honest reading. Live discovery of a module
 # loaded after attach is Slice 1b-2.
-"$P11SCOPE_DISCOVER_EXE" --module "$MODULE" -o "$WORK/manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT_EXE" "$MODULE" -o "$WORK/manifest.json"
 
 echo "=== Part 1: fork-scoping capture ==="
 echo "cgroup unit: ${UNIT}.scope"

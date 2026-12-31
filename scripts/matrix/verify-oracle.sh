@@ -490,9 +490,10 @@ oracle_setup_token() {
 }
 
 oracle_discover() {
-    echo "=== discover ==="
+    echo "=== manifest ==="
     timeout --signal=TERM --kill-after=5s 60s \
-        "$PRODUCT/release/p11scope-discover" --module "$MODULE" -o "$WORK/manifest.json"
+        python3 -I -S "${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}" \
+        "$MODULE" -o "$WORK/manifest.json"
 }
 
 oracle_assert_initial_state_absent() {

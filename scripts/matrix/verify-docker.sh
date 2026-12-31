@@ -8,8 +8,8 @@
 # provider through /proc/<pid>/root — which is what answers spike §6.4: whether
 # a provider on an overlay2 upper layer can be pinned by the mapping's identity.
 #
-# P11SCOPE_BIN=/abs/p11scope (optionally P11SCOPE_DISCOVER_BIN) reuses a
-# prebuilt product instead of building one. The work directory is a fresh
+# P11SCOPE_BIN=/abs/p11scope reuses a prebuilt product instead of building
+# one. The work directory is a fresh
 # private temporary directory (P11SCOPE_MATRIX_TMPDIR, else TMPDIR, else /tmp),
 # because the observer refuses `-o` below a group-writable checkout.
 set -eu

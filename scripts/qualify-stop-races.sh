@@ -63,8 +63,8 @@ command -v softhsm2-util >/dev/null 2>&1 || refuse 'softhsm2-util not installed'
 command -v setpriv >/dev/null 2>&1 || refuse 'setpriv not installed'
 P=$(realpath -e -- "$P") || refuse "observer not found: $P"
 [ -x "$P" ] || refuse "observer not executable: $P"
-DISCOVER=$(dirname "$P")/p11scope-discover
-[ -x "$DISCOVER" ] || refuse "p11scope-discover missing beside observer: $DISCOVER"
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$HERE/p11scope-manifest.py}
+[ -f "$MANIFEST_SCRIPT" ] || refuse "manifest script missing: $MANIFEST_SCRIPT"
 RUNUID=${RUNUID:-1000}; RUNGID=${RUNGID:-1000}
 MODULE=$(python3 -I "$HERE/release-matrix-contract.py" --select-module) || refuse 'no usable SoftHSM module'
 READY_TICKS=1800; LEDGER_TICKS=600; EXIT_TICKS=1800
@@ -125,8 +125,8 @@ install -m 0555 "$MODULE" "$COPY" || exit 2
 mkdir -p stage && chmod 1777 stage
 STAGE_MANIFEST=$OUT/stage/manifest.$$.json
 rm -f "$STAGE_MANIFEST"
-env -u SOFTHSM2_CONF "$DISCOVER" --module "$COPY" -o "$STAGE_MANIFEST" || exit 2
-[ -f "$STAGE_MANIFEST" ] || { echo 'discover wrote no manifest' >&2; exit 2; }
+env -u SOFTHSM2_CONF python3 -I -S "$MANIFEST_SCRIPT" "$COPY" -o "$STAGE_MANIFEST" || exit 2
+[ -f "$STAGE_MANIFEST" ] || { echo 'manifest script wrote no manifest' >&2; exit 2; }
 install -m 0444 "$STAGE_MANIFEST" "$OUT/manifest.json" || exit 2
 rm -f "$STAGE_MANIFEST"
 MANIFEST=$OUT/manifest.json

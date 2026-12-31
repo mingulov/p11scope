@@ -6,7 +6,7 @@
 The cell runs the pinned pkcs11-check suite (or a pkcs11-tool probe for
 reader-less providers) against one provider in three legs ((a) alone,
 (b) under `p11scope run`, (c) under `p11scope run --manifest`), plus a
-`p11scope-discover` manifest assertion and a paced workload under
+manifest-shape assertion and a paced workload under
 `p11scope inventory --pid`. The judge is
 scripts/ci/provider_matrix_cell_compare.py. These tests pin the judge:
 
@@ -14,13 +14,13 @@ scripts/ci/provider_matrix_cell_compare.py. These tests pin the judge:
   provider file (sha256, dev/ino fallback); null-module rows never count;
 - inventory-pid passes only when the workload pid is a caller AND the
   provider module carries edge calls; anything else fails as not observed;
-- the kryoptic discover row is named kryoptic-multi-table and pins the
-  exact 4-surface shape; an ambiguity refusal becomes an expected-failure
-  pointing at the static-progs I2 fix, never a silent skip;
-- providers without pinned surfaces record nonqualifying rows, but a
-  discover crash still fails;
+- the kryoptic manifest row is named kryoptic-multi-table and pins the
+  exact getter shape; a manifest crash fails qualified, never a silent
+  skip;
+- providers without pinned shapes record nonqualifying rows, but a
+  manifest crash still fails;
 - in root mode the cells directory is handed to the suite user before
-  discover and the paced workload run: both create files directly in
+  the manifest run and the paced workload run: both create files directly in
   $OUT (manifest.json, workload.ready) under the setpriv drop, and a
   root-owned $OUT killed the CI cells with EACCES.
 
@@ -68,28 +68,26 @@ STALE = (
 )
 KEEPERS = ("provider.conf", "stdout.log", "stderr.log", "tokens/keep")
 
-KRYOPTIC_MANIFEST = {
-    "schema": "p11scope-manifest/6",
-    "interface_list": {"status": "ok"},
-    "surfaces": [
-        {"source": {"kind": "legacy_function_list"},
-         "version": {"major": 2, "minor": 40},
-         "walk": {"status": "full"},
-         "functions": [{} for _ in range(68)]},
-        {"source": {"kind": "interface"},
-         "version": {"major": 3, "minor": 2},
-         "walk": {"status": "full"},
-         "functions": [{} for _ in range(104)]},
-        {"source": {"kind": "interface"},
-         "version": {"major": 3, "minor": 0},
-         "walk": {"status": "full"},
-         "functions": [{} for _ in range(92)]},
-        {"source": {"kind": "interface"},
-         "version": {"major": 2, "minor": 40},
-         "walk": {"status": "full"},
-         "functions": [{} for _ in range(68)]},
-    ],
-}
+KRYOPTIC_GETTERS = ["C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"]
+
+
+def script_manifest(surfaces=(), getters=()):
+    return {
+        "schema": "p11scope-manifest/6",
+        "interface_list": {"status": "absent"},
+        "surfaces": [
+            {"source": {"kind": kind},
+             "version": None if version is None else
+             {"major": version[0], "minor": version[1]},
+             "walk": {"status": "full"},
+             "functions": [{} for _ in range(count)]}
+            for kind, version, count in surfaces
+        ],
+        "getters": [{"name": name} for name in getters],
+    }
+
+
+KRYOPTIC_MANIFEST = script_manifest(getters=KRYOPTIC_GETTERS)
 
 
 def make_module(tmp, name="libprovider.so", content=b"fake-provider"):
@@ -179,12 +177,12 @@ def write_tool_cell(tmp, run_calls=5, run_calls_b=5):
         encoding="utf-8")
     (base / "manifest.json").write_text(
         json.dumps(KRYOPTIC_MANIFEST), encoding="utf-8")
-    (base / "discover.stderr").write_text("", encoding="utf-8")
+    (base / "manifest.stderr").write_text("", encoding="utf-8")
     args = ["--provider", "kryoptic", "--provider-version", "1.5.2",
             "--module", str(module),
-            "--discover-rc", "0",
+            "--manifest-rc", "0",
             "--manifest", str(base / "manifest.json"),
-            "--discover-stderr", str(base / "discover.stderr"),
+            "--manifest-stderr", str(base / "manifest.stderr"),
             "--suite", "no", "--mode", "smoke",
             "--exit-a", "0", "--wall-a", "1.0",
             "--exit-b", "0", "--wall-b", "2.0",
@@ -828,204 +826,131 @@ class InventoryPidTests(unittest.TestCase):
 
 class DiscoverTests(unittest.TestCase):
     def test_kryoptic_exact_shape_passes(self):
-        ok, qual, detail = _COMPARE.judge_discover(
+        ok, qual, detail = _COMPARE.judge_manifest(
             "kryoptic", "1.5.2", 0, KRYOPTIC_MANIFEST, "")
         self.assertTrue(ok, detail)
         self.assertEqual("qualified", qual)
 
-    def test_kryoptic_surface_drift_fails(self):
+    def test_kryoptic_getter_drift_fails(self):
         mutated = json.loads(json.dumps(KRYOPTIC_MANIFEST))
-        mutated["surfaces"][1]["functions"].pop()
-        ok, qual, detail = _COMPARE.judge_discover(
+        mutated["getters"].pop()
+        ok, qual, detail = _COMPARE.judge_manifest(
             "kryoptic", "1.5.2", 0, mutated, "")
-        self.assertFalse(ok, "104 -> 103 function drift passed")
+        self.assertFalse(ok, "dropped getter passed")
         self.assertEqual("qualified", qual)
-        self.assertIn("103", detail)
+        self.assertIn("getters", detail)
 
-    def test_kryoptic_reordered_surfaces_fail(self):
+    def test_kryoptic_reordered_getters_fail(self):
         mutated = json.loads(json.dumps(KRYOPTIC_MANIFEST))
-        mutated["surfaces"][1], mutated["surfaces"][2] = (
-            mutated["surfaces"][2], mutated["surfaces"][1])
-        ok, _, detail = _COMPARE.judge_discover(
+        mutated["getters"][0], mutated["getters"][1] = (
+            mutated["getters"][1], mutated["getters"][0])
+        ok, _, detail = _COMPARE.judge_manifest(
             "kryoptic", "1.5.2", 0, mutated, "")
-        self.assertFalse(ok, "reordered surfaces passed")
+        self.assertFalse(ok, "reordered getters passed")
 
-    def test_kryoptic_ambiguity_refusal_is_expected_failure(self):
-        ok, qual, detail = _COMPARE.judge_discover(
-            "kryoptic", "1.5.2", 1, None,
-            "discover: two function tables match; refusing as ambiguous")
-        self.assertFalse(ok)
-        self.assertEqual("expected-failure", qual)
-        self.assertIn("kryoptic-multi-table", detail)
-        self.assertIn("I2", detail)
-
-    def test_kryoptic_non_ambiguity_crash_fails_qualified(self):
-        ok, qual, detail = _COMPARE.judge_discover(
-            "kryoptic", "1.5.2", 1, None, "discover: cannot dlopen: boom")
+    def test_kryoptic_crash_fails_qualified(self):
+        ok, qual, detail = _COMPARE.judge_manifest(
+            "kryoptic", "1.5.2", 1, None, "manifest: cannot read: boom")
         self.assertFalse(ok)
         self.assertEqual("qualified", qual)
         self.assertNotIn("expected-failure", detail)
 
     def test_unpinned_provider_records_nonqualifying(self):
-        # spy-softhsm2 has no pinned shape: the row records the surfaces
-        # for the pin commit instead of asserting them.
-        manifest = {"interface_list": {"status": "ok"}, "surfaces": []}
-        ok, qual, detail = _COMPARE.judge_discover(
+        # spy-softhsm2 has no pinned shape: the row records the shape
+        # for the pin commit instead of asserting it.
+        manifest = {"interface_list": {"status": "absent"},
+                    "surfaces": [], "getters": []}
+        ok, qual, detail = _COMPARE.judge_manifest(
             "spy-softhsm2", "spy+2.7", 0, manifest, "")
         self.assertTrue(ok, detail)
         self.assertEqual("nonqualifying", qual)
         self.assertIn("not yet pinned", detail)
 
     def test_unpinned_provider_crash_still_fails(self):
-        ok, qual, _ = _COMPARE.judge_discover(
+        ok, qual, _ = _COMPARE.judge_manifest(
             "spy-softhsm2", "spy+2.7", 1, None,
-            "discover: cannot dlopen: boom")
+            "manifest: cannot read: boom")
         self.assertFalse(ok)
         self.assertEqual("nonqualifying", qual)
 
-    def test_bouncyhsm_exact_shape_passes(self):
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 1},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(92)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 2},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(104)]},
-            ],
-        }
-        ok, qual, detail = _COMPARE.judge_discover(
+    def test_bouncyhsm_without_pin_records_nonqualifying(self):
+        # BouncyHSM's library was not available where the pins were
+        # measured: the row records the shape for the pin commit.
+        manifest = script_manifest(getters=KRYOPTIC_GETTERS)
+        ok, qual, detail = _COMPARE.judge_manifest(
             "bouncyhsm", "2.3.2", 0, manifest, "")
         self.assertTrue(ok, detail)
+        self.assertEqual("nonqualifying", qual)
+        self.assertIn("not yet pinned", detail)
+
+    def test_softhsm26_symbols_shape_passes(self):
+        manifest = script_manifest(
+            surfaces=(("symbols", None, 68),))
+        ok, qual, detail = _COMPARE.judge_manifest(
+            "softhsm2-2.6", "2.6.1", 0, manifest, "")
+        self.assertTrue(ok, detail)
         self.assertEqual("qualified", qual)
 
+    def test_softhsm26_symbol_count_drift_fails(self):
+        manifest = script_manifest(
+            surfaces=(("symbols", None, 67),))
+        ok, qual, detail = _COMPARE.judge_manifest(
+            "softhsm2-2.6", "2.6.1", 0, manifest, "")
+        self.assertFalse(ok, "68 -> 67 symbol drift passed")
+        self.assertEqual("qualified", qual)
+        self.assertIn("67", detail)
+
     def test_nss_softokn_exact_shape_passes(self):
-        # NSS softokn (libsoftokn3.so, measured 3.120 Ubuntu + 3.131
-        # Fedora, identical): legacy 2.40 plus 3.2/3.0/2.40 interfaces.
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 2},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(104)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 0},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(92)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-            ],
-        }
-        ok, qual, detail = _COMPARE.judge_discover(
+        # NSS softokn exports each getter three times (C_/NSC_/FC_);
+        # the script lists all nine under the canonical names.
+        manifest = script_manifest(getters=[
+            "C_GetFunctionList", "C_GetFunctionList", "C_GetFunctionList",
+            "C_GetInterfaceList", "C_GetInterfaceList",
+            "C_GetInterfaceList",
+            "C_GetInterface", "C_GetInterface", "C_GetInterface",
+        ])
+        ok, qual, detail = _COMPARE.judge_manifest(
             "nss-softokn", "system", 0, manifest, "")
         self.assertTrue(ok, detail)
         self.assertEqual("qualified", qual)
 
-    def test_nss_softokn_surface_drift_fails(self):
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 2},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(103)]},
-            ],
-        }
-        ok, qual, detail = _COMPARE.judge_discover(
+    def test_nss_softokn_getter_drift_fails(self):
+        manifest = script_manifest(getters=[
+            "C_GetFunctionList", "C_GetFunctionList",
+            "C_GetInterfaceList", "C_GetInterfaceList",
+            "C_GetInterfaceList",
+            "C_GetInterface", "C_GetInterface", "C_GetInterface",
+        ])
+        ok, qual, detail = _COMPARE.judge_manifest(
             "nss-softokn", "system", 0, manifest, "")
-        self.assertFalse(ok, "dropped interface + 104 -> 103 drift passed")
+        self.assertFalse(ok, "dropped getter passed")
         self.assertEqual("qualified", qual)
 
     def test_haskoki_exact_shape_passes(self):
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 2},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(104)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 1},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(92)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 0},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(92)]},
-            ],
-        }
-        ok, qual, detail = _COMPARE.judge_discover(
+        manifest = script_manifest(getters=KRYOPTIC_GETTERS)
+        ok, qual, detail = _COMPARE.judge_manifest(
             "haskoki", "0.9.0.0", 0, manifest, "")
         self.assertTrue(ok, detail)
         self.assertEqual("qualified", qual)
 
 
     def test_p11kit_managed_exact_shape_passes(self):
-        # The aggregating proxy surface is config-independent: managed
-        # and unmanaged rows pin the same 3-surface shape as p11kit-proxy.
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 3, "minor": 2},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(104)]},
-                {"source": {"kind": "interface"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-            ],
-        }
+        # The aggregating proxy shape is config-independent: managed
+        # and unmanaged rows pin the same getters as p11kit-proxy.
+        manifest = script_manifest(getters=KRYOPTIC_GETTERS)
         for provider in ("p11kit-managed", "p11kit-unmanaged"):
-            ok, qual, detail = _COMPARE.judge_discover(
+            ok, qual, detail = _COMPARE.judge_manifest(
                 provider, "system", 0, manifest, "")
             self.assertTrue(ok, f"{provider}: {detail}")
             self.assertEqual("qualified", qual)
 
-    def test_p11kit_managed_surface_drift_fails(self):
-        manifest = {
-            "interface_list": {"status": "ok"},
-            "surfaces": [
-                {"source": {"kind": "legacy_function_list"},
-                 "version": {"major": 2, "minor": 40},
-                 "walk": {"status": "full"},
-                 "functions": [{} for _ in range(68)]},
-            ],
-        }
+    def test_p11kit_managed_getter_drift_fails(self):
+        manifest = script_manifest(
+            getters=["C_GetFunctionList", "C_GetInterfaceList"])
         for provider in ("p11kit-managed", "p11kit-unmanaged"):
-            ok, qual, _ = _COMPARE.judge_discover(
+            ok, qual, _ = _COMPARE.judge_manifest(
                 provider, "system", 0, manifest, "")
-            self.assertFalse(ok, f"{provider}: dropped surfaces passed")
+            self.assertFalse(ok, f"{provider}: dropped getter passed")
             self.assertEqual("qualified", qual)
 
 
@@ -1066,11 +991,11 @@ class MainTests(unittest.TestCase):
             encoding="utf-8")
         (base / "manifest.json").write_text(
             json.dumps(KRYOPTIC_MANIFEST), encoding="utf-8")
-        (base / "discover.stderr").write_text("", encoding="utf-8")
+        (base / "manifest.stderr").write_text("", encoding="utf-8")
         args = ["--provider", provider, "--provider-version", version,
                 "--module", str(module),
-                "--discover-rc", "0", "--manifest", str(base / "manifest.json"),
-                "--discover-stderr", str(base / "discover.stderr"),
+                "--manifest-rc", "0", "--manifest", str(base / "manifest.json"),
+                "--manifest-stderr", str(base / "manifest.stderr"),
                 "--suite", "yes", "--mode", "smoke",
                 "--results-a", str(base / "results-a.json"),
                 "--report-a", str(base / "report-a.jsonl"),
@@ -1174,12 +1099,12 @@ class MainTests(unittest.TestCase):
                 encoding="utf-8")
             (base / "manifest.json").write_text(
                 json.dumps(KRYOPTIC_MANIFEST), encoding="utf-8")
-            (base / "discover.stderr").write_text("", encoding="utf-8")
+            (base / "manifest.stderr").write_text("", encoding="utf-8")
             args = ["--provider", "kryoptic", "--provider-version", "1.5.2",
                     "--module", str(module),
-                    "--discover-rc", "0",
+                    "--manifest-rc", "0",
                     "--manifest", str(base / "manifest.json"),
-                    "--discover-stderr", str(base / "discover.stderr"),
+                    "--manifest-stderr", str(base / "manifest.stderr"),
                     "--suite", "no", "--mode", "smoke",
                     "--exit-a", "0", "--wall-a", "1.0",
                     "--exit-b", "0", "--wall-b", "2.0",
@@ -1900,12 +1825,12 @@ class OutOwnershipTests(unittest.TestCase):
 
     def test_dropped_writers_create_files_directly_in_out(self):
         # Pins the two RUNUID writers that make the handover necessary:
-        # discover opens its -o output itself and the workload writes its
-        # ready file itself, both directly in $OUT (never inside the
-        # make_leg-chowned leg directories).
+        # the manifest run opens its -o output itself and the workload
+        # writes its ready file itself, both directly in $OUT (never
+        # inside the make_leg-chowned leg directories).
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn(
-            'as_user "$DISCOVER" --module "$PKCS11_MODULE"'
+            'as_user python3 -I -S "$MANIFEST_SCRIPT" "$PKCS11_MODULE"'
             ' -o "$OUT/manifest.json"', text)
         self.assertIn("READY=$OUT/workload.ready", text)
 
@@ -2042,26 +1967,27 @@ class StaticEmbedTests(unittest.TestCase):
             self.assertFalse(ok, "oracle-less run leg passed")
             self.assertIn("no CALLS oracle", detail)
 
-    def test_static_discover_passes_on_a_surfaced_manifest(self):
-        manifest = {"interface_list": {"status": "ok"},
-                    "surfaces": [{"source": {"kind": "file_scan"}}]}
-        ok, detail = _STATIC.judge_static_discover(0, manifest, "")
+    def test_static_manifest_passes_on_a_surfaced_manifest(self):
+        manifest = script_manifest(
+            surfaces=(("symbols", None, 3),),
+            getters=["C_GetFunctionList"])
+        ok, detail = _STATIC.judge_static_manifest(0, manifest, "")
         self.assertTrue(ok, detail)
 
-    def test_static_discover_fails_on_empty_surfaces(self):
-        manifest = {"interface_list": {"status": "ok"}, "surfaces": []}
-        ok, detail = _STATIC.judge_static_discover(0, manifest, "")
-        self.assertFalse(ok, "surface-less manifest passed")
+    def test_static_manifest_passes_on_getters_only(self):
+        manifest = script_manifest(getters=["C_GetFunctionList"])
+        ok, detail = _STATIC.judge_static_manifest(0, manifest, "")
+        self.assertTrue(ok, detail)
 
-    def test_static_discover_dlopen_refusal_names_the_gap(self):
-        ok, detail = _STATIC.judge_static_discover(
-            1, None, "p11scope-discover: cannot dlopen /x: dlopen failed")
-        self.assertFalse(ok, "dlopen refusal passed")
-        self.assertIn("static-executable-unobserved", detail)
+    def test_static_manifest_fails_on_empty_shapes(self):
+        manifest = {"interface_list": {"status": "absent"},
+                    "surfaces": [], "getters": []}
+        ok, detail = _STATIC.judge_static_manifest(0, manifest, "")
+        self.assertFalse(ok, "empty manifest passed")
 
-    def test_static_discover_other_refusal_quotes_stderr(self):
-        ok, detail = _STATIC.judge_static_discover(
-            1, None, "p11scope-discover: exploded: boom")
+    def test_static_manifest_refusal_quotes_stderr(self):
+        ok, detail = _STATIC.judge_static_manifest(
+            1, None, "manifest: exploded: boom")
         self.assertFalse(ok, "unexplained refusal passed")
         self.assertIn("exploded: boom", detail)
 
@@ -2158,8 +2084,8 @@ class StaticEmbedTests(unittest.TestCase):
 
     def write_static_cell(self, tmp, selftest_rc=0, selftest_log="CALLS=61\n",
                           run_log="CALLS=61\n", run_calls=0,
-                          discover_rc=1,
-                          discover_stderr="cannot dlopen /x: failed"):
+                          manifest_rc=1,
+                          manifest_stderr="manifest: cannot read /x: failed"):
         base = Path(tmp)
         binary = make_module(tmp, name="kryoptic-static-embed",
                              content=b"fake-embed")
@@ -2169,25 +2095,27 @@ class StaticEmbedTests(unittest.TestCase):
         (base / "observed.json").write_text(
             json.dumps(observed_doc(rows)), encoding="utf-8")
         (base / "observer.out").write_text(run_log, encoding="utf-8")
-        (base / "discover.stderr").write_text(discover_stderr,
+        (base / "manifest.stderr").write_text(manifest_stderr,
                                               encoding="utf-8")
         args = ["--binary", str(binary),
                 "--selftest-rc", str(selftest_rc),
                 "--selftest-log", str(base / "selftest.log"),
                 "--observer-out", str(base / "observer.out"),
                 "--observed", str(base / "observed.json"),
-                "--discover-rc", str(discover_rc),
-                "--discover-stderr", str(base / "discover.stderr"),
+                "--manifest-rc", str(manifest_rc),
+                "--manifest-stderr", str(base / "manifest.stderr"),
                 "--out-results", str(base / "results.jsonl"),
                 "--out-summary", str(base / "summary.txt")]
         return base, args
 
-    def test_tip_shape_exits_one_with_two_named_gaps(self):
-        # This tip: the program runs (CALLS>0) but run and discover
-        # cannot observe a static binary: two qualified FAILs carrying
-        # the static-executable-unobserved gap, never a skip.
+    def test_tip_shape_exits_one_with_one_named_gap(self):
+        # This tip: the program runs (CALLS>0) but the run leg cannot
+        # observe a static binary: a qualified FAIL carrying the
+        # static-executable-unobserved gap, never a skip. A refused
+        # manifest fails qualified too, quoting stderr with no gap.
         with tempfile.TemporaryDirectory() as tmp:
-            base, args = self.write_static_cell(tmp)
+            base, args = self.write_static_cell(
+                tmp, manifest_stderr="manifest: cannot read /x: failed")
             rc = _STATIC.main(args)
             self.assertEqual(1, rc)
             rows = [json.loads(line) for line in
@@ -2197,21 +2125,25 @@ class StaticEmbedTests(unittest.TestCase):
             by_cell = {row["cell"]: row for row in rows}
             self.assertTrue(
                 by_cell["kryoptic-static-embed-program-runs"]["pass"])
-            for name in ("kryoptic-static-embed-run-observed",
-                         "kryoptic-static-embed-discover"):
-                row = by_cell[name]
-                self.assertFalse(row["pass"])
-                self.assertEqual("qualified", row["qualification"])
-                self.assertIn("static-executable-unobserved",
-                              row["detail"])
+            row = by_cell["kryoptic-static-embed-run-observed"]
+            self.assertFalse(row["pass"])
+            self.assertEqual("qualified", row["qualification"])
+            self.assertIn("static-executable-unobserved", row["detail"])
+            row = by_cell["kryoptic-static-embed-discover"]
+            self.assertFalse(row["pass"])
+            self.assertEqual("qualified", row["qualification"])
+            self.assertIn("cannot read /x", row["detail"])
+            self.assertNotIn("static-executable-unobserved",
+                             row["detail"])
 
     def test_future_observed_shape_exits_zero(self):
-        manifest = {"interface_list": {"status": "ok"},
-                    "surfaces": [{"source": {"kind": "file_scan"}}]}
+        manifest = script_manifest(
+            surfaces=(("symbols", None, 3),),
+            getters=["C_GetFunctionList"])
         with tempfile.TemporaryDirectory() as tmp:
             base, args = self.write_static_cell(tmp, run_calls=61,
-                                                discover_rc=0,
-                                                discover_stderr="")
+                                                manifest_rc=0,
+                                                manifest_stderr="")
             (base / "manifest.json").write_text(json.dumps(manifest),
                                                 encoding="utf-8")
             args += ["--manifest", str(base / "manifest.json")]

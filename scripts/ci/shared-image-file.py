@@ -184,7 +184,7 @@ class Case:
         self.programs = []
         self.capture = None
         self.settle = options.settle
-        self.discover = options.observer.with_name("p11scope-discover")
+        self.manifest_script = REPO / "scripts/p11scope-manifest.py"
 
     def layer(self, name, source=None):
         """A lower folder with a provider no other program has."""
@@ -720,9 +720,10 @@ def manifests(case, *merged):
     arguments = []
     for number, path in enumerate(merged):
         manifest = case.dir / f"{number}.manifest.json"
-        # On stdout: the helper gives up root before it runs provider code.
-        command = [case.discover, "--module", path / "provider.so"]
-        manifest.write_bytes(subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout)
+        # The script only reads the provider file, never runs it.
+        command = [sys.executable, "-I", "-S", str(case.manifest_script),
+                   str(path / "provider.so"), "-o", str(manifest)]
+        subprocess.run(command, check=True)
         arguments += ["--manifest", manifest]
     return arguments
 

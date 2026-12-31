@@ -58,11 +58,11 @@ class ContainerCellsTests(unittest.TestCase):
         self.btf.write_text("BTF")
         self.cgroup = self.base / "cgroup.controllers"
         self.cgroup.write_text("pids")
-        # Fake observer and discover binaries.
+        # Fake observer binary and manifest script.
         self.observer = self.base / "p11scope"
         write_executable(self.observer, "#!/bin/sh\nexit 0\n")
-        self.discover = self.base / "p11scope-discover"
-        write_executable(self.discover, "#!/bin/sh\nexit 0\n")
+        self.script = self.fake / "scripts/p11scope-manifest.py"
+        self.script.write_text("#!/usr/bin/env python3\n")
         self.outdir = self.base / "out"
         self.env = os.environ.copy()
         self.env.update({
@@ -125,9 +125,9 @@ class ContainerCellsTests(unittest.TestCase):
                 result = self.run_entry(*args)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
-    def test_missing_discover_exits_77(self):
+    def test_missing_script_exits_77(self):
         self.stub_cells()
-        env = dict(self.env, P11SCOPE_DISCOVER_BIN="/nonexistent-discover")
+        env = dict(self.env, P11SCOPE_MANIFEST_SCRIPT="/nonexistent-script")
         result = self.run_entry(str(self.observer), str(self.outdir), env=env)
         self.assertEqual(result.returncode, 77, result.stderr)
 

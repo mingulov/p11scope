@@ -14,7 +14,7 @@
 # Usage: flock "$LOCK" scripts/ci/key-operations-linked-control.sh P11SCOPE OUTDIR
 # The script refuses unless an ancestor holds LOCK (default
 # /var/tmp/p11scope-ws-tmp/privileged.lock). P11SCOPE is the observer under
-# test; its sibling p11scope-discover prepares the manifest. OUTDIR receives
+# test; the manifest script prepares the manifest. OUTDIR receives
 # results.jsonl (one row per cell: cell, pass, qualification, detail),
 # per-cell evidence (ledgers, observer documents, oracle transcripts) and,
 # when a linked shape is refused, the kept linked sample.
@@ -87,8 +87,8 @@ DRIVER=$REPO/scripts/ci/key_operations_fixture.py
 SIGNAL_EXEC=$REPO/scripts/ci/run_default_signals.py
 QUALIFY=${KEYOPS_SELFTEST_QUALIFY:-$REPO/scripts/qualify-key-operations.py}
 LEDGER_CHECK=${KEYOPS_SELFTEST_LEDGER_CHECK:-$REPO/scripts/key-operation-ledger.py}
-DISCOVER_DEFAULT=$(dirname "$P11SCOPE")/p11scope-discover
-DISCOVER=${KEYOPS_SELFTEST_DISCOVER:-$DISCOVER_DEFAULT}
+MANIFEST_SCRIPT_DEFAULT=$REPO/scripts/p11scope-manifest.py
+MANIFEST_SCRIPT=${KEYOPS_SELFTEST_MANIFEST_SCRIPT:-${P11SCOPE_MANIFEST_SCRIPT:-$MANIFEST_SCRIPT_DEFAULT}}
 
 keyops_work_dir linked
 . scripts/cleanup-traps.sh
@@ -96,7 +96,7 @@ keyops_work_dir linked
 if [ "$SELFTEST" != 1 ]; then
     keyops_require_tools
     sudo -n true 2>/dev/null || missing "passwordless sudo"
-    [ -x "$DISCOVER" ] || missing "p11scope-discover beside $P11SCOPE"
+    [ -f "$MANIFEST_SCRIPT" ] || missing "manifest script $MANIFEST_SCRIPT"
     keyops_require_lock
 fi
 keyops_select_provider

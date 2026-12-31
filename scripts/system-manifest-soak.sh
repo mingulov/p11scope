@@ -133,8 +133,8 @@ else
     [ -z "$OBSERVER_STUB" ] || refuse "live mode refuses --observer-stub"
     case "$INSTALLED" in /*) ;; *) INSTALLED="$PWD/$INSTALLED" ;; esac
     [ -x "$INSTALLED" ] || refuse "no installed observer at $INSTALLED"
-    DISCOVER="$(dirname "$INSTALLED")/p11scope-discover"
-    [ -x "$DISCOVER" ] || refuse "no installed discover alongside $INSTALLED"
+    MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(dirname "$INSTALLED")/p11scope-manifest}
+    [ -f "$MANIFEST_SCRIPT" ] || refuse "no installed manifest script alongside $INSTALLED"
     MODE=live
 fi
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
@@ -259,22 +259,15 @@ if [ "$MODE" = live ]; then
     INSTALLED_SHA_PRE=$(sha256sum "$INSTALLED" | cut -d' ' -f1)
     INSTALLED_SIZE=$(stat -c%s "$INSTALLED")
     if [ "$IS_ROOT" -eq 1 ]; then
-        # The dropped discover identity re-opens its own executable
-        # mapping, so as root the private copies live in the
-        # world-traversable stage dir rather than a 0700 root dir.
-        rm -f "$STAGE/p11scope" "$STAGE/p11scope-discover"
+        rm -f "$STAGE/p11scope"
         install -m 0555 "$INSTALLED" "$STAGE/p11scope"
-        install -m 0555 "$DISCOVER" "$STAGE/p11scope-discover"
         INSTALLED_COPY="$STAGE/p11scope"
-        DISCOVER_COPY="$STAGE/p11scope-discover"
     else
         mkdir -p "$WORK/installed"
         chmod 700 "$WORK/installed"
-        rm -f "$WORK/installed/p11scope" "$WORK/installed/p11scope-discover"
+        rm -f "$WORK/installed/p11scope"
         install -m 0555 "$INSTALLED" "$WORK/installed/p11scope"
-        install -m 0555 "$DISCOVER" "$WORK/installed/p11scope-discover"
         INSTALLED_COPY="$WORK/installed/p11scope"
-        DISCOVER_COPY="$WORK/installed/p11scope-discover"
         chmod 500 "$WORK/installed"
     fi
     OBSERVER_PRIVILEGE=user
@@ -294,25 +287,13 @@ echo "=== private softhsm token ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label manifest-soak --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
+echo "=== manifest ==="
 if [ "$MODE" = live ]; then
-    if [ "$IS_ROOT" -eq 1 ]; then
-        # The dropped discover identity cannot write into 0700 root
-        # dirs: it creates the manifest in the sticky /tmp under a
-        # unique name (pid + nanoseconds; never pre-created, or the
-        # sticky ownership check would deny the dropped writer), then
-        # the vehicle installs it privately. The manifest file itself
-        # is always checked: discover exits nonzero on write failure;
-        # the existence check is defense in depth.
-        MANIFEST_TMP=/tmp/manifest-soak-manifest.$$.$(mono_ns).json
-        env -u SOFTHSM2_CONF "$DISCOVER_COPY" --module "$MODULE" -o "$MANIFEST_TMP"
-        [ -f "$MANIFEST_TMP" ] || refuse "discover wrote no manifest"
-        install -m 0444 "$MANIFEST_TMP" "$WORK/manifest.json"
-        rm -f "$MANIFEST_TMP"
-    else
-        env -u SOFTHSM2_CONF "$DISCOVER_COPY" --module "$MODULE" -o "$WORK/manifest.json"
-        [ -f "$WORK/manifest.json" ] || refuse "discover wrote no manifest"
-    fi
+    # The script runs as the caller and only reads the provider file,
+    # so no dropped identity and no staging dance: it writes the
+    # manifest directly. The existence check stays as defense in depth.
+    env -u SOFTHSM2_CONF python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/manifest.json"
+    [ -f "$WORK/manifest.json" ] || refuse "manifest script wrote no manifest"
 else
     cat > "$WORK/manifest.json" <<EOF
 {"schema": "manifest-soak-dry-run-manifest/v1", "module": "$MODULE", "note": "shape stand-in; the stub checks existence only"}

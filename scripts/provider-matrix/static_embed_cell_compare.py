@@ -6,28 +6,26 @@
 The cell drives a program with kryoptic statically linked (no dlopenable
 module): the program self-tests through its embedded table (printing
 CALLS=n, the observation oracle), runs once more under `p11scope run`
-with default discovery, and faces `p11scope-discover`. This helper judges
+with default discovery, and faces the manifest script. This helper judges
 these rows:
 
 - kryoptic-static-embed-program-runs: the self-test exits 0 with CALLS>0;
 - kryoptic-static-embed-run-observed: calls attributed to the binary in
   the run leg are > 0, else FAIL as not observed (the rv-trace oracle
   does not exist here; the program's own CALLS count is the denominator);
-- kryoptic-static-embed-discover: a manifest with at least one surface
-  passes; the dlopen refusal fails with the named static gap;
+- kryoptic-static-embed-discover: the script names at least one symbol
+  surface or getter from the binary; the row id predates the script;
 - kryoptic-static-embed-getter-manifest (when the cell passes the
-  getter leg): `scripts/p11scope-manifest.py` writes a getter-only
-  manifest from the binary's own symbol table and `p11scope run
-  --manifest` with it must count the program's table calls, named and
-  owned by the binary. Table calls must equal the program's CALLS
-  oracle; fewer passes only when the report itself names an observation
-  gap (a missed call is never hidden), more always fails (a call counted
-  twice).
+  getter leg): `p11scope run --manifest` with that same manifest must
+  count the program's table calls, named and owned by the binary.
+  Table calls must equal the program's CALLS oracle; fewer passes only
+  when the report itself names an observation gap (a missed call is
+  never hidden), more always fails (a call counted twice).
 
-The run/discover joins reuse provider_matrix_cell_compare (same sha256
+The run/manifest joins reuse provider_matrix_cell_compare (same sha256
 then dev/ino file-join semantics against the binary path). No manifest
-pin exists yet: when a file scan lands, the surfaced shape gets pinned
-like the other providers.
+pin exists yet: when the delivered binary's shape is recorded, it gets
+pinned like the other providers.
 
 It writes results.jsonl (three rows, four with the getter leg) and
 summary.txt, prints details, and exits 0 when every qualified row
@@ -56,11 +54,11 @@ _MANIFEST_SPEC = importlib.util.spec_from_file_location(
 _MANIFEST = importlib.util.module_from_spec(_MANIFEST_SPEC)
 _MANIFEST_SPEC.loader.exec_module(_MANIFEST)
 
-# The product gap behind the run/discover FAILs on this tip: static
+# The product gap behind the run-observed FAIL on this tip: static
 # executables embed their tables in the image, and only the unlanded
 # static-progs file scan can witness them (table-shapes requirement,
-# file-scan path). The rows flip green when that lands; until then they
-# fail red with this exact name, never skip.
+# file-scan path). The row flips green when that lands; until then it
+# fails red with this exact name, never skips.
 STATIC_GAP = "static-executable-unobserved"
 GAP_POINTER = ("static file-scan unlanded: static-progs lane "
                "(ET_EXEC/PIE executable table witness)")
@@ -154,22 +152,20 @@ def judge_static_run_observed(observed, binary_path, oracle_calls):
     return False, f"{detail}; gap: {STATIC_GAP} ({GAP_POINTER})"
 
 
-def judge_static_discover(rc, manifest, stderr_text):
-    """(pass, detail) for the discover row."""
+def judge_static_manifest(rc, manifest, stderr_text):
+    """(pass, detail) for the static-manifest row."""
     if rc == 0:
-        surfaces = (manifest or {}).get("surfaces")
-        if isinstance(surfaces, list) and surfaces:
+        shape = _BASE.manifest_shape(manifest or {})
+        if shape is None:
+            return False, "manifest rc=0 but the manifest is malformed"
+        surfaces, getters = shape
+        if surfaces or getters:
             return (True,
-                    f"manifest with {len(surfaces)} surfaces "
-                    f"(shape not yet pinned: "
-                    f"{_BASE.surface_tuples(manifest or {})})")
-        return False, "discover rc=0 but the manifest has no surfaces"
-    if "cannot dlopen" in stderr_text:
-        return (False,
-                f"discover rc={rc}: cannot dlopen a static binary "
-                f"({stderr_text.strip()[:160]}); gap: {STATIC_GAP} "
-                f"({GAP_POINTER})")
-    return False, f"discover rc={rc}: {stderr_text.strip()[:200]}"
+                    f"manifest with {len(surfaces)} surfaces and "
+                    f"{len(getters)} getters "
+                    f"(shape not yet pinned: {shape})")
+        return False, "manifest rc=0 but it names no surface or getter"
+    return False, f"manifest rc={rc}: {stderr_text.strip()[:200]}"
 
 
 def main(argv):
@@ -179,9 +175,9 @@ def main(argv):
     parser.add_argument("--selftest-log", required=True)
     parser.add_argument("--observer-out", required=True)
     parser.add_argument("--observed", required=True)
-    parser.add_argument("--discover-rc", required=True, type=int)
+    parser.add_argument("--manifest-rc", required=True, type=int)
     parser.add_argument("--manifest", default=None)
-    parser.add_argument("--discover-stderr", required=True)
+    parser.add_argument("--manifest-stderr", required=True)
     parser.add_argument("--getter-rc", type=int, default=None)
     parser.add_argument("--getter-observed", default=None)
     parser.add_argument("--getter-observer-out", default=None)
@@ -210,11 +206,11 @@ def main(argv):
                 manifest = load_json(args.manifest, "manifest")
             except SystemExit:
                 manifest = None
-        stderr_text = Path(args.discover_stderr).read_text(
+        stderr_text = Path(args.manifest_stderr).read_text(
             encoding="utf-8", errors="replace")
-        disc_ok, disc_detail = judge_static_discover(
-            args.discover_rc, manifest, stderr_text)
-        print(f"discover: {'PASS' if disc_ok else 'FAIL'} {disc_detail}")
+        disc_ok, disc_detail = judge_static_manifest(
+            args.manifest_rc, manifest, stderr_text)
+        print(f"manifest: {'PASS' if disc_ok else 'FAIL'} {disc_detail}")
 
         rows = [
             {"cell": "kryoptic-static-embed-program-runs", "pass": prog_ok,
@@ -252,7 +248,7 @@ def main(argv):
             "provider=kryoptic-static-embed\n"
             f"program-runs: {'PASS' if prog_ok else 'FAIL'}\n"
             f"run-observed: {'PASS' if run_ok else 'FAIL'}\n"
-            f"discover: {'PASS' if disc_ok else 'FAIL'}\n"
+            f"manifest: {'PASS' if disc_ok else 'FAIL'}\n"
         )
         if args.getter_rc is not None:
             summary += f"getter-manifest: {'PASS' if getter_ok else 'FAIL'}\n"

@@ -54,7 +54,7 @@
 #
 # Environment: RUNUID/RUNGID, MODULE (provider A), ITERS, DURATION (system run
 # window, default 90 s), LATE_MS, STOP_WAIT_S, SYSTEM_ARGS (extra --system flags,
-# e.g. "--max-scan-pids 4096"), P11SCOPE_DISCOVER.
+# e.g. "--max-scan-pids 4096"), P11SCOPE_MANIFEST_SCRIPT.
 #
 # --self-test is unprivileged and hosted-CI safe: it compiles the fixture, runs
 # every workload mode as the calling user against SoftHSM2 (each under a timeout),
@@ -911,14 +911,14 @@ done < <(python3 -I "$ORACLE" probe-help < "$OBS/help.txt")
 CAPTURE_ARGS=() MANIFEST_ARGS=() ATTESTED=0 NOTE="inventory has no --manifest flag (Task 6 C6)"
 [ "$probe_capture" = 1 ] && CAPTURE_ARGS=(--capture "$LANE")
 if [ "$probe_manifest" = 1 ]; then
-    DISCOVER=${P11SCOPE_DISCOVER:-$(dirname "$P")/p11scope-discover}
+    MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$REPO/scripts/p11scope-manifest.py}
     as_cell discover
-    if [ -x "$DISCOVER" ] && timeout --kill-after=5 120 "${AS[@]}" "$DISCOVER" --module "$A" \
+    if [ -f "$MANIFEST_SCRIPT" ] && timeout --kill-after=5 120 "${AS[@]}" python3 -I -S "$MANIFEST_SCRIPT" "$A" \
             -o "$WL/cells/discover/manifest-A.json" > "$OBS/discover.log" 2>&1; then
         cp "$WL/cells/discover/manifest-A.json" "$OBS/manifest-A.json" \
             && MANIFEST_ARGS=(--manifest "$OBS/manifest-A.json") && ATTESTED=1
     else
-        NOTE="p11scope-discover unavailable or failed ($DISCOVER); see discover.log"
+        NOTE="manifest script unavailable or failed ($MANIFEST_SCRIPT); see discover.log"
     fi
 fi
 echo "probe: capture_args=${CAPTURE_ARGS[*]:-none} manifest=${MANIFEST_ARGS[*]:-none}"

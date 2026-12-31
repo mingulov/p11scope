@@ -6,7 +6,7 @@
 The cell runs the pinned pkcs11-check suite (or a pkcs11-tool probe for
 reader-less providers) against one provider in three legs ((a) alone,
 (b) under `p11scope run`, (c) under `p11scope run --manifest`), plus a
-`p11scope-discover` manifest assertion and a paced ctypes workload under
+manifest-shape assertion and a paced ctypes workload under
 `p11scope inventory --pid`. This helper judges six rows:
 
 - <provider>-identical-results: suite result sets identical across a/b/c
@@ -24,8 +24,10 @@ reader-less providers) against one provider in three legs ((a) alone,
   in for target coverage;
 - <provider>-inventory-pid: the workload pid is a caller AND the provider
   module carries edge calls, else FAIL as not observed;
-- the discover row (<provider>-discover, or kryoptic-multi-table for
-  kryoptic): discover exit 0 plus the exact pinned surface shape.
+- the manifest row (<provider>-discover, or kryoptic-multi-table for
+  kryoptic): the manifest script exits 0 plus the exact pinned surface
+  and getter shape. The row ids predate the script and stay stable for
+  the workflow's --require gates.
 
 Result-set and oracle helpers are reused from
 scripts/ci/pkcs11_check_cell_compare.py, not duplicated.
@@ -51,90 +53,63 @@ _BASE_SPEC = importlib.util.spec_from_file_location(
 _BASE = importlib.util.module_from_spec(_BASE_SPEC)
 _BASE_SPEC.loader.exec_module(_BASE)
 
-# Pinned discover shapes: (interface_list.status, ordered surface tuples
-# of (source kind, major, minor, function count, walk status)), measured
-# with p11scope-discover at dev 2c87d8f10 against the pinned artifacts in
-# scripts/provider-matrix/pins.sh. A provider/version pair missing here
-# records a nonqualifying row (surfaces printed for the pin commit), so a
-# fetch-pin bump without updated expectations cannot silently pass.
+# Pinned manifest shapes: (interface_list.status, ordered surface tuples
+# of (source kind, major or None, minor or None, function count, walk
+# status), ordered getter names), measured with
+# scripts/p11scope-manifest.py against the pinned artifacts in
+# scripts/provider-matrix/pins.sh (kryoptic, haskoki, softhsm2-2.6) and
+# the system libraries whose old-helper output matched the previous pins
+# exactly (nss-softokn, opensc, p11kit-*). A provider/version pair
+# missing here records a nonqualifying row (shapes printed for the pin
+# commit), so a fetch-pin bump without updated expectations cannot
+# silently pass. softhsm2-2.7, bouncyhsm and freehsm have no pin yet:
+# their libraries were not available where this was measured.
 EXPECTED_SURFACES = {
     ("kryoptic", "1.5.2"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 3, 0, 92, "full"),
-         ("interface", 2, 40, 68, "full")),
+        "absent",
+        (),
+        ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"),
     ),
     ("haskoki", "0.9.0.0"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 3, 1, 92, "full"),
-         ("interface", 3, 0, 92, "full")),
-    ),
-    ("softhsm2-2.7", "2.7"): (
         "absent",
-        (("legacy_function_list", 3, 2, 68, "full"),),
+        (),
+        ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"),
     ),
     ("softhsm2-2.6", "2.6.1"): (
         "absent",
-        (("legacy_function_list", 2, 40, 68, "full"),),
-    ),
-    ("bouncyhsm", "2.3.2"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 2, 40, 68, "full"),
-         ("interface", 3, 1, 92, "full"),
-         ("interface", 3, 2, 104, "full")),
-    ),
-    ("freehsm", "main"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 3, 0, 92, "full")),
+        (("symbols", None, None, 68, "full"),),
+        (),
     ),
     ("nss-softokn", "system"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 3, 0, 92, "full"),
-         ("interface", 2, 40, 68, "full")),
+        "absent",
+        (),
+        ("C_GetFunctionList", "C_GetFunctionList", "C_GetFunctionList",
+         "C_GetInterfaceList", "C_GetInterfaceList", "C_GetInterfaceList",
+         "C_GetInterface", "C_GetInterface", "C_GetInterface"),
     ),
     ("opensc", "system"): (
-        "ok",
-        (("legacy_function_list", 2, 20, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 3, 0, 92, "full"),
-         ("interface", 2, 20, 68, "known_prefix")),
+        "absent",
+        (("symbols", None, None, 104, "full"),),
+        (),
     ),
     ("p11kit-proxy", "system"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 2, 40, 68, "full")),
+        "absent",
+        (),
+        ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"),
     ),
     # The aggregating proxy surface does not depend on the module
     # config: managed and unmanaged rows pin the p11kit-proxy shape.
     ("p11kit-managed", "system"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 2, 40, 68, "full")),
+        "absent",
+        (),
+        ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"),
     ),
     ("p11kit-unmanaged", "system"): (
-        "ok",
-        (("legacy_function_list", 2, 40, 68, "full"),
-         ("interface", 3, 2, 104, "full"),
-         ("interface", 2, 40, 68, "full")),
+        "absent",
+        (),
+        ("C_GetFunctionList", "C_GetInterfaceList", "C_GetInterface"),
     ),
 }
-
-# Static-progs Opus review I2: real 3.x providers ship several tables
-# (kryoptic FNLIST_240/300/320), so a file-scan discover finds two
-# allowlisted candidates and refuses as ambiguous. Fix: emit one legacy
-# surface when the candidates agree on every shared function number.
-I2_POINTER = ("static-progs Opus review I2 (kryoptic FNLIST_240/300/320: "
-              "emit one legacy surface when allowlisted candidates agree)")
 
 
 def fail(message):
@@ -276,6 +251,7 @@ def manifest_places(manifest, module_path):
                 if item["identity"].get("sha256") == sha256}
         found = [function["resolution"] for surface in manifest["surfaces"]
                  for function in surface["functions"]]
+        found += [getter["resolution"] for getter in manifest.get("getters", [])]
     except (KeyError, TypeError, AttributeError):
         return frozenset()
     return frozenset(place["file_offset"] for place in found
@@ -551,67 +527,75 @@ def judge_inventory_pid(inventory, module_path, pid):
     return False, f"not observed: {detail}"
 
 
-def surface_tuples(manifest):
-    """Ordered surface tuples, or None when the manifest is malformed."""
+def manifest_shape(manifest):
+    """(surface tuples, getter names), or None when malformed.
+
+    Surface tuples are (source kind, major or None, minor or None,
+    function count, walk status); symbol surfaces carry no version.
+    Getter names are ordered as listed.
+    """
     try:
-        return tuple(
-            (s["source"]["kind"], s["version"]["major"],
-             s["version"]["minor"], len(s["functions"]),
-             s["walk"]["status"])
+        surfaces = tuple(
+            (s["source"]["kind"],
+             None if s["version"] is None else s["version"]["major"],
+             None if s["version"] is None else s["version"]["minor"],
+             len(s["functions"]), s["walk"]["status"])
             for s in manifest["surfaces"])
-    except (KeyError, TypeError):
+        getters = tuple(g["name"] for g in manifest.get("getters", []))
+        return surfaces, getters
+    except (KeyError, TypeError, AttributeError):
         return None
 
 
-def judge_discover(provider, version, rc, manifest, stderr_text):
-    """(pass, qualification, detail) for the discover row."""
+def judge_manifest(provider, version, rc, manifest, stderr_text):
+    """(pass, qualification, detail) for the manifest row."""
     expected = EXPECTED_SURFACES.get((provider, version))
     if expected is None:
         if rc != 0:
             return (False, "nonqualifying",
-                    f"discover rc={rc}: {stderr_text.strip()[:200]} "
-                    f"(surfaces not yet pinned for {provider} {version})")
-        tuples = surface_tuples(manifest or {})
+                    f"manifest rc={rc}: {stderr_text.strip()[:200]} "
+                    f"(shape not yet pinned for {provider} {version})")
+        shape = manifest_shape(manifest or {})
         return (True, "nonqualifying",
-                f"surfaces recorded, not yet pinned for {provider} "
+                f"shape recorded, not yet pinned for {provider} "
                 f"{version}: status="
                 f"{(manifest or {}).get('interface_list', {}).get('status')} "
-                f"tuples={tuples}")
-    want_status, want_tuples = expected
-    if rc != 0 and "ambiguous" in stderr_text.lower() \
-            and provider == "kryoptic":
-        return (False, "expected-failure",
-                f"expected-failure kryoptic-multi-table: discover refused "
-                f"the multi-table library as ambiguous ({I2_POINTER}); "
-                f"surfaces unasserted")
+                f"shape={shape}")
+    want_status, want_surfaces, want_getters = expected
     if rc != 0:
         return (False, "qualified",
-                f"discover rc={rc}: {stderr_text.strip()[:200]}")
+                f"manifest rc={rc}: {stderr_text.strip()[:200]}")
     got_status = (manifest or {}).get("interface_list", {}).get("status")
     if got_status != want_status:
         return (False, "qualified",
                 f"interface_list.status: want {want_status!r}, "
                 f"got {got_status!r}")
-    got_tuples = surface_tuples(manifest or {})
-    if got_tuples is None:
+    shape = manifest_shape(manifest or {})
+    if shape is None:
         return (False, "qualified", "manifest surfaces malformed")
-    if got_tuples != want_tuples:
-        if len(got_tuples) != len(want_tuples):
+    got_surfaces, got_getters = shape
+    if got_surfaces != want_surfaces:
+        if len(got_surfaces) != len(want_surfaces):
             return (False, "qualified",
-                    f"surfaces.length: want {len(want_tuples)}, "
-                    f"got {len(got_tuples)}")
+                    f"surfaces.length: want {len(want_surfaces)}, "
+                    f"got {len(got_surfaces)}")
         index = next(i for i, (want, got)
-                     in enumerate(zip(want_tuples, got_tuples))
+                     in enumerate(zip(want_surfaces, got_surfaces))
                      if want != got)
         return (False, "qualified",
-                f"surfaces[{index}]: want {want_tuples[index]!r}, "
-                f"got {got_tuples[index]!r}")
+                f"surfaces[{index}]: want {want_surfaces[index]!r}, "
+                f"got {got_surfaces[index]!r}")
+    if got_getters != want_getters:
+        return (False, "qualified",
+                f"getters: want {want_getters!r}, got {got_getters!r}")
     return (True, "qualified",
-            f"interface_list {got_status}, {len(got_tuples)} surfaces "
-            f"as pinned")
+            f"interface_list {got_status}, {len(got_surfaces)} surfaces "
+            f"and {len(got_getters)} getters as pinned")
 
 
-def discover_row_name(provider):
+def manifest_row_name(provider):
+    # Row ids predate the manifest script and stay stable for the
+    # workflow's --require gates.
     if provider == "kryoptic":
         return "kryoptic-multi-table"
     return f"{provider}-discover"
@@ -622,9 +606,9 @@ def main(argv):
     parser.add_argument("--provider", required=True)
     parser.add_argument("--provider-version", required=True)
     parser.add_argument("--module", required=True)
-    parser.add_argument("--discover-rc", required=True, type=int)
+    parser.add_argument("--manifest-rc", required=True, type=int)
     parser.add_argument("--manifest", required=True)
-    parser.add_argument("--discover-stderr", required=True)
+    parser.add_argument("--manifest-stderr", required=True)
     parser.add_argument("--suite", choices=("yes", "no"), required=True)
     parser.add_argument("--mode", choices=("smoke", "full"), required=True)
     parser.add_argument("--results-a", default=None)
@@ -723,7 +707,7 @@ def main(argv):
                               f"{', '.join(missing)}; {run_detail}")
         try:
             manifest = load_json(args.manifest, "manifest") \
-                if args.discover_rc == 0 else None
+                if args.manifest_rc == 0 else None
         except SystemExit:
             manifest = None
         cov_row, cov_recall = judge_default_row(
@@ -741,14 +725,14 @@ def main(argv):
             inventory, args.module, args.workload_pid)
         print(f"inventory-pid: {'PASS' if pid_ok else 'FAIL'} {pid_detail}")
 
-        stderr_text = Path(args.discover_stderr).read_text(
+        stderr_text = Path(args.manifest_stderr).read_text(
             encoding="utf-8", errors="replace")
-        disc_ok, disc_qual, disc_detail = judge_discover(
-            provider, args.provider_version, args.discover_rc,
+        disc_ok, disc_qual, disc_detail = judge_manifest(
+            provider, args.provider_version, args.manifest_rc,
             manifest, stderr_text)
-        disc_name = discover_row_name(provider)
+        disc_name = manifest_row_name(provider)
         print(f"{disc_name}: "
-              f"{'PASS' if disc_ok else 'EXPECTED-FAIL' if disc_qual == 'expected-failure' else 'FAIL'} "
+              f"{'PASS' if disc_ok else 'FAIL'} "
               f"{disc_detail}")
 
         overhead_b = args.wall_b - args.wall_a
@@ -792,7 +776,7 @@ def main(argv):
             f"{cov_status}\n"
             f"inventory-pid: {'PASS' if pid_ok else 'FAIL'}\n"
             f"{disc_name}: "
-            f"{'PASS' if disc_ok else 'EXPECTED-FAIL' if disc_qual == 'expected-failure' else 'FAIL'}\n"
+            f"{'PASS' if disc_ok else 'FAIL'}\n"
             f"run coverage call_recall={recall_text(recall)}\n"
             f"wall a/b/c={args.wall_a:.1f}/{args.wall_b:.1f}/{args.wall_c:.1f}s "
             f"overhead b-a={overhead_b:+.1f}s c-a={overhead_c:+.1f}s\n"

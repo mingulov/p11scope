@@ -36,35 +36,38 @@ matrix_absolute_work() {
     echo "work root: $WORK"
 }
 
-# Either reuse a prebuilt product (P11SCOPE_BIN, optionally
-# P11SCOPE_DISCOVER_BIN; both absolute) or report that the lane must build
-# one. Sets P11SCOPE_EXE, and P11SCOPE_DISCOVER_EXE when the lane needs the
-# helper (it defaults to p11scope-discover beside P11SCOPE_BIN); returns 1
-# when nothing was given.
-#   matrix_prebuilt_product [with-discover]
+# Either reuse a prebuilt product (P11SCOPE_BIN, absolute) or report that
+# the lane must build one. Sets P11SCOPE_EXE, and MANIFEST_SCRIPT_EXE when
+# the lane needs the manifest script (P11SCOPE_MANIFEST_SCRIPT, absolute,
+# defaulting to the checkout's script); returns 1 when nothing was given.
+#   matrix_prebuilt_product [with-script]
 matrix_prebuilt_product() {
     [ -n "${P11SCOPE_BIN-}" ] || return 1
-    set -- "$P11SCOPE_BIN" ${1:+"${P11SCOPE_DISCOVER_BIN:-${P11SCOPE_BIN%/*}/p11scope-discover}"}
+    set -- "$P11SCOPE_BIN" ${1:+"${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}"}
     for mpp_bin do
         case $mpp_bin in
             /*) ;;
             *) echo "prebuilt product path must be absolute: $mpp_bin" >&2; exit 2 ;;
         esac
-        [ -f "$mpp_bin" ] && [ -x "$mpp_bin" ] || {
-            echo "prebuilt product is not an executable file: $mpp_bin" >&2
+        [ -f "$mpp_bin" ] || {
+            echo "prebuilt product is not a file: $mpp_bin" >&2
             exit 2
         }
     done
+    [ -x "$1" ] || {
+        echo "prebuilt product is not an executable file: $1" >&2
+        exit 2
+    }
     P11SCOPE_EXE=$1
-    P11SCOPE_DISCOVER_EXE=${2-}
+    MANIFEST_SCRIPT_EXE=${2-}
     return 0
 }
 
 # Name the exact bytes a lane ran, so a verdict can be tied to a build.
 matrix_report_product() {
     echo "product p11scope: $P11SCOPE_EXE sha256=$(sha256sum "$P11SCOPE_EXE" | awk '{print $1}')"
-    if [ -n "${P11SCOPE_DISCOVER_EXE-}" ] && [ -f "$P11SCOPE_DISCOVER_EXE" ]; then
-        echo "product p11scope-discover: $P11SCOPE_DISCOVER_EXE sha256=$(sha256sum "$P11SCOPE_DISCOVER_EXE" | awk '{print $1}')"
+    if [ -n "${MANIFEST_SCRIPT_EXE-}" ] && [ -f "$MANIFEST_SCRIPT_EXE" ]; then
+        echo "manifest script: $MANIFEST_SCRIPT_EXE sha256=$(sha256sum "$MANIFEST_SCRIPT_EXE" | awk '{print $1}')"
     fi
     "$P11SCOPE_EXE" --version 2>&1 | head -n 1 || true
 }

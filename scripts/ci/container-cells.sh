@@ -94,9 +94,9 @@ CGROUP_PATH=${P11SCOPE_CONTAINER_CELLS_CGROUP:-/sys/fs/cgroup/cgroup.controllers
 test -s "$BTF_PATH" || { echo "BTF unavailable ($BTF_PATH)" >&2; exit 77; }
 test -f "$CGROUP_PATH" || { echo "cgroup v2 unavailable" >&2; exit 77; }
 unset BTF_PATH CGROUP_PATH
-DISCOVER=${P11SCOPE_DISCOVER_BIN:-${P11SCOPE%/*}/p11scope-discover}
-[ -f "$DISCOVER" ] && [ -x "$DISCOVER" ] || {
-    echo "p11scope-discover missing beside P11SCOPE (or set P11SCOPE_DISCOVER_BIN): $DISCOVER" >&2
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
+[ -f "$MANIFEST_SCRIPT" ] || {
+    echo "manifest script missing (or set P11SCOPE_MANIFEST_SCRIPT): $MANIFEST_SCRIPT" >&2
     exit 77
 }
 
@@ -134,7 +134,7 @@ else
 fi
 
 echo "=== cell: shared-layer ==="
-if P11SCOPE_BIN="$P11SCOPE" P11SCOPE_DISCOVER_BIN="$DISCOVER" sh scripts/matrix/verify-shared-layer.sh >"$OUTDIR/shared-layer.log" 2>&1; then
+if P11SCOPE_BIN="$P11SCOPE" sh scripts/matrix/verify-shared-layer.sh >"$OUTDIR/shared-layer.log" 2>&1; then
     record shared-layer 1 qualified "broad 2x plus leaf exactness, collapse uncertainties disclosed"
 else
     rc=$?
@@ -183,7 +183,7 @@ else
 fi
 
 echo "=== cell: fork-scope ==="
-if P11SCOPE_BIN="$P11SCOPE" P11SCOPE_DISCOVER_BIN="$DISCOVER" sh scripts/matrix/verify-fork-scope.sh >"$OUTDIR/fork-scope.log" 2>&1; then
+if P11SCOPE_BIN="$P11SCOPE" P11SCOPE_MANIFEST_SCRIPT="$MANIFEST_SCRIPT" sh scripts/matrix/verify-fork-scope.sh >"$OUTDIR/fork-scope.log" 2>&1; then
     record fork-scope 1 qualified "exact counts across prefork children, privileges measured"
 else
     rc=$?

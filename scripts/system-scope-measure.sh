@@ -197,29 +197,25 @@ if [ -z "$BINARY" ]; then
             set -- --features wide-detailed-2112
         fi
         if [ "$PROFILE" = release ]; then
-            scripts/cargo.sh "+$(cat .release-rust-version)" build --locked --offline --release -p p11scope -p p11scope-discover "$@"
+            scripts/cargo.sh "+$(cat .release-rust-version)" build --locked --offline --release -p p11scope "$@"
         else
-            scripts/cargo.sh "+$(cat .release-rust-version)" build --locked --offline -p p11scope -p p11scope-discover "$@"
+            scripts/cargo.sh "+$(cat .release-rust-version)" build --locked --offline -p p11scope "$@"
         fi
     fi
     BINARY="$PWD/target/$PROFILE/p11scope"
-    DISCOVER="$PWD/target/$PROFILE/p11scope-discover"
 else
     case "$BINARY" in /*) ;; *) BINARY="$PWD/$BINARY" ;; esac
-    DISCOVER="$(dirname "$BINARY")/p11scope-discover"
     PROFILE="explicit-binary"
 fi
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
 test -x "$BINARY" || { echo "no observer binary at $BINARY"; exit 1; }
-test -x "$DISCOVER" || { echo "no discover binary at $DISCOVER"; exit 1; }
+test -f "$MANIFEST_SCRIPT" || { echo "no manifest script at $MANIFEST_SCRIPT"; exit 1; }
 OBSERVER_SOURCE=$BINARY
-DISCOVER_SOURCE=$DISCOVER
 mkdir -p "$WORK/observer"
 chmod 700 "$WORK/observer"
-rm -f "$WORK/observer/p11scope" "$WORK/observer/p11scope-discover"
+rm -f "$WORK/observer/p11scope"
 install -m 0555 "$OBSERVER_SOURCE" "$WORK/observer/p11scope"
-install -m 0555 "$DISCOVER_SOURCE" "$WORK/observer/p11scope-discover"
 BINARY="$WORK/observer/p11scope"
-DISCOVER="$WORK/observer/p11scope-discover"
 chmod 500 "$WORK/observer"
 python3 -I scripts/system-scope-receipt.py file --path "$OBSERVER_SOURCE" \
     > "$WORK/observer-source.identity.json"
@@ -230,8 +226,8 @@ echo "=== private softhsm token ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label sys-scope-measure --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
-"$DISCOVER" --module "$MODULE" -o "$WORK/manifest.json"
+echo "=== manifest ==="
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/manifest.json"
 
 GIT_REV=$(git rev-parse HEAD)
 if [ -z "$(git status --porcelain)" ]; then GIT_CLEAN=true; else GIT_CLEAN=false; fi

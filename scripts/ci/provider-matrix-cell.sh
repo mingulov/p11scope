@@ -5,12 +5,12 @@
 # Runs the pinned pkcs11-check suite (or a pkcs11-tool probe for
 # reader-less providers) against one provider in three legs ((a) alone,
 # (b) under `p11scope run`, (c) under `p11scope run --manifest`), plus a
-# `p11scope-discover` manifest assertion and a paced ctypes workload under
+# manifest-shape assertion and a paced ctypes workload under
 # `p11scope inventory --pid`. Judged by
 # provider_matrix_cell_compare.py: identical results, observer-clean,
 # run-observed on the manifest leg (FAIL when the provider is not
 # observed), the default-leg coverage row (recall floor), inventory-pid
-# (FAIL when the provider is not observed) and the discover row
+# (FAIL when the provider is not observed) and the manifest row
 # (kryoptic-multi-table for kryoptic). Fresh token per cell; PINs via
 # P11TEST_PIN/P11TEST_SO_PIN env (PROVIDER_PIN/PROVIDER_SO_PIN override
 # per provider), never echoed; --rv-trace -o json oracle for the coverage
@@ -19,7 +19,7 @@
 # Provider comes from PROVIDER (scripts/provider-matrix/providers/*.env)
 # with TASK_DIR holding fetched artifacts and cell state; module paths
 # are probed from PROVIDER_CANDIDATES, never assumed.
-# Two modes: as root (CI) the suite/setup/preflight/workload/discover
+# Two modes: as root (CI) the suite/setup/preflight/workload/manifest
 # drop to RUNUID/RUNGID via setpriv and the observer runs direct; as a
 # user (test hosts) everything runs direct and the observer goes through
 # $OBS_SUDO (default `sudo -n`) with the provider env. Exit 0 means every
@@ -30,7 +30,7 @@ HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
 MATRIX_DIR=$REPO/scripts/provider-matrix
 if [ "${1:-}" = --list-cells ]; then
-  # The cell ids results.jsonl can carry (known-failing discovery).
+  # The cell ids results.jsonl can carry.
   for name in kryoptic haskoki nss-softokn; do
     printf "$name-%s\n" identical-results observer-clean run-observed \
       default-run-coverage default-run-coverage-full inventory-pid
@@ -93,9 +93,9 @@ export TASK_DIR PKCS11_MODULE PROVIDER_MATRIX_DIR=$MATRIX_DIR
 PKCS11_TOOL=${PKCS11_TOOL:-pkcs11-tool}
 export PKCS11_TOOL
 P11CHECK_BIN=${P11CHECK_BIN:-pkcs11-check}
-DISCOVER=${P11SCOPE_DISCOVER_BIN:-$(dirname "$P")/p11scope-discover}
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$REPO/scripts/p11scope-manifest.py}
 command -v python3 >/dev/null 2>&1 || { echo "provider-matrix-cell: missing prerequisite: python3" >&2; exit 77; }
-[ -x "$DISCOVER" ] || { echo "provider-matrix-cell: no executable discover helper: $DISCOVER" >&2; exit 77; }
+[ -f "$MANIFEST_SCRIPT" ] || { echo "provider-matrix-cell: manifest script missing: $MANIFEST_SCRIPT" >&2; exit 77; }
 if [ "$PROVIDER_SUITE" = yes ]; then
   command -v "$P11CHECK_BIN" >/dev/null 2>&1 || { echo "provider-matrix-cell: missing prerequisite: $P11CHECK_BIN (pip install --require-hashes -r scripts/ci/pkcs11-check-requirements.txt)" >&2; exit 77; }
   # Providers with PIN policies (FreeHSM rejects short SO PINs) override
@@ -145,8 +145,8 @@ obs() {
 }
 mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd) || exit 2
-# Root mode: the wrapper creates $OUT as root, while discover and the
-# paced workload create files directly in $OUT as the suite user
+# Root mode: the wrapper creates $OUT as root, while the manifest run and
+# the paced workload create files directly in $OUT as the suite user
 # (manifest.json, workload.ready). Hand the directory itself to
 # RUNUID:RUNGID like make_leg does for the leg directories, or both
 # dropped writers fail EACCES and the cell dies as a harness error.
@@ -167,8 +167,8 @@ echo "provider-matrix-cell: provider=$PROVIDER_NAME version=$PROVIDER_VERSION mo
   if [ "$PROVIDER_SUITE" = yes ]; then echo "p11check_version=$HAVE_VER"; fi
   echo "p11scope=$P"
   [ -x "$P" ] && "$P" --version 2>/dev/null || echo "p11scope_version=UNKNOWN"
-  echo "discover=$DISCOVER"
-  "$DISCOVER" --version 2>/dev/null || echo "discover_version=UNKNOWN"
+  echo "manifest_script=$MANIFEST_SCRIPT"
+  sha256sum "$MANIFEST_SCRIPT" 2>/dev/null || echo "manifest_script_sha=UNKNOWN"
   echo "uname=$(uname -a)"
   sha256sum "$PKCS11_MODULE"
 } >"$OUT/cell.env" 2>&1
@@ -246,15 +246,15 @@ if [ -f "$EXTRA_ENV" ]; then
   done <"$EXTRA_ENV"
   echo "provider-matrix-cell: extra-env: $(cut -d= -f1 "$EXTRA_ENV" | tr '\n' ' ')"
 fi
-# Discover the module now (unprivileged helper, runs provider code in its
-# own process). rc is judged by the compare, never aborts here.
+# Manifest the module now (the script only reads the file, never runs
+# it). rc is judged by the compare, never aborts here.
 set +e
-as_user "$DISCOVER" --module "$PKCS11_MODULE" -o "$OUT/manifest.json" \
-  >"$OUT/discover.stdout.log" 2>"$OUT/discover.stderr.log"
+as_user python3 -I -S "$MANIFEST_SCRIPT" "$PKCS11_MODULE" -o "$OUT/manifest.json" \
+  >"$OUT/manifest.stdout.log" 2>"$OUT/manifest.stderr.log"
 rc=$?
-echo "$rc" >"$OUT/discover.exit"
+echo "$rc" >"$OUT/manifest.exit"
 set -e
-echo "discover exit=$rc"
+echo "manifest exit=$rc"
 leg_prep() {
   dir=$1
   rm -f "$dir/results.json" "$dir/report.jsonl" "$dir/observed.json" \
@@ -336,8 +336,8 @@ run_leg_obs() {
 make_leg a || { echo "provider-matrix-cell: cannot prepare leg a" >&2; exit 2; }
 make_leg b || { echo "provider-matrix-cell: cannot prepare leg b" >&2; exit 2; }
 make_leg c || { echo "provider-matrix-cell: cannot prepare leg c" >&2; exit 2; }
-# Without a usable discover manifest (e.g. a future ambiguity refusal),
-# leg (c) falls back to a default run and says so: the discover row
+# Without a usable manifest (e.g. the script refused the file),
+# leg (c) falls back to a default run and says so: the manifest row
 # carries the refusal verdict, and the observed gate judges leg (c) as
 # usual (a blind default leg then fails red, honestly).
 MANIFEST_C=$OUT/manifest.json
@@ -452,8 +452,8 @@ fi
 if [ "$PROVIDER_SUITE" = yes ]; then
   python3 -I "$COMPARE" --provider "$PROVIDER_NAME" --provider-version "$PROVIDER_VERSION" \
     --module "$PKCS11_MODULE" \
-    --discover-rc "$(cat "$OUT/discover.exit")" --manifest "$OUT/manifest.json" \
-    --discover-stderr "$OUT/discover.stderr.log" \
+    --manifest-rc "$(cat "$OUT/manifest.exit")" --manifest "$OUT/manifest.json" \
+    --manifest-stderr "$OUT/manifest.stderr.log" \
     --suite yes --mode "$MODE" \
     --results-a "$OUT/leg-a/results.json" --report-a "$OUT/leg-a/report.jsonl" \
     --exit-a "$(cat "$OUT/leg-a/exit.txt")" --wall-a "$(cat "$OUT/leg-a/wall.txt")" \
@@ -468,8 +468,8 @@ if [ "$PROVIDER_SUITE" = yes ]; then
 else
   python3 -I "$COMPARE" --provider "$PROVIDER_NAME" --provider-version "$PROVIDER_VERSION" \
     --module "$PKCS11_MODULE" \
-    --discover-rc "$(cat "$OUT/discover.exit")" --manifest "$OUT/manifest.json" \
-    --discover-stderr "$OUT/discover.stderr.log" \
+    --manifest-rc "$(cat "$OUT/manifest.exit")" --manifest "$OUT/manifest.json" \
+    --manifest-stderr "$OUT/manifest.stderr.log" \
     --suite no --mode "$MODE" \
     --exit-a "$(cat "$OUT/leg-a/exit.txt")" --wall-a "$(cat "$OUT/leg-a/wall.txt")" \
     --exit-b "$(cat "$OUT/leg-b/exit.txt")" --wall-b "$(cat "$OUT/leg-b/wall.txt")" \

@@ -45,7 +45,7 @@
 # Requirements: caller builds the observer first (no cargo here, so this
 # script never competes with the build locks during measurement):
 #   P11SCOPE   path to the release p11scope binary (required)
-#   DISCOVER   path to p11scope-discover (required)
+#   MANIFEST_SCRIPT   path to scripts/p11scope-manifest.py (default: the checkout's)
 #   MODULE     SoftHSM2 path (default: probed across distros)
 #   P11PERFTEST path to p11perftest (spy part only)
 #   RUNS=5 N_CALLS=1000000 WARMUP_CALLS=1000 N_SIGN=200000 WARMUP_SIGN=200
@@ -144,7 +144,7 @@ spy_trace_exact() {
     case "$1" in *"completeness=COMPLETE"*) return 0;; *) return 1;; esac
 }
 
-usage() { echo "usage: PARTS='percall ramp ceiling spy' P11SCOPE=... DISCOVER=... $0 [--self-test]" >&2; }
+usage() { echo "usage: PARTS='percall ramp ceiling spy' P11SCOPE=... MANIFEST_SCRIPT=... $0 [--self-test]" >&2; }
 
 # --- wait helpers (same gates as bench-overhead.sh) ---
 observer_attach_count() {
@@ -263,8 +263,8 @@ fi
 setup_work() {
 [ -n "${P11SCOPE-}" ] || { echo "P11SCOPE is required (build the release observer first)" >&2; exit 2; }
 [ -x "$P11SCOPE" ] || { echo "P11SCOPE not executable: $P11SCOPE" >&2; exit 2; }
-[ -n "${DISCOVER-}" ] || { echo "DISCOVER is required" >&2; exit 2; }
-[ -x "$DISCOVER" ] || { echo "DISCOVER not executable: $DISCOVER" >&2; exit 2; }
+MANIFEST_SCRIPT=${MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
+[ -f "$MANIFEST_SCRIPT" ] || { echo "MANIFEST_SCRIPT not a file: $MANIFEST_SCRIPT" >&2; exit 2; }
 [ -n "$MODULE" ] || { echo "SoftHSM2 not found (set MODULE)" >&2; exit 2; }
 lock_held_by_ancestor || {
     echo "refusing: no ancestor holds $LOCK (wrap in flock; see header)" >&2; exit 2
@@ -329,10 +329,10 @@ echo "=== private softhsm token ==="
 softhsm_private_conf "$WORK/softhsm2.conf" "$WORK/tokens"
 softhsm2-util --init-token --free --label v070bench --so-pin 1234 --pin 1234 >/dev/null
 
-echo "=== discover ==="
-"$DISCOVER" --module "$MODULE" -o "$WORK/manifest-soft.json" >/dev/null
-"$DISCOVER" --module "$WORK/nullA.so" -o "$WORK/manifest-nullA.json" >/dev/null
-"$DISCOVER" --module "$WORK/nullB.so" -o "$WORK/manifest-nullB.json" >/dev/null
+echo "=== manifest ==="
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/manifest-soft.json" >/dev/null
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK/nullA.so" -o "$WORK/manifest-nullA.json" >/dev/null
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK/nullB.so" -o "$WORK/manifest-nullB.json" >/dev/null
 
 echo "=== machine ==="
 KERNEL=$(uname -r)

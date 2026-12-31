@@ -1,15 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 # Shared base image for the Docker rows of the Phase 4 environment matrix
-# (verify-docker.sh, verify-shared-layer.sh). Host-built (dynamic)
-# p11scope-discover and the harness binary need at most GLIBC_2.34 (measured
+# (verify-docker.sh, verify-shared-layer.sh). The host-built (dynamic)
+# observer and the harness binary need at most GLIBC_2.34 (measured
 # with objdump -T on the host build) and Ubuntu 24.04 supplies 2.39, so they
 # can be bind-mounted straight in and run unmodified. The build host is now
 # Ubuntu 26.04 (glibc 2.43); the floor that matters is the binary's own
-# requirement, not the host's glibc, so the bind-mount design still holds
-# -- no cross-container build step needed here (contrast
-# scripts/verify-discover-containers.sh, which targets a *different* glibc
-# and musl on purpose).
+# requirement, not the host's glibc, so the bind-mount design still holds.
 # Exact linux/amd64 manifest selected by the retained ubuntu:noble-20260810
 # index.
 FROM ubuntu:noble-20260810@sha256:1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316

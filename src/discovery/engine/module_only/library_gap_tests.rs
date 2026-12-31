@@ -648,3 +648,27 @@ fn a_late_file_listed_with_a_double_slash_loses_its_gap() {
     assert_eq!(gaps(&engine), (0, 0));
     assert_eq!(engine.unhooked_staged_files(), Vec::<PathBuf>::new());
 }
+
+/// A refused pin budget is one row, not one row each pass.
+#[test]
+fn a_refused_pin_budget_is_named_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let members = dir.path().join("members");
+    std::fs::create_dir(&members).unwrap();
+    let many: Vec<PathBuf> = (0..600)
+        .map(|index| dir.path().join(format!("missing-{index}.so")))
+        .collect();
+    let mut engine = Engine::empty();
+    engine.inputs.scope = crate::scope::cgroup(&members).expect("open scope directory");
+    engine.inputs.set_staged_requested(&many);
+    tick_once(&mut engine);
+    tick_once(&mut engine);
+    let rows: Vec<&Skipped> = engine
+        .publish
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.subject == "staged files")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+}

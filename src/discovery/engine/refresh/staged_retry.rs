@@ -83,7 +83,7 @@ impl Engine {
                     reason: format!("staged files unavailable: {}", error.problems().join("; ")),
                 };
                 attribution::note(&skip);
-                self.publish.append_skip(skip);
+                self.publish.file_exact_skip(skip);
                 return Ok(false);
             }
         };

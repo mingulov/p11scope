@@ -19,7 +19,6 @@ use p11scope_ebpf_common::{MemberFileKey, MemberStop};
 use scopekit_identity::Stamp;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::MetadataExt as _;
 
 use self::row_opening::*;
 

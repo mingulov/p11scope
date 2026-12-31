@@ -25,7 +25,6 @@ use scopekit_identity::{KernelExeId, Stamp, StatFileId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 mod dependency_walk;

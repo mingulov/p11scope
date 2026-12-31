@@ -5,7 +5,6 @@
 use super::*;
 use crate::discovery::identity::PrearmPinnedInput;
 use crate::discovery::identity::kernel_key::{FileId, OpenedAs, are_apart, ask, can_ask};
-use scopekit_identity::Stamp;
 use scopekit_identity::file::probe::fd_is_on_overlayfs;
 
 impl Engine {

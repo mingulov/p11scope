@@ -36,7 +36,6 @@ use scopekit_identity::Stamp;
 use scopekit_identity::file::change::Pin;
 use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::guard::GuardOutcome;
-use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::MapFilesRefusal;
 use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{

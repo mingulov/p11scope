@@ -38,7 +38,7 @@ use scopekit_identity::file::OpenedFile;
 use scopekit_identity::file::Sameness;
 use scopekit_identity::file::allowlist::{OVERLAYFS_SUPER_MAGIC, TMPFS_SUPER_MAGIC};
 use scopekit_identity::file::change::{
-    CHANGED_AT_EVERY_READ, Pin, pin_from_metadata, pin_of, read_steady,
+    CHANGED_AT_EVERY_READ, Pin, pin_of, read_steady,
 };
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::{MapFilesRefusal, map_files_identity};

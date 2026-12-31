@@ -131,7 +131,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carry.so");
     std::fs::write(&path, b"fake library bytes").unwrap();
-    let metadata = std::fs::metadata(&path).unwrap();
+    let reading = scopekit_identity::file::reading::read_path(&path).unwrap();
     let key = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: 1,
@@ -139,7 +139,7 @@ fn preopen_facts_carry_across_take_install_with_exact_bytes() {
         },
         Device { major: 8, minor: 1 },
         3,
-        &metadata,
+        &reading,
     );
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -581,7 +581,8 @@ fn preopen_call_site_deleted_join_skips_consult() {
     // view is the observer itself), the scripted maps identity,
     // and the replaced path's live pin.
     let ns_meta = std::fs::metadata("/proc/self/ns/mnt").expect("stat observer mount ns");
-    let target = std::fs::metadata(&fixture.path).expect("stat the replaced path");
+    let target = scopekit_identity::file::reading::read_path(&fixture.path)
+        .expect("stat the replaced path");
     let seed_key = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: ns_meta.dev(),
@@ -674,7 +675,8 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
     // view is the observer itself), the scripted maps identity,
     // and the replaced path's live pin.
     let ns_meta = std::fs::metadata("/proc/self/ns/mnt").expect("stat observer mount ns");
-    let target = std::fs::metadata(&fixture.path).expect("stat the replaced path");
+    let target = scopekit_identity::file::reading::read_path(&fixture.path)
+        .expect("stat the replaced path");
     let seed_key = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: ns_meta.dev(),
@@ -878,7 +880,7 @@ fn preopen_facts_for_a_new_birth_under_one_stamp_miss() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reused.so");
     std::fs::write(&path, b"fake library bytes").unwrap();
-    let metadata = std::fs::metadata(&path).unwrap();
+    let reading = scopekit_identity::file::reading::read_path(&path).unwrap();
     let old = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: 1,
@@ -886,11 +888,11 @@ fn preopen_facts_for_a_new_birth_under_one_stamp_miss() {
         },
         Device { major: 8, minor: 1 },
         9,
-        &metadata,
+        &reading,
     );
     let other = scopekit_identity::Stamp::joined(
-        metadata.dev(),
-        scopekit_identity::file::change::pin_from_metadata(&metadata),
+        reading.identity().dev.word(),
+        reading.pin(),
         Some(UNIX_EPOCH + Duration::from_secs(9_999_999_999)),
     );
     let new = PreopenFileKey {

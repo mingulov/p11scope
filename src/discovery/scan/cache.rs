@@ -4,7 +4,7 @@
 
 use super::*;
 use p11scope_file_functions::INTERFACE_GETTER_NAMES;
-use {scopekit_elf::ProofMeter, scopekit_procfs::metered};
+use scopekit_elf::ProofMeter;
 
 mod expiry;
 mod preopen;

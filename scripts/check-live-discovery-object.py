@@ -1804,8 +1804,10 @@ def reservation_loss_contract(disassembly):
             unaccounted = reachable(graph, [failure], {lookup})
             if target in unaccounted or any(not graph[pc] for pc in unaccounted):
                 return False
-    return len(reservation_functions) == 3 and {
+    return len(reservation_functions) == 4 and {
         next((name for name in reservation_functions if name.endswith("emit_export")), None),
+        next((name for name in reservation_functions
+              if name.endswith("emit_interface_list_size")), None),
         next((name for name in reservation_functions if name.endswith("emit_lifecycle")), None),
         "dl_debug_state",
     } == reservation_functions
@@ -2330,8 +2332,10 @@ def object_counter_uses(disassembly):
 
 def counter_ownership_contract(uses):
     allowed = {
-        0: ("emit_export", "emit_lifecycle", "dl_debug_state"),
+        0: ("emit_export", "emit_interface_list_size", "emit_lifecycle",
+            "dl_debug_state"),
         1: (
+            "emit_interface_list_size",
             "function_list_entry",
             "function_list_return",
             "interface_list_entry",
@@ -2413,7 +2417,7 @@ def structure_contract(facts):
         (facts["cmpxchg_count"] == 3, "cmpxchg_64 inventory differs"),
         (facts["signal_count"] == 3, "signal helper inventory differs"),
         (facts["pause_order"], "CAS/timestamp/signal/result/submit order differs"),
-        (len(facts["initializer_regions"]) == 3, "initializer copy inventory differs"),
+        (len(facts["initializer_regions"]) == 4, "initializer copy inventory differs"),
     ]
     checks.extend(
         (region["offsets"] == list(range(0, 920, 8)), "initializer offsets differ")
@@ -2489,6 +2493,8 @@ def _initializer_disassembly(loader_tail="", null_to_failure=False):
     return "\n".join(
         [
             _initializer_block("fixture_emit_export", null_to_failure=null_to_failure),
+            _initializer_block("fixture_emit_interface_list_size",
+                               null_to_failure=null_to_failure),
             _initializer_block("fixture_emit_lifecycle", null_to_failure=null_to_failure),
             _initializer_block("dl_debug_state", loader_tail, null_to_failure),
         ]
@@ -2615,7 +2621,8 @@ def _owned_disassembly(indexed_gap=None, metadata_spill=()):
         if name.startswith("p11_owner_"):
             parts.append(assemble(name, ["exit"], starts[name]))
     parts.append(assemble("classify_direct_interface", call("fixture_emit_export") + ["exit"], 6000))
-    for index, name in enumerate(("fixture_emit_export", "fixture_emit_lifecycle", "dl_debug_state")):
+    for index, name in enumerate(("fixture_emit_export", "fixture_emit_interface_list_size",
+                                  "fixture_emit_lifecycle", "dl_debug_state")):
         tail = ["r1 = 0x44", "r2 = 0x5c", "r4 = 0x68", "r8 = 0x0",
                 "if r8 > 0x67 goto @first_done", "r7 = r7", "r8 <<= 0x3",
                 "r9 = *(u64 *)(r10 - 0x8)", "r9 += r8",
@@ -3342,7 +3349,7 @@ def _reject(action, label):
 def _initializer_polarity_self_test():
     for null_to_failure in (False, True):
         good = _initializer_disassembly(null_to_failure=null_to_failure)
-        if len(initializer_regions(good)) != 3 or not reservation_loss_contract(good):
+        if len(initializer_regions(good)) != 4 or not reservation_loss_contract(good):
             raise AssertionError(f"valid initializer polarity rejected: {null_to_failure}")
         branch = "if r6 == 0x0 goto +0x77" if null_to_failure else "if r6 != 0x0 goto +0xa"
         wrong = "if r6 == 0x0 goto +0x1" if null_to_failure else "if r6 != 0x0 goto +0xb"
@@ -3502,7 +3509,7 @@ def _tail_trusted_facts_miss_self_test():
 
 def self_test():
     initializer = _initializer_disassembly()
-    if len(initializer_regions(initializer)) != 3:
+    if len(initializer_regions(initializer)) != 4:
         raise AssertionError("valid initializer disassembly fixture was rejected")
     if not reservation_loss_contract(initializer):
         raise AssertionError("valid reservation-loss disassembly fixture was rejected")

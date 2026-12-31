@@ -19,17 +19,6 @@ from cli_cells_cases import CliCellsCases  # noqa: E402
 
 class WitnessCliScriptTests(CliCellsCases, unittest.TestCase):
     SOURCE = "tests/prearm_witness_cli.rs"
-    EXPECTED_CELLS = [
-        "privileged_profile_pid_prearm_clean_exact_counts",
-        "privileged_profile_cgroup_prearm_clean_exact_counts",
-        "privileged_profile_system_prearm_clean_exact_counts",
-        "privileged_profile_system_learned_provider_second_round_catches_oneshots",
-        "privileged_profile_metrics_system_prearm_clean_exact_counts",
-        "privileged_profile_pid_prearm_twin_exact_window",
-        "privileged_trace_system_prearm_clean_exact_counts",
-        "privileged_trace_system_prearm_shared_provider_honest_accounting",
-        "privileged_profile_system_learned_provider_private_mount_is_learned_and_counted",
-    ]
     NAME = "witness"
     TESTBIN = "prearm_witness_cli"
     TEST_HOOK = "WITNESS_CLI_VNG_TEST"

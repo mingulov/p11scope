@@ -19,13 +19,8 @@ from cli_cells_cases import CliCellsCases  # noqa: E402
 
 class ModuleOnlyCliScriptTests(CliCellsCases, unittest.TestCase):
     SOURCE = "tests/module_only_cli.rs"
-    EXPECTED_CELLS = [
-        "privileged_profile_pid_module_only_exact_counts",
-        "privileged_profile_pid_module_only_target_exit_ends_capture",
-        "privileged_profile_system_module_only_exact_counts",
-        "privileged_profile_system_module_only_unlisted_zero_records",
-        "privileged_run_module_only_exact_counts",
-    ]
+    # The CI job installs no Kryoptic, so its runner leaves those cells out.
+    NOT_RUN = "_kryoptic_"
     NAME = "module-only"
     TESTBIN = "module_only_cli"
     TEST_HOOK = "MODULE_ONLY_CLI_VNG_TEST"

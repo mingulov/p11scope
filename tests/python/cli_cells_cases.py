@@ -119,9 +119,16 @@ def integration_cells(text, source):
 
 class CliCellsCases:
     """The suite sets NAME (module-only or witness), SOURCE (the Rust test
-    file), EXPECTED_CELLS, TEST_HOOK, CACHE_ENV, TESTBIN, SCRATCH_MODE and
-    DROP_TARGET and
-    INTERMITTENT."""
+    file), TEST_HOOK, CACHE_ENV, TESTBIN, SCRATCH_MODE, DROP_TARGET and
+    INTERMITTENT. The cells are the curated entries of SOURCE, without those
+    that hold a NOT_RUN part in their name."""
+
+    NOT_RUN = None
+
+    @property
+    def EXPECTED_CELLS(self):
+        curated = integration_cells(CURATION.read_text(encoding="utf-8"), self.SOURCE)
+        return [cell for cell in curated if not (self.NOT_RUN and self.NOT_RUN in cell)]
 
     def setUp(self):
         self.runner = ROOT / f"scripts/ci/run-{self.NAME}-cli.sh"
@@ -196,9 +203,10 @@ class CliCellsCases:
         listed = subprocess.run([str(self.runner), "--list-cells"],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertEqual(listed.stdout.split(), self.EXPECTED_CELLS)
-        curated = integration_cells(CURATION.read_text(encoding="utf-8"), self.SOURCE)
-        self.assertEqual(curated, self.EXPECTED_CELLS,
+        cells = self.EXPECTED_CELLS
+        self.assertTrue(cells, "no curated cells")
+        self.assertEqual(len(cells), len(set(cells)), "a cell is curated twice")
+        self.assertEqual(listed.stdout.split(), cells,
                          "the executed set must equal the curated INTEGRATION_TESTS entries")
 
     def test_runner_runs_each_cell_alone_with_a_private_tmpdir(self):

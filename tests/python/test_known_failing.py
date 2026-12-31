@@ -6724,6 +6724,7 @@ LEDGER_READER_FILES = {
     "tests/python/test_known_failing.py": ("kf-result-identity", "kf-hygiene",
                                            "kf-live-driver-assertions",
                                            "kf-live-browser-row"),
+    "tests/python/test_module_only_cli_vng.py": ("module-only-known-cells",),
     "tests/python/test_privileged_tests_workflow.py": ("mirror-kind-host",
                                                        "mirror-kind-repo",
                                                        "mirror-runner-switch",
@@ -6888,6 +6889,12 @@ ROW_IDENTITY_SITES = (
      "symbol": "_ledger_row_signature", "kind": "agnostic",
      "guard": 'matches = [row["signature"] for row in ledger["rows"]',
      "reason": "matches on the test id and returns the signature; never reads "
+               "path or driver, so identity changes cannot alter its result",
+     "mutants": (), "mirror_mutants": ()},
+    {"id": "module-only-known-cells", "file": "tests/python/test_module_only_cli_vng.py",
+     "symbol": "ModuleOnlyCliScriptTests.known_failing", "kind": "agnostic",
+     "guard": 'if row["runner"] == "cell:scripts/ci/run-module-only-cli.sh"]',
+     "reason": "matches on the runner and returns the cell names; never reads "
                "path or driver, so identity changes cannot alter its result",
      "mutants": (), "mirror_mutants": ()},
     {"id": "kf-result-identity", "file": "tests/python/test_known_failing.py",

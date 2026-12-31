@@ -13,8 +13,8 @@ use super::*;
 /// fresh this pass and its carried cursor stays as it was, never worse
 /// than no cursor. Every syscall is admitted first: the inode
 /// classification (`fstatfs`, and on tmpfs the fdinfo and mount-table
-/// reads in bounded chunks) and one `fstat` that yields both the pin and
-/// the held fd's device. A pin read here that races the facts read
+/// reads in bounded chunks) and one owner reading that yields the stamp.
+/// A pin read here that races the facts read
 /// simply misses next pass (a changed file is re-read, never trusted
 /// stale).
 pub(in crate::discovery::scan) fn cursor_file_key_for(
@@ -31,11 +31,15 @@ pub(in crate::discovery::scan) fn cursor_file_key_for(
     if !unique {
         return None;
     }
-    let stat = metered::fstat(std::os::fd::AsRawFd::as_raw_fd(file), &mut || {
-        budget.admit_resume_syscall()
-    })?
-    .ok()?;
-    Some(InspectedFileKey::of_stat(&stat, key.device, key.inode))
+    if !budget.admit_resume_syscall() {
+        return None;
+    }
+    let reading = scopekit_identity::file::reading::read_open_file(file).ok()?;
+    Some(InspectedFileKey::of_reading(
+        &reading,
+        key.device,
+        key.inode,
+    ))
 }
 
 /// One module's decode-cursor write waiting on the bracket: the scan

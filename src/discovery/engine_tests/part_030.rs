@@ -801,7 +801,8 @@ fn preopen_key_separates_mount_namespaces() {
     let dir = tempfile::tempdir().expect("key dir");
     let file = dir.path().join("lib.so");
     std::fs::write(&file, b"fake library bytes").expect("write fake library");
-    let metadata = std::fs::metadata(&file).expect("stat fake library");
+    let reading =
+        scopekit_identity::file::reading::read_path(&file).expect("stat fake library");
     let device = Device { major: 8, minor: 1 };
     let left = PreopenFileKey::for_target(
         MountNamespaceId {
@@ -810,7 +811,7 @@ fn preopen_key_separates_mount_namespaces() {
         },
         device,
         3,
-        &metadata,
+        &reading,
     );
     let right = PreopenFileKey::for_target(
         MountNamespaceId {
@@ -819,7 +820,7 @@ fn preopen_key_separates_mount_namespaces() {
         },
         device,
         3,
-        &metadata,
+        &reading,
     );
     assert_ne!(left, right, "different namespaces bind different keys");
     let again = PreopenFileKey::for_target(
@@ -829,7 +830,7 @@ fn preopen_key_separates_mount_namespaces() {
         },
         device,
         3,
-        &metadata,
+        &reading,
     );
     assert_eq!(left, again, "same namespace and file bind one key");
 }

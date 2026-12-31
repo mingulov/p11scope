@@ -224,7 +224,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ttl.so");
     std::fs::write(&path, b"fake library bytes").unwrap();
-    let metadata = std::fs::metadata(&path).unwrap();
+    let reading = scopekit_identity::file::reading::read_path(&path).unwrap();
     let key = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: 1,
@@ -232,7 +232,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         },
         Device { major: 8, minor: 1 },
         3,
-        &metadata,
+        &reading,
     );
     let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let mut budget = CaptureWorkBudget::default();
@@ -269,7 +269,7 @@ fn preopen_should_store_pins_key_proven_and_clock() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("store.so");
     std::fs::write(&path, b"fake library bytes").unwrap();
-    let metadata = std::fs::metadata(&path).unwrap();
+    let reading = scopekit_identity::file::reading::read_path(&path).unwrap();
     let key = PreopenFileKey::for_target(
         crate::process::MountNamespaceId {
             device: 1,
@@ -277,7 +277,7 @@ fn preopen_should_store_pins_key_proven_and_clock() {
         },
         Device { major: 8, minor: 1 },
         3,
-        &metadata,
+        &reading,
     );
     assert_eq!(
         preopen_should_store(Some(key), GuardOutcome::Proven, Some(1000)),

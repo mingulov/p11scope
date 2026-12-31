@@ -19,13 +19,12 @@ impl FileSnapshot {
     }
 
     pub(super) fn read(file: &std::fs::File) -> std::result::Result<Self, String> {
-        let metadata = file
-            .metadata()
+        let reading = scopekit_identity::file::reading::read_open_file(file)
             .map_err(|error| format!("cannot stat retained executable: {error}"))?;
-        if !metadata.file_type().is_file() {
+        if reading.kind() != scopekit_identity::file::reading::FileKind::Regular {
             return Err("retained executable is not a regular file".into());
         }
-        Ok(Self(scopekit_identity::Stamp::of(&metadata)))
+        Ok(Self(reading.stamp()))
     }
 }
 

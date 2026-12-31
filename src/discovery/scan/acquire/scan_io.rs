@@ -367,10 +367,8 @@ impl ScanIo for ProcScanIo {
         }
         view.with_filesystem(budget, |filesystem, budget| {
             Ok(filesystem
-                .mapped_file_metadata(start, end, budget)
-                .map(|metadata| {
-                    scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
-                }))
+                .mapped_file_reading(start, end, budget)
+                .map(|reading| reading.identity()))
         })
     }
 
@@ -399,10 +397,8 @@ impl ScanIo for ProcScanIo {
                 .iter()
                 .map(|&(start, end)| {
                     filesystem
-                        .mapped_file_metadata(start, end, budget)
-                        .map(|metadata| {
-                            scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
-                        })
+                        .mapped_file_reading(start, end, budget)
+                        .map(|reading| reading.identity())
                 })
                 .collect())
         })
@@ -414,7 +410,6 @@ impl ScanIo for ProcScanIo {
         ranges: &[(u64, u64)],
         budget: &mut CaptureWorkBudget,
     ) -> Vec<Option<RangeFile>> {
-        use std::os::unix::fs::MetadataExt as _;
         let unknown = vec![None; ranges.len()];
         if self.cold_member_for(view.pid()).is_some() {
             return unknown;
@@ -423,11 +418,11 @@ impl ScanIo for ProcScanIo {
             Ok(ranges
                 .iter()
                 .map(|&(start, end)| {
-                    let file = filesystem.mapped_file_metadata(start, end, budget).ok()?;
+                    let reading = filesystem.mapped_file_reading(start, end, budget).ok()?;
                     Some((
-                        scopekit_identity::file::keys::StatFileId::from_metadata(&file),
-                        scopekit_identity::file::change::pin_from_metadata(&file),
-                        file.dev(),
+                        reading.identity(),
+                        reading.pin(),
+                        reading.identity().dev.word(),
                     ))
                 })
                 .collect())

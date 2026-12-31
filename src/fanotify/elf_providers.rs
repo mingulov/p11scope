@@ -11,12 +11,9 @@ use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 pub(crate) fn file_identity(
     file: &std::fs::File,
 ) -> Result<scopekit_identity::file::keys::StatFileId, String> {
-    let meta = file
-        .metadata()
+    let reading = scopekit_identity::file::reading::read_open_file(file)
         .map_err(|error| format!("metadata failed: {error}"))?;
-    Ok(scopekit_identity::file::keys::StatFileId::from_metadata(
-        &meta,
-    ))
+    Ok(reading.identity())
 }
 
 /// Check-once generation key: the stamp of a held fd. An in-place rewrite is
@@ -24,12 +21,11 @@ pub(crate) fn file_identity(
 /// negative forever.
 pub(crate) type FileGeneration = Stamp;
 
-/// The generation of a held fd, from one `fstat`.
+/// The generation of a held fd, from one owner reading.
 pub(crate) fn file_generation(file: &std::fs::File) -> Result<FileGeneration, String> {
-    let meta = file
-        .metadata()
+    let reading = scopekit_identity::file::reading::read_open_file(file)
         .map_err(|error| format!("metadata failed: {error}"))?;
-    Ok(Stamp::of(&meta))
+    Ok(reading.stamp())
 }
 
 /// The one provider test, over held bytes only: ELF magic, then the shared

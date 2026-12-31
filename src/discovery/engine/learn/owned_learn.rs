@@ -504,10 +504,10 @@ impl Engine {
         if self.learn.fail_learned_stage_stat_for_test {
             return LearnedStageOutcome::StatFailed;
         }
-        let Ok(meta) = held.metadata() else {
+        let Ok(reading) = scopekit_identity::file::reading::read_open_file(&held) else {
             return LearnedStageOutcome::StatFailed;
         };
-        let stamp = scopekit_identity::Stamp::of(&meta);
+        let stamp = reading.stamp();
         if self.learned_is_known(OpenedAs { stamp, kernel }) {
             // Terminal through another path (or an earlier proof
             // this apply): remember the exact key so later

@@ -230,10 +230,10 @@ struct WalkProof {
 }
 
 fn state_of(file: &File) -> std::io::Result<FileState> {
-    let meta = file.metadata()?;
+    let reading = scopekit_identity::file::reading::read_open_file(file)?;
     Ok(FileState {
-        stamp: Stamp::of(&meta),
-        mtime: (meta.mtime(), meta.mtime_nsec()),
+        stamp: reading.stamp(),
+        mtime: reading.mtime(),
     })
 }
 
@@ -339,8 +339,8 @@ impl ExtensiveState {
     /// Files of two btrfs subvolumes can share a pair, and a record of it does
     /// not say which of them ran: from the second file on it is `None` for both.
     pub(crate) fn kernel_id(&mut self, file: &File) -> Option<KernelExeId> {
-        let meta = file.metadata().ok()?;
-        let stamp = Stamp::of(&meta);
+        let reading = scopekit_identity::file::reading::read_open_file(file).ok()?;
+        let stamp = reading.stamp();
         let id = match self.kernel_ids.get(&stamp) {
             Some(known) => *known,
             None => {
@@ -351,8 +351,7 @@ impl ExtensiveState {
                 id
             }
         };
-        self.only_file_of(id, StatFileId::from_metadata(&meta))
-            .then_some(id)
+        self.only_file_of(id, reading.identity()).then_some(id)
     }
 
     /// Whether `file` is the only one seen with these kernel numbers. A full

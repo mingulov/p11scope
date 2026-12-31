@@ -286,9 +286,11 @@ pub(crate) fn start_with<B: WitnessBackend>(
         // the recorded state — unless the lower's ctime falls in the
         // same timestamp tick (the granularity limit the known
         // limitations name).
-        let pre = Stamp::of(&std::fs::metadata(path).map_err(|_| {
-            Unavailable::Calibration(format!("witness cannot stat {}", path.display()))
-        })?);
+        let pre = scopekit_identity::file::reading::read_path(path)
+            .map_err(|_| {
+                Unavailable::Calibration(format!("witness cannot stat {}", path.display()))
+            })?
+            .stamp();
         // Never opens a device or a FIFO that stands at the path.
         let file = scopekit_heldfile::open_regular(path).map_err(|error| match &error {
             HeldError::Open(refusal) if refusal.kind() == OpenKind::NotRegular => {
@@ -298,13 +300,12 @@ pub(crate) fn start_with<B: WitnessBackend>(
         })?;
         #[cfg(test)]
         open_race_test::fired(path);
-        let meta = file
-            .metadata()
-            .map_err(|_| Unavailable::Calibration("witness fstat failed".into()))?;
         // The open-time stamp condition 4 joins against the pre-arm pin's
         // held baseline: recorded here, and required to equal the
         // pre-open stamp, so a copy-up inside the open window refuses.
-        let stamp = Stamp::of(&meta);
+        let stamp = scopekit_identity::file::reading::read_open_file(&file)
+            .map_err(|_| Unavailable::Calibration("witness fstat failed".into()))?
+            .stamp();
         if stamp != pre {
             return Err(Unavailable::Calibration(
                 "witness file changed while opening".into(),

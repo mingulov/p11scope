@@ -824,7 +824,9 @@
         };
         let dir = tempfile::tempdir().unwrap();
         let (mut staged, path, file) = staged_real_pin(&dir, "provider.so", key);
-        let kernel_file = StatFileId::from_metadata(&file.metadata().unwrap());
+        let kernel_file = scopekit_identity::file::reading::read_open_file(&file)
+            .unwrap()
+            .identity();
         const EXT4: u64 = 0xef53;
         const FUSE: u64 = 0x6573_5546;
         const NINE_P: u64 = 0x0102_1997;
@@ -850,7 +852,9 @@
         assert_eq!(entry.raw, raw);
         assert_eq!(entry.ask(), Ok(FileAnswer::Reading));
         assert!(targets.held_entry(&raw, None).is_none());
-        let other = StatFileId::from_metadata(&dir.path().metadata().unwrap());
+        let other = scopekit_identity::file::reading::read_path(dir.path())
+            .unwrap()
+            .identity();
         assert!(targets.held_entry(&raw, Some(other)).is_none());
         // Where a number can mean another file, the file is opened and read.
         let answers = |target: &RetainedInventoryTarget| {

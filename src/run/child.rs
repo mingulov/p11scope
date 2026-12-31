@@ -341,9 +341,11 @@ impl OwnedChild {
         if !self.pin.still_the_same() || !prepared.unchanged()? {
             return Ok(false);
         }
-        let metadata = std::fs::metadata(format!("/proc/{}/exe", self.pid))?;
+        let reading = scopekit_identity::file::reading::read_path(
+            format!("/proc/{}/exe", self.pid).as_ref(),
+        )?;
         // The program may have started another one in its place since then.
-        Ok(Stamp::of(&metadata) == prepared.identity && self.runs_the_confirmed_program()?)
+        Ok(reading.stamp() == prepared.identity && self.runs_the_confirmed_program()?)
     }
 
     pub(crate) fn wait_for(

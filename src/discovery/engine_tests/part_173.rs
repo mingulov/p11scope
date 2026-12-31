@@ -171,10 +171,10 @@ fn a_rewrite_that_file_learning_sees_first_is_counted_again_too() {
     for _ in 0..3 {
         append_to(&library);
         let file = std::fs::File::open(&library).unwrap();
-        let facts = file.metadata().unwrap();
+        let facts = scopekit_identity::file::reading::read_open_file(&file).unwrap();
         engine.stage_learned_candidate(crate::fanotify::LearnedCandidate {
             file,
-            stamp: scopekit_identity::Stamp::of(&facts),
+            stamp: facts.stamp(),
             display_path: library.to_string_lossy().into_owned(),
             kernel: None,
             loader_exe: None,

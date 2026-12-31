@@ -130,8 +130,9 @@ fn questions_about(
     let start_time = scopekit_procfs::stat::read_stat_path(format!("/proc/{pid}/stat"))
         .and_then(|stat| scopekit_procfs::stat::start_time_from_stat(&stat))
         .map_err(|_| WitnessStage::TargetExited)?;
-    let metadata = file.metadata().map_err(|_| WitnessStage::FdClone)?;
-    let file = Stamp::of(&metadata);
+    let file = scopekit_identity::file::reading::read_open_file(file)
+        .map_err(|_| WitnessStage::FdClone)?
+        .stamp();
     let question = |&range| Question {
         pid,
         start_time,

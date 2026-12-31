@@ -63,8 +63,10 @@ impl Engine {
         let before = candidate.opened_as();
         // Read before the path is opened. If the pin has the same times, the
         // path still led to this file then.
-        if let Ok(meta) = candidate.file.metadata() {
-            candidate.stamp = Stamp::of(&meta);
+        if let Ok(reading) =
+            scopekit_identity::file::reading::read_open_file(&candidate.file)
+        {
+            candidate.stamp = reading.stamp();
         }
         if candidate.kernel.is_none() {
             let on_overlay = || fd_is_on_overlayfs(&candidate.file);
@@ -82,7 +84,9 @@ impl Engine {
         if !are_apart(kernel, candidate.kernel) {
             return Some(candidate);
         }
-        let stamp = Stamp::of(&file.metadata().ok()?);
+        let stamp = scopekit_identity::file::reading::read_open_file(&file)
+            .ok()?
+            .stamp();
         if let Some((file, below)) = self.member_stops.hold_for_file_below(&before) {
             self.note_learned_settled(before);
             let candidate = crate::fanotify::LearnedCandidate {
@@ -193,14 +197,9 @@ impl Engine {
     pub(in crate::discovery::engine) fn learned_held_file_gone(
         candidate: &crate::fanotify::LearnedCandidate,
     ) -> bool {
-        let gone = candidate
-            .file
-            .metadata()
-            .map(|meta| {
-                use std::os::unix::fs::MetadataExt as _;
-                meta.nlink() == 0
-                    || scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
-                        != candidate.stamp.numbers()
+        let gone = scopekit_identity::file::reading::read_open_file(&candidate.file)
+            .map(|reading| {
+                reading.links() == 0 || reading.identity() != candidate.stamp.numbers()
             })
             .unwrap_or(true);
         gone || Self::learned_held_dentry_unlinked(candidate)
@@ -228,11 +227,8 @@ impl Engine {
             return false;
         };
         let stripped = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(stripped));
-        std::fs::metadata(&stripped)
-            .map(|meta| {
-                scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
-                    != candidate.stamp.numbers()
-            })
+        scopekit_identity::file::reading::read_path(&stripped)
+            .map(|reading| reading.identity() != candidate.stamp.numbers())
             .unwrap_or(true)
     }
 

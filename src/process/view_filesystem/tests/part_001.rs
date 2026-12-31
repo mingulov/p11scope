@@ -682,9 +682,9 @@
                 })
                 .expect("the member maps its program");
             let mut probe_work = CaptureWorkBudget::default();
-            match proof.mapped_file_metadata(start, end, &mut probe_work) {
+            match proof.mapped_file_reading(start, end, &mut probe_work) {
                 Ok(mapped) => assert_eq!(
-                    (mapped.dev(), mapped.ino()),
+                    mapped.identity().bare_numbers(),
                     (expected.dev(), expected.ino())
                 ),
                 Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}

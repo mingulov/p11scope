@@ -30,7 +30,7 @@ pub(super) const NOT_THE_MAPPED_FILE: &str = "the opened member file is no longe
 /// to be asked to accept it.
 pub(super) struct RowFile {
     pub(super) file: std::fs::File,
-    pub(super) meta: std::fs::Metadata,
+    pub(super) reading: scopekit_identity::file::reading::FileReading,
     pub(super) kernel: Option<KernelFile>,
     /// Opened in the layer below the overlay that the row is on.
     pub(super) is_below: bool,
@@ -39,7 +39,7 @@ pub(super) struct RowFile {
 impl RowFile {
     pub(super) fn opened_as(&self) -> OpenedAs {
         OpenedAs {
-            stamp: Stamp::of(&self.meta),
+            stamp: self.reading.stamp(),
             kernel: self.kernel,
         }
     }
@@ -204,9 +204,9 @@ pub(super) fn open_exec_row(
 ) -> Result<RowFile, String> {
     #[cfg(test)]
     if let Some(injected) = super::super::tests::member_stop_charge::injected_open(row.key) {
-        return injected.map(|(file, meta)| RowFile {
+        return injected.map(|(file, reading)| RowFile {
             file,
-            meta,
+            reading,
             kernel: None,
             is_below: false,
         });
@@ -254,10 +254,10 @@ pub(super) fn file_below(
     layers.into_iter().find_map(|layer| {
         let file = scopekit_heldfile::open::open_object(&layer).ok()?;
         let kernel = kernel_file_within(&file, deadline).filter(|file| file.key() == key)?;
-        let meta = file.metadata().ok()?;
+        let reading = scopekit_identity::file::reading::read_open_file(&file).ok()?;
         Some(RowFile {
             file,
-            meta,
+            reading,
             kernel: Some(kernel),
             is_below: true,
         })
@@ -304,10 +304,9 @@ pub(super) fn opened_row_file(
     ask: &mut dyn FnMut(&std::fs::File) -> Option<KernelFile>,
 ) -> Result<RowFile, String> {
     let mut kernel = None;
-    let meta = file
-        .metadata()
+    let reading = scopekit_identity::file::reading::read_open_file(&file)
         .map_err(|error| format!("member file metadata: {error}"))?;
-    let ino = meta.ino();
+    let ino = reading.identity().ino;
     let accepted = if row.stopping {
         // By path, the file maps printed: the stopped one only when
         // that is the kernel row's inode too.
@@ -326,7 +325,7 @@ pub(super) fn opened_row_file(
     if accepted {
         Ok(RowFile {
             file,
-            meta,
+            reading,
             kernel,
             is_below: false,
         })

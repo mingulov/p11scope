@@ -25,7 +25,6 @@ use crate::{
 use object::elf;
 use scopekit_heldfile::loop_read_capped_at;
 use scopekit_identity::Stamp;
-use std::os::unix::fs::MetadataExt as _;
 
 // The walks live in `ranged_walk`; the re-export keeps every
 // caller's `crate::ranged::` path working. (The defined-side
@@ -314,19 +313,18 @@ pub(crate) struct RangedPin {
 
 impl RangedPin {
     pub(crate) fn open(file: &std::fs::File) -> Result<Self, String> {
-        let metadata = file
-            .metadata()
+        let reading = scopekit_identity::file::reading::read_open_file(file)
             .map_err(|error| format!("metadata failed: {error}"))?;
-        if !metadata.file_type().is_file() {
+        if reading.kind() != scopekit_identity::file::reading::FileKind::Regular {
             return Err("not a regular file".into());
         }
-        Ok(RangedPin::of(&metadata))
+        Ok(RangedPin::of(&reading))
     }
 
-    fn of(metadata: &std::fs::Metadata) -> Self {
+    fn of(reading: &scopekit_identity::file::reading::FileReading) -> Self {
         RangedPin {
-            stamp: Stamp::of(metadata),
-            mtime: (metadata.mtime(), metadata.mtime_nsec()),
+            stamp: reading.stamp(),
+            mtime: reading.mtime(),
         }
     }
 
@@ -334,8 +332,7 @@ impl RangedPin {
     /// torn by name, else the current length (the fetch's corruption
     /// checks run only under a matching pin).
     pub(crate) fn check(&self, file: &std::fs::File) -> Result<u64, String> {
-        let after = file
-            .metadata()
+        let after = scopekit_identity::file::reading::read_open_file(file)
             .map_err(|error| format!("metadata failed: {error}"))?;
         if RangedPin::of(&after) != *self {
             return Err("file changed during read; scattered proof unproven".into());

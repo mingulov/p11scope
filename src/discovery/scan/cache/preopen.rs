@@ -24,38 +24,37 @@ pub(crate) struct InspectedFileKey {
 }
 
 impl InspectedFileKey {
-    /// The key for one held fd from a single `fstat` of it.
-    pub(crate) fn of_stat(stat: &libc::stat, device: Device, inode: u64) -> Self {
+    /// The key for one held fd from a single owner reading of it.
+    pub(crate) fn of_reading(
+        reading: &scopekit_identity::file::reading::FileReading,
+        device: Device,
+        inode: u64,
+    ) -> Self {
         Self {
             device,
             inode,
-            stamp: Stamp::of_stat(stat),
+            stamp: reading.stamp(),
         }
     }
 
     /// The cache key for one opened file: the maps-comparable (device,
     /// inode) the caller validated, the pin the inspection was read
     /// under (taken before the reads, so a file that changed meanwhile
-    /// misses), and the held fd's own `st_dev`. The birth stays unnamed
-    /// here: one leg of this key (the plain-files lookup) is built from
-    /// scan parts without one, so naming it would miss like-for-like
-    /// reads as today.
+    /// misses), and the held fd's own `st_dev` and birth from one owner
+    /// reading. A successor under reused numbers names another birth
+    /// and never gets the old inspection.
     pub(crate) fn for_open_file(
         file: &File,
         device: Device,
         inode: u64,
         pin: Pin,
     ) -> Result<Self, String> {
-        #[cfg(test)]
-        crate::discovery::identity::provider_metadata_read_test::metadata_read();
-        let fd_dev = file
-            .metadata()
-            .map_err(|error| format!("fstat failed: {error}"))?
-            .dev();
+        let reading = scopekit_identity::file::reading::read_open_file(file)
+            .map_err(|error| format!("fstat failed: {error}"))?;
         Ok(Self {
             device,
             inode,
-            stamp: Stamp::joined(fd_dev, pin, None),
+            stamp: Stamp::joined(reading.identity().dev.word(), pin, reading.birth()),
         })
     }
 }
@@ -101,13 +100,13 @@ impl PreopenFileKey {
         mount_ns: MountNamespaceId,
         maps_device: Device,
         maps_inode: u64,
-        target: &std::fs::Metadata,
+        target: &scopekit_identity::file::reading::FileReading,
     ) -> Self {
         Self {
             mount_ns: (mount_ns.device, mount_ns.inode),
             maps_device,
             maps_inode,
-            stamp: Stamp::of(target),
+            stamp: target.stamp(),
         }
     }
 }
@@ -279,7 +278,6 @@ pub(in crate::discovery::scan) fn preopen_consult(
     same_mount_ns: bool,
     same_root: bool,
 ) -> PreopenConsult {
-    use std::os::unix::fs::MetadataExt as _;
     if !(same_mount_ns && same_root && preopen_group_single_path(group, map_index)) {
         return PreopenConsult::Skip;
     }
@@ -297,12 +295,12 @@ pub(in crate::discovery::scan) fn preopen_consult(
     if !(forced || preopen_consult_eligible(magic, read_only)) {
         return PreopenConsult::Skip;
     }
-    let Ok(target) = std::fs::metadata(usable) else {
+    let Ok(target) = scopekit_identity::file::reading::read_path(usable) else {
         return PreopenConsult::Skip;
     };
     if budget
         .getter_objects
-        .contains(&(target.dev(), target.ino()))
+        .contains(&target.identity().bare_numbers())
     {
         return PreopenConsult::Skip;
     }
@@ -314,7 +312,7 @@ pub(in crate::discovery::scan) fn preopen_consult(
     match budget.preopen_facts_for(&candidate, budget.file_facts_now()) {
         Some(facts) => {
             let mapped = MappedFile {
-                identity: StatFileId::from_metadata(&target),
+                identity: target.identity(),
                 fs_magic: magic,
             };
             #[cfg(test)]

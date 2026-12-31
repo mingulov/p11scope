@@ -181,8 +181,8 @@ impl Engine {
                     .collect();
                 let proven =
                     prefault_range_proven_any_with(*start, *end, &identities, &mut |s, e| {
-                        fs.mapped_file_metadata(s, e, &mut work.borrow_mut())
-                            .map(|metadata| StatFileId::from_metadata(&metadata))
+                        fs.mapped_file_reading(s, e, &mut work.borrow_mut())
+                            .map(|reading| reading.identity())
                     });
                 if !proven {
                     continue;

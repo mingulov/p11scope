@@ -28,12 +28,9 @@ impl KernelAnchorExclusions {
         for target in targets {
             result.keys.insert(target.object_key());
             let file = target.retirement_lease();
-            match file.metadata() {
-                Ok(metadata) => {
-                    result
-                        .files
-                        .entry(StatFileId::from_metadata(&metadata))
-                        .or_insert(file);
+            match scopekit_identity::file::reading::read_open_file(&file) {
+                Ok(reading) => {
+                    result.files.entry(reading.identity()).or_insert(file);
                 }
                 Err(_) => result.unavailable = true,
             }
@@ -45,10 +42,10 @@ impl KernelAnchorExclusions {
         !self.keys.is_empty()
             && (self.unavailable
                 || keys.iter().any(|key| self.keys.contains(key))
-                || file.metadata().map_or(true, |metadata| {
-                    self.files
-                        .contains_key(&StatFileId::from_metadata(&metadata))
-                }))
+                || scopekit_identity::file::reading::read_open_file(file).map_or(
+                    true,
+                    |reading| self.files.contains_key(&reading.identity()),
+                ))
     }
 }
 

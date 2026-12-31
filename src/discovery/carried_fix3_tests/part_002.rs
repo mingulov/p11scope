@@ -823,8 +823,9 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
         .pinned()
         .map(|pin| {
             let file = store_b.file_for(pin.id).expect("a colliding file");
-            let meta = file.metadata().expect("stat the colliding file");
-            scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
+            scopekit_identity::file::reading::read_open_file(&file)
+                .expect("stat the colliding file")
+                .identity()
         })
         .collect();
     assert_eq!(colliding.len(), PROOFS, "every colliding file is distinct");
@@ -848,11 +849,12 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
         "the drain never stages the drain store's colliding file: {:?}",
         staged.stamp.numbers(),
     );
-    let right = std::fs::metadata(dir.path().join(format!("libprov{}.so", PROOFS - 1)))
-        .expect("stat the proven backing");
+    let right =
+        scopekit_identity::file::reading::read_path(&dir.path().join(format!("libprov{}.so", PROOFS - 1)))
+            .expect("stat the proven backing");
     assert_eq!(
         staged.stamp.numbers(),
-        scopekit_identity::file::keys::StatFileId::from_metadata(&right),
+        right.identity(),
         "the drain stages the proven file"
     );
 }

@@ -183,12 +183,13 @@ pub(crate) fn look_at_named_paths(pins: &PinnedObjects, inputs: &mut [PrearmPinn
             continue;
         };
         let named = entry.named(&raw);
-        let (Ok(now), Ok(held)) = (std::fs::metadata(opened_at), named.file.metadata()) else {
+        let (Ok(now), Ok(held)) = (
+            scopekit_identity::file::reading::read_path(opened_at),
+            scopekit_identity::file::reading::read_open_file(&named.file),
+        ) else {
             continue;
         };
-        if input.led_elsewhere == LedElsewhere::Yes
-            || StatFileId::from_metadata(&now) == StatFileId::from_metadata(&held)
-        {
+        if input.led_elsewhere == LedElsewhere::Yes || now.identity() == held.identity() {
             continue;
         }
         input.led_elsewhere = match is_another_file(entry, &named, &now) {
@@ -200,10 +201,15 @@ pub(crate) fn look_at_named_paths(pins: &PinnedObjects, inputs: &mut [PrearmPinn
 
 /// Whether a file with other numbers is another one for certain. On an overlay a
 /// container that was started again shows the same file under a new device.
-fn is_another_file(entry: &Entry, named: &Name, now: &std::fs::Metadata) -> bool {
+fn is_another_file(
+    entry: &Entry,
+    named: &Name,
+    now: &scopekit_identity::file::reading::FileReading,
+) -> bool {
+    use scopekit_identity::file::reading::FileKind;
     let (_, size, _) = entry.pin.parts();
     let on_an_overlay = named.overlay || entry.names.needed_the_kernel();
-    !on_an_overlay || !now.is_file() || now.len() != size
+    !on_an_overlay || now.kind() != FileKind::Regular || now.size() != size
 }
 
 fn leads_to(entry: &Entry, raw: &RawObjectInstance, opened_at: &Path) -> LeadsTo {
@@ -212,15 +218,15 @@ fn leads_to(entry: &Entry, raw: &RawObjectInstance, opened_at: &Path) -> LeadsTo
         ErrorKind::NotFound | ErrorKind::NotADirectory => leads_nowhere(&named, opened_at),
         _ => LeadsTo::Unknown(error.to_string()),
     };
-    let now = match std::fs::metadata(opened_at) {
+    let now = match scopekit_identity::file::reading::read_path(opened_at) {
         Ok(now) => now,
         Err(error) => return cannot(error),
     };
-    let held = match named.file.metadata() {
+    let held = match scopekit_identity::file::reading::read_open_file(&named.file) {
         Ok(held) => held,
         Err(error) => return LeadsTo::Unknown(error.to_string()),
     };
-    if StatFileId::from_metadata(&now) == StatFileId::from_metadata(&held) {
+    if now.identity() == held.identity() {
         // An overlay shows one number for the file and for its changed copy.
         return if named.overlay && !named.proof.stands(&named.file) {
             LeadsTo::AnotherFile

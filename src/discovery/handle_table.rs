@@ -522,10 +522,9 @@ impl HandleTable {
     /// take a fresh nonzero nonce, skip the lookup and insert-or-defer
     /// on their own row. An unreadable fstat fails closed the same way.
     fn derive_key(&mut self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
-        let identity = file
-            .metadata()
+        let identity = scopekit_identity::file::reading::read_open_file(file)
             .ok()
-            .map(|metadata| StatFileId::from_metadata(&metadata));
+            .map(|reading| reading.identity());
         let dedupable =
             identity.is_some() && !meta.sha256.is_empty() && meta.unique && !meta.pre_copy_up;
         let nonce = if dedupable {
@@ -605,10 +604,9 @@ impl HandleTable {
     /// fstat identity under a zero maps key, never matching a lookup.
     #[cfg(test)]
     fn nonce_key_for(&mut self, file: &Arc<std::fs::File>) -> ProvenKey {
-        let identity = file
-            .metadata()
+        let identity = scopekit_identity::file::reading::read_open_file(file)
             .ok()
-            .map(|metadata| StatFileId::from_metadata(&metadata));
+            .map(|reading| reading.identity());
         let nonce = self.next_nonce;
         self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
         ProvenKey {

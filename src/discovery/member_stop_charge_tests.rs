@@ -27,7 +27,7 @@ static INJECTED: Mutex<BTreeMap<(u64, u64), Injected>> = Mutex::new(BTreeMap::ne
 /// The seam `open_exec_row` consults first: `None` opens normally.
 pub(in crate::discovery::engine) fn injected_open(
     key: MemberFileKey,
-) -> Option<Result<(std::fs::File, std::fs::Metadata), String>> {
+) -> Option<Result<(std::fs::File, scopekit_identity::file::reading::FileReading), String>> {
     let injected = *INJECTED.lock().unwrap().get(&(key.dev, key.ino))?;
     Some(match injected {
         Injected::OpenFails => Err("injected member open refusal".to_string()),
@@ -36,7 +36,13 @@ pub(in crate::discovery::engine) fn injected_open(
 }
 
 /// A write-only regular file: its metadata reads, its bytes never do.
-fn write_only_file() -> Result<(std::fs::File, std::fs::Metadata), String> {
+fn write_only_file() -> Result<
+    (
+        std::fs::File,
+        scopekit_identity::file::reading::FileReading,
+    ),
+    String,
+> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("write-only");
     let file = std::fs::OpenOptions::new()
@@ -44,8 +50,9 @@ fn write_only_file() -> Result<(std::fs::File, std::fs::Metadata), String> {
         .create_new(true)
         .open(path)
         .map_err(|error| error.to_string())?;
-    let meta = file.metadata().map_err(|error| error.to_string())?;
-    Ok((file, meta))
+    let reading = scopekit_identity::file::reading::read_open_file(&file)
+        .map_err(|error| error.to_string())?;
+    Ok((file, reading))
 }
 
 /// Whether the capture carries the learned first-use gap row.

@@ -759,7 +759,8 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
                 u64::from_str_radix(dev_parts.next().expect("major"), 16).expect("major parses");
             let minor =
                 u64::from_str_radix(dev_parts.next().expect("minor"), 16).expect("minor parses");
-            let target = std::fs::metadata(&provider).expect("stat provider");
+            let target = scopekit_identity::file::reading::read_path(&provider)
+                .expect("stat provider");
             let ns_meta = std::fs::metadata("/proc/self/ns/mnt").expect("stat observer mount ns");
             let key = crate::discovery::scan::PreopenFileKey::for_target(
                 crate::process::MountNamespaceId {

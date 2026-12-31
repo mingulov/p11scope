@@ -30,11 +30,11 @@ impl PreparedExecutable {
     pub(crate) fn resolve(program: &OsStr) -> io::Result<Option<Self>> {
         let path = resolve_program(program)?;
         let file = File::open(&path)?;
-        let metadata = file.metadata()?;
+        let reading = scopekit_identity::file::reading::read_open_file(&file)?;
         // Fast path only: the capped read below enforces the same
         // cap at the read call, so a file that grows past it after
         // this stat still declines instead of sizing from stat.
-        if metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
+        if reading.size() > MAX_LAUNCH_SNAPSHOT_BYTES {
             return Ok(None);
         }
         let snapshot = match ElfSnapshot::read_capped(&file, MAX_LAUNCH_SNAPSHOT_BYTES) {
@@ -46,9 +46,10 @@ impl PreparedExecutable {
         };
         let interpreter = PathBuf::from(OsStr::from_bytes(interpreter));
         let interpreter_file = File::open(&interpreter)?;
-        let interpreter_metadata = interpreter_file.metadata()?;
+        let interpreter_reading =
+            scopekit_identity::file::reading::read_open_file(&interpreter_file)?;
         // Fast path only: the capped read enforces the cap itself.
-        if interpreter_metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
+        if interpreter_reading.size() > MAX_LAUNCH_SNAPSHOT_BYTES {
             return Ok(None);
         }
         let interpreter_snapshot =
@@ -62,10 +63,10 @@ impl PreparedExecutable {
         Ok(Some(Self {
             path,
             file,
-            identity: Stamp::of(&metadata),
+            identity: reading.stamp(),
             interpreter,
             interpreter_file,
-            interpreter_identity: Stamp::of(&interpreter_metadata),
+            interpreter_identity: interpreter_reading.stamp(),
             abi: snapshot.abi(),
         }))
     }
@@ -93,10 +94,11 @@ impl PreparedExecutable {
     }
 
     pub(crate) fn unchanged(&self) -> io::Result<bool> {
-        Ok(Stamp::of(&std::fs::metadata(&self.path)?) == self.identity
-            && Stamp::of(&self.file.metadata()?) == self.identity
-            && Stamp::of(&std::fs::metadata(&self.interpreter)?) == self.interpreter_identity
-            && Stamp::of(&self.interpreter_file.metadata()?) == self.interpreter_identity)
+        use scopekit_identity::file::reading::{read_open_file, read_path};
+        Ok(read_path(&self.path)?.stamp() == self.identity
+            && read_open_file(&self.file)?.stamp() == self.identity
+            && read_path(&self.interpreter)?.stamp() == self.interpreter_identity
+            && read_open_file(&self.interpreter_file)?.stamp() == self.interpreter_identity)
     }
 }
 
@@ -180,24 +182,18 @@ pub(super) fn is_elf_launch(launch_file: &File) -> bool {
 /// pre-fork refusal and `OwnedChild::spawn`'s own guard, so the early
 /// refusal never weakens the guard at the fork.
 pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind, Stamp)> {
-    let metadata = launch_file.metadata()?;
-    if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
+    let reading = scopekit_identity::file::reading::read_open_file(launch_file)?;
+    if reading.kind() != scopekit_identity::file::reading::FileKind::Regular
+        || reading.mode() & 0o111 == 0
+    {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "owned command must be a regular executable file",
         ));
     }
-    // Like-for-like with the pre-exec check below, which stats raw: a
-    // `stat` buffer carries no birth, so neither leg names one here.
-    let identity = {
-        use std::os::unix::io::AsRawFd as _;
-        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: `fstat` fills the buffer on success; the file is open.
-        if unsafe { libc::fstat(launch_file.as_raw_fd(), &mut stat) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Stamp::of_stat(&stat)
-    };
+    // Like-for-like with the pre-exec check below, which reads the same
+    // way: one owner reading on each leg, birth included.
+    let identity = reading.stamp();
     // Past the cap no whole read runs: classify from bounded sniffs
     // (the kernel decides the rest at exec), refusing only files
     // with neither magic.
@@ -216,7 +212,7 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
     // Fast path only: the capped read below enforces the same cap
     // at the read call, so a file that grows past it after this
     // stat takes the same sniffs instead of sizing from stat.
-    if metadata.len() > MAX_LAUNCH_SNAPSHOT_BYTES {
+    if reading.size() > MAX_LAUNCH_SNAPSHOT_BYTES {
         return sniff(launch_file);
     }
     match ElfSnapshot::read_capped(launch_file, MAX_LAUNCH_SNAPSHOT_BYTES) {
@@ -238,20 +234,21 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
 pub(super) const SCRIPT_IDENTITY_MISMATCH: i32 = -1;
 
 /// Checks that `path` still names the file the observer opened, unchanged:
-/// its stamp equals the opened one (`None`). Raw syscalls only, so the pre-exec child can call it after dropping
+/// its stamp equals the opened one (`None`). One owner reading, which
+/// allocates nothing, so the pre-exec child can call it after dropping
 /// privileges and before exec. Fail-closed either way: a path the
 /// dropped child cannot stat returns its errno (what execve itself would
 /// report, e.g. `EACCES` for a directory the target account cannot
 /// search), and a different file returns `SCRIPT_IDENTITY_MISMATCH`.
 pub(super) fn launch_path_check(path: &CStr, opened: Stamp) -> Option<i32> {
-    // SAFETY: stat writes only its output struct; the path pointer lives.
-    let mut current: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::stat(path.as_ptr(), &mut current) } != 0 {
-        // SAFETY: errno is thread-local and read right after the failure.
-        let errno = unsafe { last_errno() };
-        return Some(if errno > 0 { errno } else { libc::EACCES });
-    }
-    (Stamp::of_stat(&current) != opened).then_some(SCRIPT_IDENTITY_MISMATCH)
+    let current = match scopekit_identity::file::reading::read_at(libc::AT_FDCWD, path) {
+        Ok(reading) => reading.stamp(),
+        Err(error) => {
+            let errno = error.raw_os_error().unwrap_or(libc::EACCES);
+            return Some(if errno > 0 { errno } else { libc::EACCES });
+        }
+    };
+    (current != opened).then_some(SCRIPT_IDENTITY_MISMATCH)
 }
 
 /// Where snapd installs its command launchers: symlinks to `/usr/bin/snap`,

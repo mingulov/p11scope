@@ -331,12 +331,12 @@ impl RetainedMappedIdentities {
             let Some(mapped) = entry.reusable_mapped_file() else {
                 continue;
             };
-            let Ok(metadata) = entry.file.metadata() else {
+            let Ok(reading) =
+                scopekit_identity::file::reading::read_open_file(&entry.file)
+            else {
                 continue;
             };
-            result
-                .files
-                .entry(StatFileId::from_metadata(&metadata))
+            result.files.entry(reading.identity())
                 .or_insert_with(|| RetainedMappedIdentity {
                     file: entry.file.clone(),
                     pin: entry.proof.accepted(),
@@ -364,12 +364,12 @@ impl RetainedMappedIdentities {
     }
 
     pub(crate) fn identity_for(&self, file: &std::fs::File) -> Option<MappedFile> {
-        let metadata = file.metadata().ok()?;
-        let held = self.files.get(&StatFileId::from_metadata(&metadata))?;
+        let reading = scopekit_identity::file::reading::read_open_file(file).ok()?;
+        let held = self.files.get(&reading.identity())?;
         // The held fd prevents inode/device reuse; both it and the freshly
         // opened file must still match the calibrated metadata. Changed or
         // unmatched files go through the normal probe and hash checks.
-        (pin_from_metadata(&metadata) == held.pin
+        (reading.pin() == held.pin
             && pin_of(&held.file).is_ok_and(|current| current == held.pin))
         .then_some(held.mapped)
     }

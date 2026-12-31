@@ -150,9 +150,8 @@ impl Engine {
         pins: &PinnedObjects,
     ) -> bool {
         pins.file_for(object).is_some_and(|file| {
-            file.metadata().is_ok_and(|meta| {
-                scopekit_identity::file::keys::StatFileId::from_metadata(&meta) == witness.numbers()
-            })
+            scopekit_identity::file::reading::read_open_file(file)
+                .is_ok_and(|reading| reading.identity() == witness.numbers())
         }) && pins
             .pin_for(object)
             .is_some_and(|baseline| baseline == witness.pin())

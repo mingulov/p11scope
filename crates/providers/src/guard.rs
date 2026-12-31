@@ -29,11 +29,10 @@ use std::any::Any;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd as _, RawFd};
-use std::os::unix::fs::MetadataExt as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// A writer waits at most this long for the hooks of its file.
 const LONGEST_WAIT: Duration = Duration::from_secs(10);
@@ -143,30 +142,21 @@ struct Lease {
     has_to_wait: bool,
 }
 
-/// A file as the kernel numbers it: each opening of it has the same. The numbers
+/// A file as the owner reads it: each opening of it has the same. The numbers
 /// say which file it is only as long as somebody holds it open. ext4 and xfs give
-/// those of a deleted file to the next new one, and `born` tells the two apart. A
-/// write does not change it. Where a file system has no such time, a new file can
-/// be taken for the deleted one, and is read once more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileId {
-    numbers: (u64, u64),
-    born: Option<SystemTime>,
-}
-
-impl FileId {
-    fn of(file: &File) -> Option<Self> {
-        file.metadata().ok().map(|it| Self {
-            numbers: (it.dev(), it.ino()),
-            born: it.created().ok(),
-        })
-    }
+/// those of a deleted file to the next new one, and the birth in the identity
+/// tells the two apart. A write does not change it. Where a file system has no
+/// such time, a new file can be taken for the deleted one, and is read once more.
+fn file_id_of(file: &File) -> Option<scopekit_identity::file::keys::StatFileId> {
+    scopekit_identity::file::reading::read_open_file(file)
+        .ok()
+        .map(|reading| reading.identity())
 }
 
 /// A file that hooks left for a writer, or that got none because of him. Known
 /// until there is a lease.
 struct Written {
-    file: FileId,
+    file: scopekit_identity::file::keys::StatFileId,
     /// Since when it is known to be open for writing.
     since: Option<Instant>,
     is_named: bool,
@@ -469,13 +459,13 @@ impl Guard {
         let written = lock(&self.written);
         // Nearly always there is none, and the file is not asked.
         !written.is_empty()
-            && FileId::of(file).is_some_and(|id| written.iter().any(|it| it.file == id))
+            && file_id_of(file).is_some_and(|id| written.iter().any(|it| it.file == id))
     }
 
     /// Hooks left the file. The time begins with the first lease that is refused.
     fn note_written(&self, file: &File) {
         self.forget(file);
-        let written = FileId::of(file).map(|file| Written {
+        let written = file_id_of(file).map(|file| Written {
             file,
             since: None,
             is_named: false,
@@ -486,7 +476,7 @@ impl Guard {
     fn forget(&self, file: &File) {
         let mut written = lock(&self.written);
         if !written.is_empty() {
-            let id = FileId::of(file);
+            let id = file_id_of(file);
             written.retain(|it| Some(it.file) != id);
         }
     }
@@ -499,7 +489,7 @@ impl Guard {
         if !self.was_written(file) {
             self.note_written(file);
         }
-        let id = FileId::of(file);
+        let id = file_id_of(file);
         let mut written = lock(&self.written);
         if let Some(it) = written.iter_mut().find(|it| Some(it.file) == id) {
             let is_long = it.since.get_or_insert_with(Instant::now).elapsed() >= LONG_WRITE;

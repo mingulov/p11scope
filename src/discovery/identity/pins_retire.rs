@@ -284,7 +284,9 @@ impl PinnedObjects {
         }
         // The identity of the returned file, birth included: it is held,
         // so it is the pinned one.
-        let identity = StatFileId::from_metadata(&name.file.arc().metadata().ok()?);
+        let identity = scopekit_identity::file::reading::read_open_file(&name.file.arc())
+            .ok()?
+            .identity();
         let held = MappedFile {
             identity,
             fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),

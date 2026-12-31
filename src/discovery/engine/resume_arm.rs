@@ -166,8 +166,8 @@ pub(super) struct ResumeArmState {
 fn live_exe_identity(pid: u32) -> Option<StatFileId> {
     std::fs::File::open(format!("/proc/{pid}/exe"))
         .ok()
-        .and_then(|file| file.metadata().ok())
-        .map(|metadata| StatFileId::from_metadata(&metadata))
+        .and_then(|file| scopekit_identity::file::reading::read_open_file(&file).ok())
+        .map(|reading| reading.identity())
 }
 
 // Forces the resume stride's next export attach on this thread to report

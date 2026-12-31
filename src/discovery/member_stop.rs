@@ -874,7 +874,7 @@ impl Engine {
             };
             let RowFile {
                 file,
-                meta,
+                reading,
                 kernel,
                 is_below,
             } = opened;
@@ -912,7 +912,7 @@ impl Engine {
                         crate::fanotify::LearnedCandidate {
                             kernel: kernel.or_else(|| ask(&file)),
                             file,
-                            stamp: Stamp::of(&meta),
+                            stamp: reading.stamp(),
                             display_path,
                             loader_exe,
                             loader_unknown_reason,

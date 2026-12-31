@@ -180,17 +180,19 @@ impl<'a> ViewFilesystem<'a> {
         std::fs::File::open(self.owned_path("mountinfo"))
     }
 
-    pub(crate) fn mapped_file_metadata(
+    pub(crate) fn mapped_file_reading(
         &self,
         start: u64,
         end: u64,
         work: &mut CaptureWorkBudget,
-    ) -> std::io::Result<std::fs::Metadata> {
+    ) -> std::io::Result<scopekit_identity::file::reading::FileReading> {
         if start >= end || start & 4095 != 0 || end & 4095 != 0 {
             return Err(io::Error::other("invalid retained mapped range"));
         }
         let Some(cold) = &self.cold else {
-            return std::fs::metadata(self.owned_path(&format!("map_files/{start:x}-{end:x}")));
+            return scopekit_identity::file::reading::read_path(
+                &self.owned_path(&format!("map_files/{start:x}-{end:x}")),
+            );
         };
         let member = &cold.members[0];
         let prove =
@@ -214,12 +216,12 @@ impl<'a> ViewFilesystem<'a> {
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
             .open(format!("/proc/{}", member.tid))?;
         prove(directory.as_fd(), work).map_err(io::Error::other)?;
-        let metadata = std::fs::metadata(fd_path(
+        let reading = scopekit_identity::file::reading::read_path(&fd_path(
             directory.as_fd(),
             &format!("map_files/{start:x}-{end:x}"),
         ));
         prove(directory.as_fd(), work).map_err(io::Error::other)?;
-        metadata
+        reading
     }
 
     pub(crate) fn open_rooted_detailed(

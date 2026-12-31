@@ -301,7 +301,7 @@ RUSTC="$P11SCOPE_PREPARED_STABLE_RUSTC" \
     P11SCOPE_PREPARED_BPF_RUSTC="$P11SCOPE_PREPARED_BPF_RUSTC" \
     "$P11SCOPE_PREPARED_STABLE_CARGO" build --locked --offline --release --workspace \
     --target-dir "$WORK/default-build"
-DISCOVER="$WORK/default-build/release/p11scope-discover"
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
 
 echo "=== build small-ring p11scope (Gap 3 only; default build untouched) ==="
 # RING_BYTES override mechanism: crates/ebpf-common's `small-ring` Cargo
@@ -452,8 +452,8 @@ gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 \
     -o "$WORK/freeze-provider.so" tests/fixtures/discover/version_matrix.c
 gcc -std=c11 -O0 -Wall -Wextra -o "$WORK/freeze-workload" \
     scripts/fixtures/canary_workload.c -ldl -pthread
-"$WORK/freeze-build/release/p11scope-discover" \
-    --module "$WORK_ABS/freeze-provider.so" -o "$WORK/freeze-manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" \
+    "$WORK_ABS/freeze-provider.so" -o "$WORK/freeze-manifest.json"
 
 rm -f "$WORK/freeze-ready" "$WORK/freeze-go" "$WORK/freeze-observed.json" \
     "$WORK/freeze-profile.log" "$WORK/freeze-workload.log" \
@@ -542,18 +542,16 @@ softhsm2-util --init-token --free --label induced-gaps --so-pin 1234 --pin 1234 
 ##############################################################################
 echo "=== gap 1/5: aliasing ==="
 ##############################################################################
-# helper.so's SONAME (baked into provider.so's DT_NEEDED) is "helper.so",
-# so the file itself must keep that exact name for the rpath lookup below
-# to find it — matching crates/discover/tests/fixture_provider.rs.
+# Single-object aliasing: slot 64 stays in provider.so (LOCAL_ALIAS),
+# because live table following never leaves the manifest's objects —
+# a slot pointing into helper.so would stay unvalidated and unnamed.
+# The NULL entry and the 66/67 alias stay.
 mkdir -p "$WORK/g1"
-gcc -shared -fPIC -Wl,-soname,helper.so -o "$WORK/g1/helper.so" \
-    tests/fixtures/discover/helper.c
-gcc -shared -fPIC -o "$WORK/g1/provider.so" \
-    tests/fixtures/discover/provider.c "$WORK/g1/helper.so" \
-    -Wl,-rpath,"$WORK_ABS/g1"
+gcc -shared -fPIC -DLOCAL_ALIAS_FIXTURE=1 -o "$WORK/g1/provider.so" \
+    tests/fixtures/discover/provider.c
 gcc -O0 -o "$WORK/g1_workload" "$FIX/alias_workload.c"
 
-"$DISCOVER" --module "$WORK_ABS/g1/provider.so" -o "$WORK/g1_manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK_ABS/g1/provider.so" -o "$WORK/g1_manifest.json"
 
 rm -f "$WORK/g1_go" "$WORK/g1_observed.json" "$WORK/g1_profile.log"
 ( while [ ! -f "$WORK/g1_go" ]; do sleep 0.05; done
@@ -583,10 +581,11 @@ echo "=== gap 2/5: in-flight at end ==="
 gcc -shared -fPIC -o "$WORK/g2_provider.so" "$FIX/blocking_provider.c"
 gcc -O0 -o "$WORK/g2_workload" "$FIX/blocking_workload.c" -ldl
 
-"$DISCOVER" --module "$WORK_ABS/g2_provider.so" -o "$WORK/g2_manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK_ABS/g2_provider.so" -o "$WORK/g2_manifest.json"
 
 rm -f "$WORK/g2_go" "$WORK/g2_observed.json" "$WORK/g2_profile.log"
 ( while [ ! -f "$WORK/g2_go" ]; do sleep 0.05; done
+  export P11SCOPE_HOLD=1
   exec "$WORK/g2_workload" "$WORK_ABS/g2_provider.so" ) &
 WPID=$!
 pin_workload
@@ -614,7 +613,7 @@ assert_gap2 "$WORK/g2_observed.json"
 echo "=== gap 3/5: event loss (tiny ring buffer, high call rate) ==="
 ##############################################################################
 gcc -O0 -o "$WORK/g3_hammer" "$FIX/hammer.c" -ldl
-"$DISCOVER" --module "$MODULE" -o "$WORK/g3_manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" "$MODULE" -o "$WORK/g3_manifest.json"
 
 N_CALLS=200000
 rm -f "$WORK/g3_go" "$WORK/g3_observed.json" "$WORK/g3_profile.log"
@@ -676,10 +675,11 @@ gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 -DPRIVACY_BLOCKS=1 \
     -o "$WORK/g4_provider.so" tests/fixtures/discover/version_matrix.c
 gcc -O0 -Wall -Wextra -pthread -o "$WORK/privacy_stack_workload" \
     "$FIX/privacy-stack-workload.c" -ldl
-"$DISCOVER" --module "$WORK_ABS/g4_provider.so" -o "$WORK/g4_manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK_ABS/g4_provider.so" -o "$WORK/g4_manifest.json"
 
 rm -f "$WORK/g4_go" "$WORK/g4_observed.json" "$WORK/g4_profile.log"
 ( while [ ! -f "$WORK/g4_go" ]; do sleep 0.05; done
+  export P11SCOPE_HOLD=1
   exec "$WORK/privacy_stack_workload" "$WORK_ABS/g4_provider.so" ) \
     > "$WORK/g4_workload.log" 2>&1 &
 WPID=$!
@@ -705,7 +705,7 @@ echo "=== gap 5/5: RV update loss (one-entry map, distinct completed slots) ==="
 ##############################################################################
 gcc -shared -fPIC -Wall -Wextra -DPRIVACY_FIXTURE=1 \
     -o "$WORK/g5_provider.so" tests/fixtures/discover/version_matrix.c
-"$DISCOVER" --module "$WORK_ABS/g5_provider.so" -o "$WORK/g5_manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" "$WORK_ABS/g5_provider.so" -o "$WORK/g5_manifest.json"
 
 rm -f "$WORK/g5_go" "$WORK/g5_observed.json" "$WORK/g5_profile.log"
 ( while [ ! -f "$WORK/g5_go" ]; do sleep 0.05; done

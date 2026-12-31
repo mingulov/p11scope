@@ -643,11 +643,25 @@ static int publish_done(const struct task_identity *leader, const char *done)
 static int run_matrix(void *module, const char *ready, const char *gate,
                       const char *done, const char *finish)
 {
-    void **functions = matrix_functions(module);
+    /* The interface list is read after the gate on purpose: the manifest
+     * names only the provider's exported getters, so an observer that
+     * attaches at READY learns the interface tables live, from these
+     * calls' returns. Reading them before READY would hide every
+     * interface-table call behind the attach. */
     struct task_identity leader = {0};
     unsigned go_timeout = done ? 30 : 10;
-    if (!functions || wait_for_gate("matrix", ready, gate, go_timeout,
-                                    done ? &leader : NULL) != 0) return 1;
+    if (wait_for_gate("matrix", ready, gate, go_timeout,
+                      done ? &leader : NULL) != 0) return 1;
+    void **functions = matrix_functions(module);
+    if (!functions) return 1;
+    if (gate) {
+        /* Let an attached observer follow the interface list and hook
+         * the tables before the burst: the manifest names only the
+         * getters, so without this pause the table calls would land
+         * before their probes exist (used_before_hooks). Two seconds
+         * covers follow-and-plan latency many times over. */
+        sleep(2);
+    }
 
     get_interface_fn get_interface = (get_interface_fn)dlsym(module, "C_GetInterface");
     if (!get_interface) return 1;
@@ -877,10 +891,14 @@ static void object_template(CK_ATTRIBUTE attrs[8], struct object_values *values,
 static int run_object(void *module, const char *ready, const char *gate,
                       const char *done, const char *finish)
 {
-    void **functions = matrix_functions(module);
+    /* Post-gate interface list, like run_matrix: the manifest names only
+     * the getters, so the observer learns the tables from these calls. */
     struct task_identity leader = {0};
-    if (!functions || wait_for_gate("object", ready, gate, done ? 30 : 10,
-                                    done ? &leader : NULL) != 0) return 1;
+    if (wait_for_gate("object", ready, gate, done ? 30 : 10,
+                      done ? &leader : NULL) != 0) return 1;
+    void **functions = matrix_functions(module);
+    if (!functions) return 1;
+    if (gate) sleep(2); /* Pacing for live table discovery, like run_matrix. */
     int failures = 0;
     CK_ULONG session = 0x601;
     struct object_values public_values = {4, 16, 32, 2048, 1};

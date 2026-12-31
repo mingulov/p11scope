@@ -181,7 +181,7 @@ TASK_STORAGE_FIXTURE=
 if [ -n "$PREBUILT_DIR" ]; then
     P11SCOPE_DEFAULT=$PREBUILT_DIR/p11scope
     P11SCOPE_FEATURE=$PREBUILT_DIR/p11scope-diagnostic
-    P11SCOPE_DISCOVER=$PREBUILT_DIR/p11scope-discover
+    MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$PREBUILT_DIR/p11scope-manifest.py}
     CANARY_WORKLOAD=$PREBUILT_DIR/canary_workload
     MATRIX_PROVIDER=$PREBUILT_DIR/matrix-provider.so
     PRIVACY_PROVIDER=$PREBUILT_DIR/privacy-provider.so
@@ -194,7 +194,7 @@ else
 command -v gcc >/dev/null || { echo "gcc required"; exit 1; }
 command -v clang-18 >/dev/null || { echo "clang-18 required"; exit 1; }
 echo "=== build ==="
-rm -rf "$WORK/default-build" "$WORK/helper-build"
+rm -rf "$WORK/default-build"
 set -- --release --workspace
 [ "$CAPTURE_MODE" != p0 ] || set -- "$@" --features stub-object-attributes
 canary_build_step observer p11scope_product_build "$P11SCOPE_PRODUCT_BUILD_MODE" \
@@ -209,15 +209,9 @@ p11scope_product_build "$P11SCOPE_PRODUCT_BUILD_MODE" \
 P11SCOPE_FEATURE="$WORK/feature-build/release/p11scope"
 fi
 P11SCOPE_DEFAULT="$WORK/default-build/release/p11scope"
-case $TARGET_BITS in
-    32)
-        canary_build_step helper p11scope_product_build "$P11SCOPE_PRODUCT_BUILD_MODE" \
-            --release -p p11scope-discover \
-            --target i686-unknown-linux-gnu --target-dir "$WORK/helper-build"
-        P11SCOPE_DISCOVER="$WORK/helper-build/i686-unknown-linux-gnu/release/p11scope-discover"
-        ;;
-    64) P11SCOPE_DISCOVER="$WORK/default-build/release/p11scope-discover" ;;
-esac
+# The script reads providers of either bitness from the file, so the
+# 32-bit lane needs no helper build of its own anymore.
+MANIFEST_SCRIPT=${P11SCOPE_MANIFEST_SCRIPT:-$(pwd -P)/scripts/p11scope-manifest.py}
 rm -rf "$WORK/task-storage-reader"
 canary_build_step reader scripts/build-task-storage-reader.sh "$WORK/task-storage-reader"
 TASK_STORAGE_READER=$WORK/task-storage-reader/dump-task-storage
@@ -237,7 +231,7 @@ canary_build_step privacy-provider gcc "$TARGET_CC_FLAG" -shared -fPIC -Wall -We
 CANARY_WORKLOAD=$WORK/canary_workload
 MATRIX_PROVIDER=$WORK/matrix-provider.so
 PRIVACY_PROVIDER=$WORK/privacy-provider.so
-set -- "$CANARY_WORKLOAD" "$MATRIX_PROVIDER" "$PRIVACY_PROVIDER" "$P11SCOPE_DISCOVER" \
+set -- "$CANARY_WORKLOAD" "$MATRIX_PROVIDER" "$PRIVACY_PROVIDER" \
     "$P11SCOPE_DEFAULT" "$TASK_STORAGE_READER"
 [ "$OBJECT_PILOT" -eq 1 ] || set -- "$@" "$P11SCOPE_FEATURE" "$TASK_STORAGE_FIXTURE"
 python3 -I - "$TARGET_BITS" "$@" <<'PY'
@@ -247,7 +241,7 @@ import sys
 
 bits = int(sys.argv[1])
 expected_target = (1 if bits == 32 else 2, 3 if bits == 32 else 62)
-for path in map(Path, sys.argv[2:6]):
+for path in map(Path, sys.argv[2:5]):
     with path.open('rb') as handle:
         header = handle.read(20)
     assert len(header) == 20, path
@@ -255,13 +249,13 @@ for path in map(Path, sys.argv[2:6]):
     assert header[:4] == b"\x7fELF" and header[5] == 1 and actual == expected_target, (
         path, bits, actual
     )
-for path in map(Path, sys.argv[6:]):
+for path in map(Path, sys.argv[5:]):
     with path.open('rb') as handle:
         header = handle.read(20)
     assert len(header) == 20, path
     actual = (header[4], struct.unpack_from("<H", header, 18)[0])
     assert header[:4] == b"\x7fELF" and header[5] == 1 and actual == (2, 62), (path, actual)
-print(f"target/helper ELF{bits} and x86-64 observers: OK")
+print(f"target ELF{bits} and x86-64 observers: OK")
 PY
 if [ "$OBJECT_PILOT" -eq 0 ]; then
 set -- "$WORK"/feature-build/release/build/p11scope/*/out/p11scope-ebpf
@@ -409,11 +403,11 @@ run_lane() {
         "$TARGET_BITS"
 }
 
-echo "=== discover deterministic matrix providers ==="
-"$P11SCOPE_DISCOVER" \
-    --module "$MATRIX_PROVIDER" -o "$WORK/matrix-manifest.json"
-"$P11SCOPE_DISCOVER" \
-    --module "$PRIVACY_PROVIDER" -o "$WORK/privacy-manifest.json"
+echo "=== manifest deterministic matrix providers ==="
+python3 -I -S "$MANIFEST_SCRIPT" \
+    "$MATRIX_PROVIDER" -o "$WORK/matrix-manifest.json"
+python3 -I -S "$MANIFEST_SCRIPT" \
+    "$PRIVACY_PROVIDER" -o "$WORK/privacy-manifest.json"
 
 if [ "$OBJECT_PILOT" -eq 0 ]; then
 while read -r lane build kind; do

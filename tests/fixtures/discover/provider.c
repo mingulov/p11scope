@@ -46,10 +46,20 @@ typedef struct { char *pInterfaceName; void *pFunctionList; CK_FLAGS flags; } CK
 #ifndef SHORT_TABLE_FIXTURE
 #define SHORT_TABLE_FIXTURE 0
 #endif
+#ifndef LOCAL_ALIAS_FIXTURE
+#define LOCAL_ALIAS_FIXTURE 0
+#endif
 #define NBASE 68
 #define N30 (68 + 24)
 
+#if LOCAL_ALIAS_FIXTURE
+/* G1 without the cross-object pointer: slot 64 stays in this object,
+ * so live table following (which never leaves the manifest's objects)
+ * validates the table. The NULL entry and the 66/67 alias stay. */
+#define helper_fn s64
+#else
 CK_RV helper_fn(void); /* lives in helper.so */
+#endif
 
 /* 92 distinct stubs s00..s91 — distinct so nothing aliases by accident. */
 #define S(n) static CK_RV s##n(void) { return CKR_OK; }

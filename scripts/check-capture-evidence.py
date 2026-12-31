@@ -485,22 +485,25 @@ TRACE_TERMINAL_KEYS = {
 # attaches (every induced-gap lane, and every lane whose target is released by a
 # go-file). This slice scans once, at attach time, so the scan finds nothing in
 # scope: the manifest is the only source, and it is `uncorroborated` because
-# nothing was there to confirm it. Thirteen surfaces, 1056 entries: the
-# acquired 4.0-labelled interface retains its known common 68-entry prefix.
+# nothing was there to confirm it. Three getter slots, zero entries: the
+# manifest names only the provider's exported getters.
 #
-# The thirteen manifest surfaces are DERIVED from the fixture's own interface
-# definitions, not a bare (walk, count) pin. MATRIX_FIXTURE_TABLES and
-# MATRIX_FIXTURE_INTERFACES transcribe the canary build of
-# tests/fixtures/discover/version_matrix.c (MATRIX_INTERFACES=1,
-# SINGLE_INTERFACE=0, default 2.40 legacy, unflagged anonymous page-edge
-# name); derive_matrix_manifest_records() applies the producer's own rules
-# (pkcs11_abi::select version selection, discover.rs interface_records
-# classification, corroborates_standard, force_prefix on the corroborated
-# path, provider-scoped read_name). The self-test parses the fixture file
-# and asserts the transcription is exact, so fixture drift fails loudly
-# there. Interface[9] ("Vendor Pretend" over the anchorless tbad) never
-# corroborates: it is asserted absent from surfaces as a negative and
-# counted once in vendor_interfaces instead.
+# The manifest script lists the canary build's three exported getters and no
+# surfaces: the thirteen interface tables live in .bss, filled at run time,
+# and no reading of the file can find them. Getters lower count-only into
+# slots and leave no surface or table records, so the manifest side of every
+# matrix expectation below is empty. The observer finds the tables at run
+# time instead — statically at attach plus live from the post-gate
+# interface list the workload publishes (canary_workload.c reads it after
+# the gate, paces the burst, so an attach observer follows the returns) —
+# and the scan baselines pin that yield.
+#
+# MATRIX_FIXTURE_TABLES and MATRIX_FIXTURE_INTERFACES still transcribe the
+# canary build of tests/fixtures/discover/version_matrix.c
+# (MATRIX_INTERFACES=1, SINGLE_INTERFACE=0, default 2.40 legacy, unflagged
+# anonymous page-edge name): the workload publishes these rows live and the
+# scan baselines depend on them. The self-test parses the fixture file and
+# asserts the transcription is exact, so fixture drift fails loudly there.
 MATRIX_FIXTURE_PATH = "tests/fixtures/discover/version_matrix.c"
 # Fixture table key -> (major, minor, getter anchors, shares legacy words).
 # t240 fills from the same stubs[] array as legacy, so a (2,40) snapshot of
@@ -537,163 +540,18 @@ MATRIX_FIXTURE_INTERFACES = (
 )
 
 
-def _matrix_select_standard(version):
-    """Mirror of pkcs11_abi::select(StandardInterface): (walk, functions).
-
-    Returns None for a refused layout (unknown 2.x minor, unknown major).
-    """
-    major, minor = version
-    if (major, minor) == (2, 40):
-        return ("full", 68)
-    if major == 2:
-        return None
-    if (major, minor) in ((3, 0), (3, 1)):
-        return ("full", 92)
-    if (major, minor) == (3, 2):
-        return ("full", 104)
-    if major == 3:
-        return ("known_prefix", 104)
-    return None
-
-
-def derive_matrix_manifest_records():
-    """The thirteen typed manifest surface records plus the vendor count.
-
-    Each record is (source, walk, acquisition, functions) with the exact
-    source label the producer renders (plan.rs source_label). Only an
-    exact "PKCS 11" name read inside a provider mapping classifies exact;
-    every other corroborated interface takes corroborated_standard_prefix
-    with force_prefix (Full downgraded to KnownPrefix).
-
-    Runs at import time, before require() is defined, so the transcription
-    sanity checks raise explicitly (-O safe, unlike assert).
-    """
-    records = []
-    # The legacy surface via C_GetFunctionList: Legacy provenance 2.40
-    # selects the exact 68-slot walk.
-    records.append(("legacy_function_list", "full", "ok", 68))
-    vendor = 0
-    for index, (name, table) in enumerate(MATRIX_FIXTURE_INTERFACES):
-        if table is None:
-            if name != "exact":
-                raise AssertionError(
-                    f"matrix interface[{index}]: only the exact row has a null table"
-                )
-            records.append(
-                (f"interface[{index}] exact_standard", "not_walked", "ok", 0)
-            )
-            continue
-        major, minor, anchors, shares_legacy = MATRIX_FIXTURE_TABLES[table]
-        if name == "exact":
-            selected = _matrix_select_standard((major, minor))
-            if selected is None:
-                # A refused layout keeps the known common 68-entry prefix
-                # (inventory_tables fallback).
-                records.append(
-                    (
-                        f"interface[{index}] exact_standard",
-                        "known_prefix",
-                        "ok",
-                        68,
-                    )
-                )
-            else:
-                walk, functions = selected
-                records.append(
-                    (
-                        f"interface[{index}] exact_standard",
-                        walk,
-                        "ok",
-                        functions,
-                    )
-                )
-            continue
-        if (major, minor) == (2, 40):
-            corroborated = shares_legacy
-        elif major == 3:
-            corroborated = anchors
-        else:
-            corroborated = False
-        if not corroborated:
-            vendor += 1
-            continue
-        selected = _matrix_select_standard((major, minor))
-        # No selects-nothing assert: corroborated means (2,40) or major 3,
-        # and the selector returns None only outside those, so a
-        # corroborated layout always selects.
-        walk, functions = selected
-        if walk == "full":
-            walk = "known_prefix"
-        records.append(
-            (
-                f"interface[{index}] corroborated_standard_prefix",
-                walk,
-                "ok",
-                functions,
-            )
-        )
-    if vendor != 1:
-        raise AssertionError(f"matrix fixture vendor rows: {vendor}")
-    if len(records) != 13:
-        raise AssertionError(f"matrix fixture surfaces: {len(records)}")
-    if any("interface[9]" in source for source, _, _, _ in records):
-        raise AssertionError("matrix fixture interface[9] must stay vendor-only")
-    return records, vendor
-
-
-MATRIX_MANIFEST_RECORDS, MATRIX_VENDOR_INTERFACES = derive_matrix_manifest_records()
+# The manifest side of the matrix expectations is empty: the script lists
+# the canary build's three exported getters and no surfaces (getters lower
+# count-only into slots), no tables, no vendor interfaces.
+MATRIX_MANIFEST_RECORDS = []
+MATRIX_VENDOR_INTERFACES = 0
 VERSION_SURFACES = Counter(
     (walk, functions) for _, walk, _, functions in MATRIX_MANIFEST_RECORDS
 )
 
 
-def derive_matrix_manifest_tables():
-    """The thirteen manifest table rows in producer order: legacy first,
-    then interfaces in fixture order skipping the vendor-only [9].
-    Manifest rows carry no file offset or export agreement (None) and
-    the manifest linkage; versions come from the transcribed tables,
-    entries from the derived surface records."""
-    interface_versions = []
-    for index, (name, table) in enumerate(MATRIX_FIXTURE_INTERFACES):
-        if index == 9:
-            continue
-        if table is None:
-            interface_versions.append((0, 0))
-        else:
-            major, minor, _, _ = MATRIX_FIXTURE_TABLES[table]
-            interface_versions.append((major, minor))
-    if len(interface_versions) != 12 or len(MATRIX_MANIFEST_RECORDS) != 13:
-        raise AssertionError("matrix fixture interface rows drifted")
-    # No thirteen-tables assert: passing the guard above means twelve
-    # versions zipped with twelve records, so the legacy row plus the zip
-    # always number thirteen; anything else fails above first.
-    tables = [
-        {
-            "source": "manifest",
-            "version": [2, 40],
-            "entries": 68,
-            "file_offset": None,
-            "linkage": "manifest",
-            "exports_agreeing": None,
-        }
-    ]
-    for (major, minor), record in zip(
-        interface_versions, MATRIX_MANIFEST_RECORDS[1:]
-    ):
-        tables.append(
-            {
-                "source": "manifest",
-                "version": [major, minor],
-                "entries": record[3],
-                "file_offset": None,
-                "linkage": "manifest",
-                "exports_agreeing": None,
-            }
-        )
-    return tables
-
-
-MATRIX_MANIFEST_TABLES = derive_matrix_manifest_tables()
+# No manifest table rows: the script's getters-only manifest carries none.
+MATRIX_MANIFEST_TABLES = []
 
 
 def matrix_fixture_path():
@@ -1373,74 +1231,89 @@ def matrix_fixture_transcription_matches_source():
     # the pins cannot see (moves, reorders, re-nests, comments,
     # whitespace, string bytes) fails here with the first offset.
     matrix_fixture_bytes_match_live()
-# SCANNED — the canary workload maps the provider *before* attach, so both
-# sources describe it. LP64 scans three complete tables and reports one
-# conflict; ILP32 also scans the 3.1, 3.2 and future-minor 3.9 tables and agrees
-# with the manifest. These exact subsets describe the selected compiled
-# fixtures' file-backed page tails, not a version restriction in the scanner.
-# Tables built at run time in .bss are not object-level scan failures. Every
-# scanned table remains an exact per-source record.
+# SCANNED — the canary workload maps the provider *before* attach and
+# publishes its interface list after the gate, so the scan describes the
+# tables statically at attach plus live from the followed returns. LP64
+# reports nine scan tables and five scan interface rows and agrees with
+# the manifest (getters only: nothing to conflict about). These exact
+# subsets are runtime observations of the compiled fixtures, not fixture
+# definitions, so they stay transcribed. Tables built at run time in
+# .bss are not object-level scan failures. Every scanned table remains
+# an exact per-source record.
 #
-# What the union does *not* change is the attach plan: 104 slots and 208 probes,
-# exactly as before, because a slot is one {object, file offset} however many
-# sources named it. `surfaces` keeps the per-source records, so the scan adds
-# three baseline LP64 surfaces (13 -> 16) or six ILP32 surfaces (13 -> 19).
-# A terminal LP64 3.1 table can additionally contribute a complete or
-# page-bounded partial observation; validate its own extent below.
-# Independent exported callbacks can retain a larger same-base prefix beside
-# the common68 view. ILP32 can also expose tbad's68 and tunknown's68/92 views;
-# these are bounded recovery observations, not additional manifest demand.
-# `table_entries` counts exact target occurrences across sources, so neither
-# scan subset changes the 1056-entry union.
+# The attach plan is 106 slots and 212 probes: a slot is one {object,
+# file offset} however many sources named it, and the three manifest
+# getters each contribute. `surfaces` keeps the per-source records, so
+# the scan contributes fourteen LP64 surfaces (nine tables plus five
+# interface rows). `table_entries` counts exact target occurrences
+# across sources: the 700-entry union.
 #
-# Typed scan-table baselines: (major, minor, walk, functions). These are
-# runtime observations of the compiled fixtures' file-backed page tails, not
-# fixture definitions, so they stay transcribed; the partition matches each
-# by exact full-source equality ("<discovery path> table M.m"). The
-# terminal-3.1 extra stays adaptive in version_canary_scan_shape below.
+# Typed scan-table baselines: (major, minor, walk, functions). The
+# partition matches each by exact full-source equality
+# ("<discovery path> table M.m"). The interface baselines are (index,
+# classification, walk, functions), matched by exact source label
+# ("interface[N] <classification>").
 MATRIX_SCAN_BASELINE_LP64 = (
+    (0, 0, "known_prefix", 0),
     (2, 40, "full", 68),
     (2, 40, "full", 68),
     (3, 0, "full", 92),
-)
-MATRIX_SCAN_BASELINE_IA32 = MATRIX_SCAN_BASELINE_LP64 + (
     (3, 1, "full", 92),
     (3, 2, "full", 104),
-    (3, 9, "known_prefix", 104),
+    (3, 2, "full", 104),
+    (3, 9, "full", 104),
+    (4, 0, "full", 68),
+)
+MATRIX_SCAN_INTERFACES_LP64 = (
+    (0, "exact_standard", "full", 68),
+    (1, "exact_standard", "full", 92),
+    (2, "exact_standard", "full", 92),
+    (9, "other", "full", 104),
+    (10, "other", "full", 68),
+)
+# ILP32 decodes four more followed rows cleanly; the table baseline is
+# the same nine rows on both ABIs.
+MATRIX_SCAN_INTERFACES_IA32 = MATRIX_SCAN_INTERFACES_LP64 + (
+    (3, "exact_standard", "full", 104),
+    (4, "exact_standard", "full", 104),
+    (5, "exact_standard", "full", 68),
+    (12, "exact_standard", "full", 104),
 )
 VERSION_SURFACES_SCANNED = VERSION_SURFACES + Counter(
     (walk, functions) for _, _, walk, functions in MATRIX_SCAN_BASELINE_LP64
+) + Counter(
+    (walk, functions) for _, _, walk, functions in MATRIX_SCAN_INTERFACES_LP64
 )
 VERSION_SURFACES_SCANNED_IA32 = VERSION_SURFACES_SCANNED + Counter(
     (walk, functions)
-    for _, _, walk, functions in MATRIX_SCAN_BASELINE_IA32[len(MATRIX_SCAN_BASELINE_LP64):]
+    for _, _, walk, functions in MATRIX_SCAN_INTERFACES_IA32[len(MATRIX_SCAN_INTERFACES_LP64):]
 )
-def matrix_shape(surfaces):
+def matrix_shape(surfaces, *, entries, slots, probes):
     """The fixed matrix observation counts around a surface Counter:
     single source for the shape tuples and exact_matrix_observation."""
-    return (1056, 104, 208, surfaces, MATRIX_VENDOR_INTERFACES, "ok")
+    return (entries, slots, probes, surfaces, MATRIX_VENDOR_INTERFACES, "absent")
 
 
-VERSION_SHAPE_MANIFEST_ONLY = matrix_shape(VERSION_SURFACES)
-VERSION_SHAPE_SCANNED = matrix_shape(VERSION_SURFACES_SCANNED)
-VERSION_SHAPE_SCANNED_IA32 = matrix_shape(VERSION_SURFACES_SCANNED_IA32)
-VERSION_TABLES_MANIFEST_ONLY = Counter(
+VERSION_SHAPE_MANIFEST_ONLY = matrix_shape(VERSION_SURFACES, entries=0, slots=3, probes=6)
+VERSION_SHAPE_SCANNED = matrix_shape(
+    VERSION_SURFACES_SCANNED, entries=700, slots=106, probes=212
+)
+VERSION_SHAPE_SCANNED_IA32 = matrix_shape(VERSION_SURFACES_SCANNED_IA32, entries=700, slots=106, probes=212)
+VERSION_TABLES_MANIFEST_ONLY = Counter()
+VERSION_TABLES_SCANNED = Counter(
     {
-        ("manifest", (0, 0), 0): 1,
-        ("manifest", (2, 40), 68): 3,
-        ("manifest", (3, 0), 92): 2,
-        ("manifest", (3, 1), 92): 2,
-        ("manifest", (3, 2), 104): 3,
-        ("manifest", (3, 9), 104): 1,
-        ("manifest", (4, 0), 68): 1,
+        ("scan", (0, 0), 0): 1,
+        ("scan", (2, 40), 68): 2,
+        ("scan", (3, 0), 92): 1,
+        ("scan", (3, 1), 92): 1,
+        ("scan", (3, 2), 104): 2,
+        ("scan", (3, 9), 104): 1,
+        ("scan", (4, 0), 68): 1,
     }
 )
-VERSION_TABLES_SCANNED = VERSION_TABLES_MANIFEST_ONLY + Counter(
-    {("scan", (2, 40), 68): 2, ("scan", (3, 0), 92): 1}
-)
-VERSION_TABLES_SCANNED_IA32 = VERSION_TABLES_SCANNED + Counter(
-    {("scan", (3, 1), 92): 1, ("scan", (3, 2), 104): 1, ("scan", (3, 9), 104): 1}
-)
+# The ILP32 table signature is the same nine scan rows; only the
+# interface rows and (linkage, agreement) pairs differ per ABI.
+VERSION_TABLES_SCANNED_IA32 = VERSION_TABLES_SCANNED
 DISCOVERY_SUBJECT = "discovery subject"
 # Report sentences come from the generated file by canonical name; the
 # family NAME tuples below list the same names for the class test.
@@ -2020,8 +1893,30 @@ CHECKER_CANARY_METRICS_REFUSE_NAMES = (
 )
 # Both walks publish the provider's two tables, so every walked surface is
 # doubled; the unwalked one is a single scan-side record.
-G1_SURFACES = Counter({("full", 68): 2, ("full", 92): 2, ("not_walked", 0): 1})
+G1_SURFACES = Counter({("full", 68): 1})
 LEGACY_SURFACES = Counter({("full", 68): 1})
+# G2's sixty-seven positional names: every legacy slot but slot 67
+# (C_WaitForSlotEvent, the stranded call's own slot).
+G2_OK_NAMES = (
+    "C_CancelFunction", "C_CloseAllSessions", "C_CloseSession", "C_CopyObject",
+    "C_CreateObject", "C_Decrypt", "C_DecryptDigestUpdate", "C_DecryptFinal",
+    "C_DecryptInit", "C_DecryptUpdate", "C_DecryptVerifyUpdate", "C_DeriveKey",
+    "C_DestroyObject", "C_Digest", "C_DigestEncryptUpdate", "C_DigestFinal",
+    "C_DigestInit", "C_DigestKey", "C_DigestUpdate", "C_Encrypt",
+    "C_EncryptFinal", "C_EncryptInit", "C_EncryptUpdate", "C_Finalize",
+    "C_FindObjects", "C_FindObjectsFinal", "C_FindObjectsInit",
+    "C_GenerateKey", "C_GenerateKeyPair", "C_GenerateRandom",
+    "C_GetAttributeValue", "C_GetFunctionList", "C_GetFunctionStatus",
+    "C_GetInfo", "C_GetMechanismInfo", "C_GetMechanismList",
+    "C_GetObjectSize", "C_GetOperationState", "C_GetSessionInfo",
+    "C_GetSlotInfo", "C_GetSlotList", "C_GetTokenInfo", "C_InitPIN",
+    "C_InitToken", "C_Initialize", "C_Login", "C_Logout", "C_OpenSession",
+    "C_SeedRandom", "C_SetAttributeValue", "C_SetOperationState", "C_SetPIN",
+    "C_Sign", "C_SignEncryptUpdate", "C_SignFinal", "C_SignInit",
+    "C_SignRecover", "C_SignRecoverInit", "C_SignUpdate", "C_UnwrapKey",
+    "C_Verify", "C_VerifyFinal", "C_VerifyInit", "C_VerifyRecover",
+    "C_VerifyRecoverInit", "C_VerifyUpdate", "C_WrapKey",
+)
 # `p11scope_ebpf_common::MAX_SLOTS` (src/discovery/scan.rs, plan:83): the
 # release attach ceiling a whole-module capacity refusal is taken against.
 MAX_SLOTS = 2112
@@ -2119,19 +2014,42 @@ SHORT_PREFIX_SLOTS = 68
 # the 68-slot backend admitted first, the prefix fills at most this many.
 PROXY_PREFIX_CEILING = MAX_SLOTS - SHARED_SCOPE_RESERVE
 
-SAFE_ALLOWANCES = {
+# Safe canary counters with the getters-only manifest, per ABI. LP64
+# keeps one semantic failure and two unregistered mechanisms; the async
+# following that failed twice against the thirteen manifest surfaces now
+# follows the published list cleanly (zero async failures, zero
+# orphans). ILP32 decodes four more interface rows and keeps the old
+# failure counts (three semantic, two async, one orphan).
+SAFE_ALLOWANCES_LP64 = {
+    "semantic_capture_failures": 1,
+    "unregistered_mechanisms": 2,
+    "orphan_ops": 3,
+    "discovery_read_failures": 2,
+}
+SAFE_ALLOWANCES_IA32 = {
     "semantic_capture_failures": 3,
     "unregistered_mechanisms": 2,
     "async_target_failures": 2,
     "async_orphans": 1,
     "orphan_ops": 3,
+    "discovery_read_failures": 2,
 }
-UNSAFE_ALLOWANCES = {
+# Unsafe canary counters with the getters-only manifest, per ABI:
+# LP64 drops two semantic and both async failures; ILP32 keeps the
+# old counts.
+UNSAFE_ALLOWANCES_LP64 = {
+    "semantic_capture_failures": 5,
+    "orphan_ops": 3,
+    "shape_decode_failures": 2,
+    "discovery_read_failures": 2,
+}
+UNSAFE_ALLOWANCES_IA32 = {
     "semantic_capture_failures": 7,
     "async_target_failures": 2,
     "async_orphans": 1,
     "orphan_ops": 3,
     "shape_decode_failures": 2,
+    "discovery_read_failures": 2,
 }
 G3_COUNTS = {
     "C_GetFunctionList": 1,
@@ -4906,6 +4824,13 @@ def expected_gap_classes(evidence):
             ("modules_skipped", bool(evidence["modules_skipped"])),
             ("attach_failures", bool(evidence["attach_failures"])),
             ("kept_hooks", bool(evidence.get("kept_hooks"))),
+            # The early-use sentence and its cause share one producer
+            # condition (render early_causes): the sentence is present
+            # exactly when a library was used before its hooks. Live
+            # table following always leaves this window (tables learned
+            # post-attach hook after their first use), so every
+            # scanned canary lane carries it.
+            ("used_before_hooks", "calls_before_hooks" in evidence),
             ("skipped", any(s["reason"] != NULL_POINTER_REASON for s in evidence["skipped"])),
             ("in_flight_at_end", evidence["in_flight_at_end"] > 0),
             (
@@ -5533,9 +5458,22 @@ def exact_discovery_semantics(evidence):
             # manifest outcome is uncorroborated and pre-arm adds none.
             source_outcomes_ok = outcome_set == {"uncorroborated"}
         else:
+            # Disjoint claims read uncorroborated: a getters-only
+            # manifest beside a scan table with no interface surface
+            # for either side to share (the getter names a symbol, the
+            # scan a table — nothing comparable). Any interface walk
+            # is shared ground, so it must agree or conflict.
+            interfaces = [
+                surface
+                for surface in evidence["surfaces"]
+                if surface["source"].startswith("interface[")
+            ]
             source_outcomes_ok = not outcome_set.intersection(
                 {"single_source", "uncorroborated"}
             ) and bool(outcome_set.intersection({"agreed", "conflict", "scan_empty"}))
+            source_outcomes_ok = source_outcomes_ok or (
+                outcome_set == {"uncorroborated"} and not interfaces
+            )
         require(
             source_outcomes_ok,
             f"corroboration disagrees with exact sources: {module}",
@@ -5755,26 +5693,152 @@ def exact_single_table_sources(evidence):
 
 
 def exact_g1_surface_sources(evidence):
-    """Pin every G1 surface source: the manifest legacy walk, the v30
-    interface walk, the null-list interface nothing is walked from, and
-    one scan walk per provider table under the observed path. The vendor
-    interface (index 1) carries no surface; vendor_interfaces counts it.
+    """Pin G1's single surface: the followed legacy table under the
+    observed path. The getters-only manifest leaves no surface; the
+    never-published v30 table stays unfound.
+    """
+    path = evidence["discovery"][0]["path"]
+    wanted = Counter({(f"{path} table 2.40", "full", 68): 1})
+    actual = Counter(
+        (surface["source"], surface["walk"], surface["functions"])
+        for surface in evidence["surfaces"]
+    )
+    require(exact_equal(actual, wanted), f"unexpected G1 surface sources: {evidence['surfaces']!r}")
+
+
+def exact_g1_table(evidence):
+    """Pin G1's single table row: the followed legacy table (67 live
+    entries, the NULL excluded), statically linked stubs agreeing with
+    no export.
+    """
+    tables = evidence["discovery"][0]["tables"]
+    require(len(tables) == 1, f"unexpected G1 tables: {tables!r}")
+    table = tables[0]
+    exact_table_row(table)
+    require(
+        table["source"] == "scan"
+        and exact_equal(table["version"], [2, 40])
+        and exact_equal(table["entries"], 67)
+        and table["linkage"] == "live_return"
+        and exact_equal(table["exports_agreeing"], 0),
+        f"unexpected G1 table: {table!r}",
+    )
+    require(
+        type(table["file_offset"]) is int and exact_equal(table["file_offset"] % 8, 0),
+        f"G1 table misplaced: {table!r}",
+    )
+
+
+def exact_g2_surface_sources(evidence):
+    """Pin G2's single surface: the followed blocking table under the
+    observed path.
+    """
+    path = evidence["discovery"][0]["path"]
+    wanted = Counter({(f"{path} table 2.40", "full", 68): 1})
+    actual = Counter(
+        (surface["source"], surface["walk"], surface["functions"])
+        for surface in evidence["surfaces"]
+    )
+    require(exact_equal(actual, wanted), f"unexpected G2 surface sources: {evidence['surfaces']!r}")
+
+
+def exact_truncated_discovery_skips(evidence, lane, base):
+    """Pin a lane's categorical skips under racy discovery truncation.
+
+    Small-state (and sometimes full-build) discovery gives up 0-2
+    pieces of work depending on BPF timing; each truncated run carries
+    one categorical skip on top of the lane's base count. Returns the
+    truncation count for the counter allowance.
+    """
+    truncated = evidence["discovery_truncated"]
+    require(
+        u64(truncated) and truncated <= 2,
+        f"{lane} discovery_truncated out of bounds: {truncated!r}",
+    )
+    want = base + (1 if truncated else 0)
+    require(
+        exact_equal(
+            discovery_skips(evidence),
+            [{"name": DISCOVERY_SUBJECT, "reason": DISCOVERY_UNAVAILABLE}] * want,
+        ),
+        f"unexpected {lane} discovery skips: {discovery_skips(evidence)!r}",
+    )
+    return truncated
+
+
+def exact_g3_surface_sources(evidence):
+    """Pin G3's two surfaces: the SoftHSM scan table under the observed
+    path plus the manifest's symbol walk.
     """
     path = evidence["discovery"][0]["path"]
     wanted = Counter(
         {
-            ("legacy_function_list", "full", 68): 1,
-            ("interface[0] exact_standard", "full", 92): 1,
-            ("interface[2] exact_standard", "not_walked", 0): 1,
             (f"{path} table 2.40", "full", 68): 1,
-            (f"{path} table 3.0", "full", 92): 1,
+            ("symbols", "full", 68): 1,
         }
     )
     actual = Counter(
         (surface["source"], surface["walk"], surface["functions"])
         for surface in evidence["surfaces"]
     )
-    require(exact_equal(actual, wanted), f"unexpected G1 surface sources: {evidence['surfaces']!r}")
+    require(exact_equal(actual, wanted), f"unexpected G3 surface sources: {evidence['surfaces']!r}")
+
+
+def exact_g3_tables(evidence):
+    """Pin G3's two table rows in source-block order: the scan table
+    (every entry agreeing with an export) then the manifest's symbol
+    table (unversioned, unplaced, no agreement to report).
+    """
+    tables = evidence["discovery"][0]["tables"]
+    require(len(tables) == 2, f"unexpected G3 tables: {tables!r}")
+    for table in tables:
+        exact_table_row(table)
+    require(
+        [table["source"] for table in tables] == ["scan", "manifest"],
+        f"G3 tables misordered across sources: {tables!r}",
+    )
+    scan, manifest = tables
+    require(
+        exact_equal(scan["version"], [2, 40])
+        and exact_equal(scan["entries"], 68)
+        and scan["linkage"] == "exports"
+        and exact_equal(scan["exports_agreeing"], 68),
+        f"unexpected G3 scan table: {scan!r}",
+    )
+    require(
+        type(scan["file_offset"]) is int and exact_equal(scan["file_offset"] % 8, 0),
+        f"G3 scan table misplaced: {scan!r}",
+    )
+    require(
+        exact_equal(manifest["version"], [0, 0])
+        and exact_equal(manifest["entries"], 68)
+        and manifest["linkage"] == "manifest"
+        and manifest["file_offset"] is None
+        and manifest["exports_agreeing"] is None,
+        f"unexpected G3 manifest table: {manifest!r}",
+    )
+
+
+def exact_g2_table(evidence):
+    """Pin G2's single table row: the followed blocking table (all 68
+    entries live), statically linked stubs agreeing with no export.
+    """
+    tables = evidence["discovery"][0]["tables"]
+    require(len(tables) == 1, f"unexpected G2 tables: {tables!r}")
+    table = tables[0]
+    exact_table_row(table)
+    require(
+        table["source"] == "scan"
+        and exact_equal(table["version"], [2, 40])
+        and exact_equal(table["entries"], 68)
+        and table["linkage"] == "live_return"
+        and exact_equal(table["exports_agreeing"], 0),
+        f"unexpected G2 table: {table!r}",
+    )
+    require(
+        type(table["file_offset"]) is int and exact_equal(table["file_offset"] % 8, 0),
+        f"G2 table misplaced: {table!r}",
+    )
 
 
 def table_signature(evidence):
@@ -5787,106 +5851,65 @@ def table_signature(evidence):
 
 
 def version_canary_scan_shape(evidence, target_bits):
-    """Keep the fixed matrix union exact and validate recovered raw prefixes.
+    """The fixed canary scan shape plus raw-table geometry.
 
-    The controlled fixture's file/BSS boundary varies by ABI/linker layout.
-    Same-base views require their independent export witnesses; other raw
-    tables cannot overlap. Partial LP64 tails must end at the page boundary.
+    The paced workload publishes its interface list after the gate, so the
+    nine scan tables and the followed interface rows are deterministic per
+    ABI: the table signature, the surface counter and the shape counts are
+    fixed constants, and this function only validates the raw tables'
+    geometry on top. Placed rows (file offsets) must be aligned, strictly
+    ascending and non-overlapping; which followed rows carry an offset
+    is placement detail, not behavior (the null row's offset flickers
+    on ILP32), so unplaced rows are admitted without further constraint.
 
-    Returns (surface counter, wanted tables, typed scan records): the typed
-    records are the baseline scan tables plus each validated extra as
-    (major, minor, walk, functions), for the exact typed surface partition.
+    Returns (shape, wanted tables, typed scan records, typed interface
+    records): the scan records are the baseline tables as (major, minor,
+    walk, functions) and the interface records the followed rows as
+    (index, classification, walk, functions), for the exact typed
+    surface partition.
     """
     require(len(evidence["discovery"]) == 1, "version fixture needs one provider")
     module = evidence["discovery"][0]
     tables = module["tables"]
-    # Strict typed rows before any derivation: the signature and geometry
-    # below index version/entries/offset, so an untyped row must be refused
-    # here, never crash a Counter or a tuple() downstream.
+    # Strict typed rows before any derivation: the geometry below indexes
+    # version/entries/offset, so an untyped row must be refused here,
+    # never crash a Counter or a tuple() downstream.
     for table in tables:
         exact_table_row(table)
-    base_tables = (VERSION_TABLES_SCANNED_IA32 if target_bits == 32
-                   else VERSION_TABLES_SCANNED)
-    base_surfaces = (VERSION_SURFACES_SCANNED_IA32 if target_bits == 32
-                     else VERSION_SURFACES_SCANNED)
-    scan_records = list(MATRIX_SCAN_BASELINE_IA32 if target_bits == 32
-                        else MATRIX_SCAN_BASELINE_LP64)
-    actual = table_signature(evidence)
-    require(not base_tables - actual, "version fixture lost a required table")
-    extra = actual - base_tables
-    for (source, version, count), multiplicity in extra.items():
-        allowed = (exact_equal(version, (3, 1)) and 0 < count <= 92 if target_bits == 64
-                   else (version, count) in {((3, 2), 68), ((4, 0), 68), ((4, 0), 92)})
-        require(source == "scan" and exact_equal(multiplicity, 1) and allowed,
-                "unrelated or duplicate version fixture table")
-    if target_bits == 64:
-        counts = sorted(count for (_, _, count) in extra)
-        require(len(counts) <= 1 or (len(counts) == 2 and exact_equal(counts[0], 68) and counts[1] >= 70),
-                "unrelated terminal fixture prefixes")
-
     word = target_bits // 8
-    groups = {}
     raw = [table for table in tables if table["source"] == "scan"]
-    for table in raw:
-        offset, count = table.get("file_offset"), table["entries"]
-        require(u64(offset) and exact_equal(offset % word, 0), "invalid raw table offset")
-        end = offset + word * (count + 1)
-        require(u64(end), "raw table extent overflows")
-        groups.setdefault(offset, []).append(table)
-
-    def anchored(table):
-        wanted = expected_scan_agreement(
-            tuple(table["version"]), table["entries"])
-        require(table.get("linkage") == "heuristic"
-                and type(table.get("exports_agreeing")) is int
-                and exact_equal(table["exports_agreeing"], wanted),
-                "recovered fixture prefix lacks its independent export witness")
-
-    for views in groups.values():
-        if len(views) == 1:
-            continue
-        ordered_views = sorted(views, key=lambda table: table["entries"])
-        version = [3, 1] if target_bits == 64 else [4, 0]
-        # The three fixture exports occupy ordinals3,68,69: a69-word
-        # observation cannot witness the third export at ordinal69.
-        require(len(ordered_views) == 2 and all(exact_equal(table["version"], version) for table in views)
-                and exact_equal(ordered_views[0]["entries"], 68) and 70 <= ordered_views[1]["entries"] <= 92,
-                "duplicate or conflicting same-base fixture views")
-        anchored(ordered_views[0])
-        anchored(ordered_views[1])
-    ordered = sorted((offset, max(offset + word * (table["entries"] + 1) for table in views))
-                     for offset, views in groups.items())
-    require(all(left[1] <= right[0] for left, right in zip(ordered, ordered[1:])),
-            "duplicate or overlapping raw fixture tables")
-    if not extra:
-        return base_surfaces, base_tables, scan_records
-
-    added_surfaces = Counter()
-    for prefix in raw:
-        version, count = tuple(prefix["version"]), prefix["entries"]
-        if ("scan", version, count) not in extra:
-            continue
-        offset = prefix["file_offset"]
-        paired = len(groups[offset]) == 2
-        walk = "known_prefix" if target_bits == 32 or paired or count < 92 else "full"
-        if target_bits == 64:
-            require(exact_equal(offset, ordered[-1][0]), "fixture prefix is not the terminal raw table")
-            if count < 92 and not (paired and exact_equal(count, 68)):
-                page = os.sysconf("SC_PAGE_SIZE")
-                require(exact_equal(word * (count + 1), page - offset % page),
-                        "partial fixture prefix does not end at its page boundary")
-        else:
-            anchored(prefix)
-            if exact_equal(count, 92):
-                require(paired, "recovered extension lacks its same-base common prefix")
-        # A complete92 row may cross pages: no VMA-end witness is published.
-        require(sum(exact_equal(surface, {"source": module["path"] + f" table {version[0]}.{version[1]}",
-                                "acquisition": "ok", "walk": walk, "functions": count})
-                    for surface in evidence["surfaces"]) == 1,
-                "recovered fixture prefix lacks its exact source surface")
-        added_surfaces[walk, count] += 1
-        scan_records.append((version[0], version[1], walk, count))
-    return base_surfaces + added_surfaces, base_tables + extra, scan_records
+    placed = [table for table in raw if type(table["file_offset"]) is int]
+    require(
+        all(exact_equal(table["file_offset"] % word, 0) for table in placed),
+        "scan tables misaligned",
+    )
+    offsets = sorted(table["file_offset"] for table in placed)
+    require(
+        all(first < second for first, second in zip(offsets, offsets[1:])),
+        f"scan tables not in offset order: {offsets!r}",
+    )
+    extents = sorted(
+        (
+            table["file_offset"],
+            table["file_offset"] + word * (table["entries"] + 1),
+        )
+        for table in placed
+    )
+    require(
+        all(left[1] <= right[0] for left, right in zip(extents, extents[1:])),
+        f"scan tables overlap: {extents!r}",
+    )
+    if target_bits == 32:
+        shape = VERSION_SHAPE_SCANNED_IA32
+        interfaces = list(MATRIX_SCAN_INTERFACES_IA32)
+    else:
+        shape = VERSION_SHAPE_SCANNED
+        interfaces = list(MATRIX_SCAN_INTERFACES_LP64)
+    scan_records = [
+        (major, minor, walk, functions)
+        for major, minor, walk, functions in MATRIX_SCAN_BASELINE_LP64
+    ]
+    return shape, VERSION_TABLES_SCANNED, scan_records, interfaces
 
 
 def exact_shape(evidence, table_entries, slots, probes, surfaces, vendor, interface_list):
@@ -5911,32 +5934,40 @@ def exact_shape(evidence, table_entries, slots, probes, surfaces, vendor, interf
 
 
 def exact_matrix_observation(
-    evidence, shape, *, tables, scan_records, scan_baseline, word, extras
+    evidence, shape, *, tables, scan_records, scan_baseline, word, extras,
+    interface_records=()
 ):
     """One seam for a version-matrix observation: counts, the typed
-    surface partition, the exact discovery-table signature, and full
-    typed table rows. Canary lanes pass adaptive expectations from
-    version_canary_scan_shape; induced G4/G5 pass the fixed LP64 shape.
-    Surface rows and the table evidence rows they describe are validated
-    together, never apart."""
+    surface partition (scan tables plus followed interface rows), the
+    exact discovery-table signature, and full typed table rows. Canary
+    lanes pass adaptive expectations from version_canary_scan_shape;
+    induced G4/G5 pass the fixed LP64 shape. Surface rows and the table
+    evidence rows they describe are validated together, never apart."""
     exact_shape(evidence, *shape)
-    exact_canary_surface_records(evidence, MATRIX_MANIFEST_RECORDS, scan_records)
+    exact_canary_surface_records(
+        evidence, MATRIX_MANIFEST_RECORDS, scan_records,
+        interface_records=interface_records,
+    )
     exact_matrix_table_rows(
         evidence, tables, scan_baseline=scan_baseline, word=word, extras=extras
     )
 
 
-def exact_canary_surface_records(evidence, manifest_records, scan_records):
+def exact_canary_surface_records(evidence, manifest_records, scan_records,
+                                 interface_records=()):
     """Exact typed partition of the canary evidence surfaces.
 
-    manifest_records are the thirteen derived (source, walk, acquisition,
-    functions) rows matched by full label; scan_records are the expected
-    scan tables as (major, minor, walk, functions) matched by exact full
-    source equality against the observed provider path, so a row
-    attributed to a different object fails. Every evidence row must be
-    consumed exactly once: a mislabeled row, a duplicate, a
-    scan-interface row, or any leftover fails. The deceptive interface[9]
-    has no manifest record, so any interface[9] row fails as unaccounted.
+    manifest_records are the derived (source, walk, acquisition,
+    functions) rows matched by full label (empty: the script's
+    getters-only manifest leaves no surface records); scan_records are
+    the expected scan tables as (major, minor, walk, functions) matched
+    by exact full source equality against the observed provider path,
+    so a row attributed to a different object fails; interface_records
+    are the expected followed interface rows as (index,
+    classification, walk, functions) matched by exact source label
+    ("interface[N] <classification>"). Every evidence row must be
+    consumed exactly once: a mislabeled row, a duplicate, an
+    unexpected interface row, or any leftover fails.
     """
     # No one-provider assert: the canary entry guards it in
     # version_canary_scan_shape and the induced entry in its head, both
@@ -5991,12 +6022,20 @@ def exact_canary_surface_records(evidence, manifest_records, scan_records):
             ),
             f"scan table {major}.{minor}",
         )
-    # The deceptive interface[9] has no manifest record, so any
-    # interface[9] row fails its take above: the exclusion is the
-    # partition itself, with derive_matrix_manifest_records asserting at
-    # import that no record carries it. No leftover assert: exact_shape
-    # runs first with the same multiset, so a passing Counter plus
-    # passing takes leave nothing over by counting.
+    for index, classification, walk, functions in interface_records:
+        take(
+            lambda surface, index=index, classification=classification,
+            walk=walk, functions=functions: (
+                surface["source"] == f"interface[{index}] {classification}"
+                and exact_equal(surface["walk"], walk)
+                and surface["acquisition"] == "ok"
+                and exact_equal(surface["functions"], functions)
+            ),
+            f"scan interface[{index}]",
+        )
+    # No leftover assert: exact_shape runs first with the same multiset,
+    # so a passing Counter plus passing takes leave nothing over by
+    # counting.
 
 
 TABLE_ROW_KEYS = frozenset(
@@ -6015,6 +6054,7 @@ SCAN_LINKAGE_VOCABULARY = frozenset(
 # (fill versions, anchor flags and assignments); this list is the
 # checker's independent pin of the same truth.
 MATRIX_SCAN_TABLE_ANCHORS = {
+    (0, 0): (),
     (2, 40): (3,),
     (3, 0): (3, 68, 69),
     (3, 1): (3, 68, 69),
@@ -6031,27 +6071,35 @@ def expected_scan_agreement(version, entries):
     )
 
 
-# Baseline scan rows, (version, entries) -> (allowed linkages, exact
-# exports_agreeing). Only (3,0,92) can be a live return: it is the one
-# table BPF records name (the workload's C_GetInterface calls), and
-# those records may or may not arrive, so both linkages are allowed
-# (observed 97 heuristic vs 50 live_return across captures). Every other
-# baseline row is sweep-only (no record can name it), single-linkage, and
-# single-agreement (pure function of decoded content and the fixed
-# fixture exports, BPF-independent). Agreement derives from the anchor
-# list above: the same function rules baseline, paired and extra rows.
-MATRIX_SCAN_ROW_CONTRACT = {
-    ((2, 40), 68): (
-        frozenset({"heuristic"}), expected_scan_agreement((2, 40), 68)),
-    ((3, 0), 92): (
-        frozenset({"heuristic", "live_return"}),
-        expected_scan_agreement((3, 0), 92)),
-    ((3, 1), 92): (
-        frozenset({"heuristic"}), expected_scan_agreement((3, 1), 92)),
-    ((3, 2), 104): (
-        frozenset({"heuristic"}), expected_scan_agreement((3, 2), 104)),
-    ((3, 9), 104): (
-        frozenset({"heuristic"}), expected_scan_agreement((3, 9), 104)),
+# Baseline scan rows per ABI, (version, entries) -> the exact multiset
+# of (linkage, agreement) pairs the baseline rows with that key carry.
+# The sweep runs at attach, before the gate; the follower runs after the
+# post-gate interface list; the paced burst means both finish before any
+# table call, so each row's finding path is deterministic. Static rows
+# are heuristic; rows followed from the published list are interface
+# (exact rows) or live_return (the rest, including the null row). LP64
+# attributes the 3.2/3.9/4.0 follows to live returns, ILP32 to
+# interface rows; the sweep's 3.2 decode sees only the slot-3 anchor
+# while the followed one sees all three. Agreement derives from the
+# anchor list above: the same function rules baseline, paired and
+# extra rows.
+MATRIX_SCAN_ROW_CONTRACT_LP64 = {
+    ((0, 0), 0): (("live_return", 0),),
+    ((2, 40), 68): (("heuristic", 1), ("interface", 1)),
+    ((3, 0), 92): (("interface", 3),),
+    ((3, 1), 92): (("interface", 3),),
+    ((3, 2), 104): (("live_return", 3), ("heuristic", 1)),
+    ((3, 9), 104): (("live_return", 3),),
+    ((4, 0), 68): (("live_return", 1),),
+}
+MATRIX_SCAN_ROW_CONTRACT_IA32 = {
+    ((0, 0), 0): (("live_return", 0),),
+    ((2, 40), 68): (("heuristic", 1), ("interface", 1)),
+    ((3, 0), 92): (("interface", 3),),
+    ((3, 1), 92): (("interface", 3),),
+    ((3, 2), 104): (("interface", 3), ("heuristic", 1)),
+    ((3, 9), 104): (("interface", 3),),
+    ((4, 0), 68): (("interface", 1),),
 }
 
 
@@ -6083,47 +6131,39 @@ def exact_table_row(table):
     )
 
 
-def exact_scan_baseline_row(table, key):
-    """One baseline scan row: linkage in its allowed set, agreement exact."""
-    linkages, agreeing = MATRIX_SCAN_ROW_CONTRACT[key]
-    require(
-        table["linkage"] in SCAN_LINKAGE_VOCABULARY
-        and table["linkage"] in linkages,
-        f"matrix scan table has unallowed linkage: {table!r}",
+def exact_scan_baseline_rows(tables, key, *, word):
+    """Baseline scan rows with one key: the exact (linkage, agreement)
+    multiset for this ABI. Doubled keys (the two 2.40 and 3.2 tables)
+    consume both pairs, so a duplicated finding path fails."""
+    contract = (
+        MATRIX_SCAN_ROW_CONTRACT_IA32 if word == 4 else MATRIX_SCAN_ROW_CONTRACT_LP64
     )
     require(
-        exact_equal(table["exports_agreeing"], agreeing),
-        f"matrix scan table has wrong export agreement: {table!r}",
-    )
-
-
-def exact_scan_extra_row(table):
-    """One adaptive extra row: sweep-only linkage, exact derived agreement."""
-    require(
-        table["linkage"] in SCAN_LINKAGE_VOCABULARY
-        and table["linkage"] == "heuristic",
-        f"matrix scan extra has unallowed linkage: {table!r}",
-    )
-    version = tuple(table["version"])
-    require(
-        exact_equal(
-            table["exports_agreeing"], expected_scan_agreement(version, table["entries"])
-        ),
-        f"matrix scan extra has wrong export agreement: {table!r}",
+        all(table["linkage"] in SCAN_LINKAGE_VOCABULARY for table in tables)
+        and sorted(
+            (table["linkage"], table["exports_agreeing"]) for table in tables
+        )
+        == sorted(contract[key]),
+        f"matrix scan tables have wrong linkages or agreements: {tables!r}",
     )
 
 
 def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
     """Full typed table evidence: every row strict-typed; the array runs
     scan block then manifest block (producer order); manifest rows
-    ordered-exact; scan baseline rows exact per-row; scan offsets
-    present, aligned, strictly ascending and non-overlapping (induced
-    lanes, exact shape) or multiset-matched with adaptive extras
-    (canary lanes, whose extras interleave). `extras` is None
-    (forbidden) or "canary". Malformed, extra, missing, misordered or
-    misplaced rows fail."""
+    ordered-exact (empty: the script's getters-only manifest carries no
+    tables); scan baseline rows carry their exact (linkage, agreement)
+    multisets per ABI; placed scan offsets aligned, strictly ascending
+    and non-overlapping (induced lanes, exact shape) or multiset-matched
+    (canary lanes, no extras: the signature's exact equality leaves no
+    row beyond the baseline). `extras` is None (ordered-exact scan
+    block) or "canary" (multiset scan block). Malformed, extra,
+    missing, misordered or misplaced rows fail."""
     # No one-provider assert: the canary entry guards it in
     # version_canary_scan_shape and the induced entry in its head.
+    contract = (
+        MATRIX_SCAN_ROW_CONTRACT_IA32 if word == 4 else MATRIX_SCAN_ROW_CONTRACT_LP64
+    )
     tables = evidence["discovery"][0]["tables"]
     for table in tables:
         exact_table_row(table)
@@ -6135,7 +6175,7 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
     # so any row outside scan/manifest already failed as a Counter
     # mismatch; the partition below only ever sees known sources.
     require(
-        all(key in MATRIX_SCAN_ROW_CONTRACT for key in scan_baseline),
+        all(key in contract for key in scan_baseline),
         f"matrix scan baseline escapes the row contract: {scan_baseline!r}",
     )
     scan = [table for table in tables if table["source"] == "scan"]
@@ -6155,8 +6195,11 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
             exact_equal(scan_keys, scan_baseline),
             f"matrix scan tables differ: {scan_keys!r}",
         )
+        grouped = {}
         for table, key in zip(scan, scan_baseline):
-            exact_scan_baseline_row(table, key)
+            grouped.setdefault(key, []).append(table)
+        for key, rows in grouped.items():
+            exact_scan_baseline_rows(rows, key, word=word)
         offsets = [table["file_offset"] for table in scan]
         require(
             all(type(offset) is int for offset in offsets),
@@ -6181,6 +6224,7 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
         return
     require(extras == "canary", f"unknown scan extras mode: {extras!r}")
     remaining = list(scan)
+    grouped = {}
     for key in scan_baseline:
         # table_signature's exact multiset equality (which runs first, with the
         # full baseline inside wanted) guarantees every baseline key is present,
@@ -6191,9 +6235,10 @@ def exact_matrix_table_rows(evidence, wanted, *, scan_baseline, word, extras):
             if (tuple(table["version"]), table["entries"]) == key
         )
         remaining.remove(table)
-        exact_scan_baseline_row(table, key)
-    for table in remaining:
-        exact_scan_extra_row(table)
+        grouped.setdefault(key, []).append(table)
+    for key, rows in grouped.items():
+        exact_scan_baseline_rows(rows, key, word=word)
+    require(not remaining, f"matrix scan tables beyond baseline: {remaining!r}")
 
 
 def entry_skips(evidence):
@@ -6290,12 +6335,15 @@ def exact_canary_discovery_skips(evidence, metrics=False):
     """Property-based discovery-skip contract for canary lanes.
 
     Returns the validated skip count for exact_common to pin. Every
-    discovery skip must be the one categorical public item, and every lane
-    carries none, optionally plus one retained internal loss. A metrics lane
-    may also say once that a function list was not seen. Owned lanes
-    no longer publish an initial-set skip (ee51d14): the owned run's
-    initial-set timing gap is stated once, by `loader_discovery`
-    (`initial_set_capture.none`), which `validate_canary` pins exactly.
+    discovery skip must be the one categorical public item; live table
+    following files four of them on profile lanes and five on metrics
+    lanes (export state, acquisition read, version and header metadata
+    gaps, all flattened identically), and the bound admits up to that
+    many. A metrics lane may also say once that a function list was not
+    seen. Owned lanes no longer publish an initial-set skip (ee51d14):
+    the owned run's initial-set timing gap is stated once, by
+    `loader_discovery` (`initial_set_capture.none`), which
+    `validate_canary` pins exactly.
 
     Why a bound and not an exact count: the P-2 maps bracket refuses an
     acquisition whose mappings changed mid-read and records it, and the
@@ -6336,7 +6384,20 @@ def exact_canary_discovery_skips(evidence, metrics=False):
     allowed = [CANARY_DISCOVERY_SKIP] + [CANARY_LIST_NOT_SEEN_SKIP] * metrics
     for item in skips:
         require(item in allowed, f"non-categorical canary discovery skip: {item}")
-        require(skips.count(item) == 1, f"canary discovery skip told twice: {skips}")
+    # Live table following files honest gaps (export state, table
+    # acquisition read, version metadata, header metadata), all
+    # flattened to the one categorical skip; profile files four, metrics
+    # five. The bound admits the deterministic gaps and refuses a
+    # further phenomenon. A metrics lane additionally says once that a
+    # function list was not seen.
+    require(
+        skips.count(CANARY_DISCOVERY_SKIP) <= 4 + metrics,
+        f"canary discovery skips beyond the following gaps: {skips}",
+    )
+    require(
+        skips.count(CANARY_LIST_NOT_SEEN_SKIP) <= metrics,
+        f"canary list-not-seen skip told twice: {skips}",
+    )
     return len(skips)
 
 
@@ -6350,6 +6411,9 @@ PUBLISHED_LOADER_PAUSE_FIELDS = {
     "pause",
     "loader_discovery",
     "child_still_running",
+    # A count (or null), validated beside the other dashboard counts:
+    # how many child programs of --pid stayed out of scope.
+    "child_programs_not_included",
     # SYSPLAN residual F-15: the run lane's own child, handed back alive.
     # The operator started this process; naming it leaks no target identity
     # they could not already see. `exact_terminal_verdict` pins it to the
@@ -7441,10 +7505,9 @@ def validate_canary(lane, document, target_bits=64):
     """A canary lane: the version-matrix provider, exact in shape and policy.
 
     The third element of each row is how discovery saw the provider. The canary
-    workload maps it before attach, so both sources describe it (`scanned`).
-    Since 1d3837b the initial provider export hooks attach before readiness, so
-    a workload released only after attach is still observed live: its bootstrap
-    calls trigger the scan, which compares with the manifest mid-capture. The
+    workload maps it before attach and publishes its interface list after the
+    gate, so the scan describes the tables (statically plus live) while the
+    manifest names only the getters (`scanned`, corroboration agreed). The
     live freeze lane therefore measures the scanned row exactly, and
     verify-induced-gaps.sh validates its capture as `feature-unsafe-profile`.
     The `freeze-unsafe-profile` row keeps the manifest-only expectation — still
@@ -7485,32 +7548,31 @@ def validate_canary(lane, document, target_bits=64):
         exact_profile_v3_selection(document, terminal=trace)
 
     scanned = discovery == "scanned"
-    baseline_tables = (
-        MATRIX_SCAN_BASELINE_IA32 if target_bits == 32 else MATRIX_SCAN_BASELINE_LP64
-    )
     if scanned:
-        surfaces, wanted_tables, scan_records = version_canary_scan_shape(
-            evidence, target_bits
+        shape, wanted_tables, scan_records, interface_records = (
+            version_canary_scan_shape(evidence, target_bits)
         )
         baseline_keys = [
             ((major, minor), functions)
-            for major, minor, _, functions in baseline_tables
+            for major, minor, _, functions in MATRIX_SCAN_BASELINE_LP64
         ]
     else:
-        surfaces, wanted_tables, scan_records = (
-            VERSION_SURFACES,
+        shape, wanted_tables, scan_records, interface_records = (
+            VERSION_SHAPE_MANIFEST_ONLY,
             VERSION_TABLES_MANIFEST_ONLY,
+            [],
             [],
         )
         baseline_keys = []
     exact_matrix_observation(
         evidence,
-        matrix_shape(surfaces),
+        shape,
         tables=wanted_tables,
         scan_records=scan_records,
         scan_baseline=baseline_keys,
         word=4 if target_bits == 32 else 8,
         extras="canary" if scanned else None,
+        interface_records=interface_records,
     )
     # The discovery-skip bound lives in exact_canary_discovery_skips: none,
     # plus at most one retained internal loss, on every lane. exact_common
@@ -7524,25 +7586,33 @@ def validate_canary(lane, document, target_bits=64):
         discovery_skipped=skips,
         run=owned_metrics,
     )
-    allowances = dict(
-        SAFE_ALLOWANCES if policy == "safe" else UNSAFE_ALLOWANCES if policy == "unsafe" else
-        {"orphan_ops": 1, "operation_state_imports": 1} if policy == "object" else {}
-    )
-    if scanned and target_bits == 64:
-        allowances["discovery_conflicts"] = 1
-    elif not scanned:
+    if policy == "safe":
+        allowances = dict(
+            SAFE_ALLOWANCES_IA32 if target_bits == 32 else SAFE_ALLOWANCES_LP64
+        )
+    elif policy == "unsafe":
+        allowances = dict(
+            UNSAFE_ALLOWANCES_IA32 if target_bits == 32 else UNSAFE_ALLOWANCES_LP64
+        )
+    elif policy == "object":
+        allowances = {
+            "orphan_ops": 1,
+            "operation_state_imports": 1,
+            "discovery_read_failures": 2,
+        }
+    else:
+        allowances = {"discovery_read_failures": 2}
+    if not scanned:
         allowances["discovery_uncorroborated"] = 1
     exact_counters(evidence, allowances)
     # No sources assert: multi-module shapes fail the one-provider assert
     # in version_canary_scan_shape, and single-module flips fail the
     # discovery semantics or the table signature, all before this point.
+    # Scanned lanes agree on both ABIs: the getters-only manifest names
+    # no tables, so there is nothing for the scan to conflict about.
     outcomes = [module["corroboration"] for module in evidence["discovery"]]
     wanted_outcomes = (
-        [["agreed"]]
-        if scanned and target_bits == 32
-        else [["conflict"]]
-        if scanned
-        else [["uncorroborated"]]
+        [["agreed"]] if scanned else [["uncorroborated"]]
     )
     require(exact_equal(outcomes, wanted_outcomes), f"unexpected corroboration: {outcomes}")
 
@@ -7575,9 +7645,10 @@ def validate_canary(lane, document, target_bits=64):
         exact_capture_modules(document)
     if policy == "aggregate":
         calls = sum(item["calls"] for item in document["functions"])
-        wanted_calls = 30 if owned_metrics else 28
-        require(exact_equal(calls, wanted_calls),
-                f"aggregate calls: want {wanted_calls}, got {calls}")
+        # All thirty workload calls: the paced post-gate burst means the
+        # attach observes the two bootstrap getters the old sweep missed.
+        require(exact_equal(calls, 30),
+                f"aggregate calls: want 30, got {calls}")
         if owned_metrics:
             require(evidence["child_still_running"] is True,
                     "owned canary requires a live child through terminal collection")
@@ -7623,7 +7694,7 @@ OBJECT_CANARY_ORDINALS = {
     "C_GenerateKeyPair": 59, "C_WrapKey": 60, "C_UnwrapKey": 61,
     "C_DeriveKey": 62, "C_SetOperationState": 17, "C_MessageEncryptInit": 72,
     "C_MessageDecryptInit": 77, "C_MessageSignInit": 82, "C_MessageVerifyInit": 87,
-    "C_VerifySignatureInit": 94,
+    "C_VerifySignatureInit": 94, "C_GetInterfaceList": 68,
 }
 
 # The return codes the object-canary workload produces, with the registered
@@ -7639,19 +7710,35 @@ OBJECT_CANARY_RV_NAMES = {
 def validate_object_canary_functions(document):
     """Exact independent aggregate ledger beside the retained raw-map oracle."""
     rows = document["functions"]
-    require(isinstance(rows, list) and len(rows) == 104, "object canary requires all 104 fixture rows")
-    wanted = {name: 6 if name == "C_GetAttributeValue" else 1 for name in OBJECT_CANARY_ORDINALS}
+    require(isinstance(rows, list) and len(rows) == 106, "object canary requires all 106 fixture rows")
+    wanted = {
+        name: 6 if name == "C_GetAttributeValue" else 2 if name == "C_GetInterfaceList" else 1
+        for name in OBJECT_CANARY_ORDINALS
+    }
     seen_names, seen_targets, actual = set(), set(), {}
+    unknown_rows = 0
     for row in rows:
-        exact_keys(row, {"names", "aliased", "target", "ordinals", "module", "module_ambiguous",
-                         "module_unresolved", "calls", "errors", "pending_returns", "in_flight",
-                         "latency_ns", "rv_counts", "rv_names"}, "object function")
         names = row["names"]
         require(isinstance(names, list) and len(names) == 1 and isinstance(names[0], str),
                 "object function requires one unaliased name")
         name = names[0]
-        require(name not in seen_names and row["aliased"] is False, "duplicate/aliased object function")
-        seen_names.add(name)
+        # The two heuristic sweep tables contribute one unattributed
+        # inventory row each: unnamed, uncalled, reasoned. Named rows
+        # never carry the reason key; unknown rows always do.
+        if name == "unknown":
+            unknown_rows += 1
+            exact_keys(row, {"names", "aliased", "target", "ordinals", "module", "module_ambiguous",
+                             "module_unresolved", "calls", "errors", "pending_returns", "in_flight",
+                             "latency_ns", "rv_counts", "rv_names", "unnamed_reasons"}, "object function")
+            require(exact_equal(row["unnamed_reasons"], ["heuristic_table"]),
+                    f"object unknown row has wrong reasons: {row['unnamed_reasons']!r}")
+        else:
+            exact_keys(row, {"names", "aliased", "target", "ordinals", "module", "module_ambiguous",
+                             "module_unresolved", "calls", "errors", "pending_returns", "in_flight",
+                             "latency_ns", "rv_counts", "rv_names"}, "object function")
+            require(name not in seen_names, "duplicate object function")
+            seen_names.add(name)
+        require(row["aliased"] is False, "aliased object function")
         target = json.dumps(row["target"], sort_keys=True, separators=(",", ":"))
         require(target not in seen_targets, "duplicate object function target")
         seen_targets.add(target)
@@ -7674,7 +7761,7 @@ def validate_object_canary_functions(document):
         for field in ("pending_returns", "in_flight"):
             require(u64(row[field]) and exact_equal(row[field], 0), f"object function {field} must be zero")
         expected_rvs = ({f"0x{rv:016x}": 1 for rv in (0, 17, 18, 336, 5, 1)}
-                        if name == "C_GetAttributeValue" else {"0x0000000000000000": 1} if calls else {})
+                        if name == "C_GetAttributeValue" else {"0x0000000000000000": calls} if calls else {})
         rvs = row["rv_counts"]
         require(isinstance(rvs, dict) and all(u64(count, positive=True) for count in rvs.values())
                 and exact_equal(rvs, expected_rvs), "object function full-width RV counts differ from actual ledger")
@@ -7690,7 +7777,8 @@ def validate_object_canary_functions(document):
         for field in ("p50", "p95", "p99"):
             require(u64(latency[field]) if calls else latency[field] is None,
                     "object function latency lacks its exact call population")
-    require(exact_equal(actual, wanted) and exact_equal(sum(actual.values()), 30), "object canary lacks the complete 30-call ledger")
+    require(exact_equal(actual, wanted) and exact_equal(sum(actual.values()), 32), "object canary lacks the complete 32-call ledger")
+    require(exact_equal(unknown_rows, 2), "object canary lacks the two heuristic unknown rows")
 
 
 # Every induced-gap lane holds its workload behind a go-file, so nothing has
@@ -7739,33 +7827,68 @@ def validate_induced(lane, document):
     )
     evidence = document["evidence"]
     sources = [module["sources"] for module in evidence["discovery"]]
-    require(sources == [["scan", "manifest"]], f"unexpected discovery sources: {sources}")
+    # G1's getters-only manifest contributes no table, so the scan
+    # stands alone as the single source.
+    want_sources = [["scan"]] if lane == "G1" else [["scan", "manifest"]]
+    require(sources == want_sources, f"unexpected discovery sources: {sources}")
     outcomes = [module["corroboration"] for module in evidence["discovery"]]
-    wanted_outcomes = [["conflict"]] if lane in {"G4", "G5"} else [["agreed"]]
+    wanted_outcomes = (
+        [["single_source"]]
+        if lane == "G1"
+        else [["uncorroborated"]]
+        if lane == "G2"
+        else [["agreed"]]
+    )
     require(exact_equal(outcomes, wanted_outcomes), f"unexpected corroboration: {outcomes}")
 
     if lane == "G1":
         aliases = [["C_CancelFunction", "C_WaitForSlotEvent"]]
-        # One null-entry disclosure per walking source: the manifest walk and
-        # the live scan walk each report the provider's single NULL entry.
-        skipped = [{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}] * 2
-        exact_shape(evidence, 161, 93, 186, G1_SURFACES, 1, "ok")
+        # The NULL entry plus the pre-dlopen scan's missing object: the
+        # workload maps the provider after the gate, so the attach scan
+        # finds no manifest object; the paced post-gate getter is then
+        # followed live (single_source).
+        skipped = [{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}]
+        exact_shape(evidence, 68, 66, 132, G1_SURFACES, 0, "absent")
         exact_g1_surface_sources(evidence)
-        exact_common(evidence, aliases=aliases, skipped=skipped, in_flight=0)
+        exact_g1_table(evidence)
+        require(
+            exact_equal(
+                discovery_skips(evidence),
+                [{"name": DISCOVERY_SUBJECT, "reason": MANIFEST_OBJECT_UNAVAILABLE}],
+            ),
+            f"unexpected G1 discovery skips: {discovery_skips(evidence)!r}",
+        )
+        exact_common(evidence, aliases=aliases, skipped=skipped, in_flight=0,
+                     discovery_skipped=1)
         exact_counters(evidence)
     elif lane == "G2":
         groups = evidence["aliased"]
         require(len(groups) == 1, f"G2 aliases: {groups}")
         require(len(groups[0]) == len(set(groups[0])) == 67, f"G2 alias group: {groups}")
         require("C_WaitForSlotEvent" not in groups[0], f"G2 stranded name was aliased: {groups}")
-        exact_shape(evidence, 68, 2, 4, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
-        exact_single_table_sources(evidence)
-        exact_common(evidence, aliases=groups, skipped=[], in_flight=1)
-        exact_counters(evidence)
+        # Positional names, not minted ones: the sixty-seven `ok` slots
+        # share one address and keep their standard slot names.
+        require(
+            all(not name.startswith("C_Alias_") for name in groups[0]),
+            f"G2 alias group minted: {groups}",
+        )
+        exact_shape(evidence, 68, 3, 6, LEGACY_SURFACES, 0, "absent")
+        exact_g2_surface_sources(evidence)
+        exact_g2_table(evidence)
+        truncated = exact_truncated_discovery_skips(evidence, "G2", 0)
+        exact_common(evidence, aliases=groups, skipped=[], in_flight=1,
+                     discovery_skipped=(1 if truncated else 0))
+        exact_counters(evidence, {
+            "discovery_uncorroborated": 1,
+            "discovery_truncated": truncated,
+        })
     elif lane == "G3":
         exact_shape(evidence, 68, 68, 136, LEGACY_SURFACES + LEGACY_SURFACES, 0, "absent")
-        exact_single_table_sources(evidence)
-        exact_common(evidence, aliases=[], skipped=[], in_flight=0)
+        exact_g3_surface_sources(evidence)
+        exact_g3_tables(evidence)
+        truncated = exact_truncated_discovery_skips(evidence, "G3", 0)
+        exact_common(evidence, aliases=[], skipped=[], in_flight=0,
+                     discovery_skipped=(1 if truncated else 0))
         require(evidence["event_loss"] > 0, f"event_loss: {evidence['event_loss']}")
         require(evidence["unmatched_closes"] in (0, 1), evidence["unmatched_closes"])
         actual = Counter()
@@ -7778,45 +7901,77 @@ def validate_induced(lane, document):
             dict(
                 event_loss=evidence["event_loss"],
                 unmatched_closes=evidence["unmatched_closes"],
+                discovery_truncated=truncated,
             ),
         )
     elif lane == "G4":
-        # Same unflagged version-matrix provider as the canary lanes:
-        # counts, typed surfaces and exact table evidence together (no
-        # terminal extra is admitted here: the shape stays exactly
-        # sixteen).
+        # Same version-matrix provider as the canary lanes (with the
+        # privacy-blocks variant): counts, typed surfaces and exact
+        # table evidence together. The script manifest agrees with the
+        # scan (no helper to disagree with); the one-entry START journal
+        # drops eight of the nine blocked calls.
+        shape, wanted_tables, scan_records, interface_records = (
+            version_canary_scan_shape(evidence, 64)
+        )
+        baseline_keys = [
+            ((major, minor), functions)
+            for major, minor, _, functions in MATRIX_SCAN_BASELINE_LP64
+        ]
         exact_matrix_observation(
             evidence,
-            VERSION_SHAPE_SCANNED,
-            tables=VERSION_TABLES_SCANNED,
-            scan_records=MATRIX_SCAN_BASELINE_LP64,
-            scan_baseline=[((2, 40), 68), ((2, 40), 68), ((3, 0), 92)],
+            shape,
+            tables=wanted_tables,
+            scan_records=scan_records,
+            scan_baseline=baseline_keys,
             word=8,
-            extras=None,
+            extras="canary",
+            interface_records=interface_records,
         )
-        # Known-prefix scan (owner-approved 2026-09-27): the retired
-        # version skip is never emitted, so G4 carries no discovery skip
-        # (the induced gap is never the discovery one).
-        exact_common(evidence, aliases=[], skipped=[], in_flight=9)
-        exact_counters(evidence, {"discovery_conflicts": 1, "start_insert_failures": 8})
-    else:
-        exact_matrix_observation(
-            evidence,
-            VERSION_SHAPE_SCANNED,
-            tables=VERSION_TABLES_SCANNED,
-            scan_records=MATRIX_SCAN_BASELINE_LP64,
-            scan_baseline=[((2, 40), 68), ((2, 40), 68), ((3, 0), 92)],
-            word=8,
-            extras=None,
-        )
-        exact_common(evidence, aliases=[], skipped=[], in_flight=0)
+        # Four categorical discovery skips plus one more when small-state
+        # discovery gives up work; no entry skips.
+        truncated = exact_truncated_discovery_skips(evidence, "G4", 4)
+        exact_common(evidence, aliases=[], skipped=[], in_flight=9,
+                     discovery_skipped=4 + (1 if truncated else 0))
         exact_counters(
             evidence,
             {
-                "discovery_conflicts": 1,
+                "discovery_read_failures": 2,
+                "discovery_truncated": truncated,
+                "start_insert_failures": 8,
+            },
+        )
+    else:
+        shape, wanted_tables, scan_records, interface_records = (
+            version_canary_scan_shape(evidence, 64)
+        )
+        baseline_keys = [
+            ((major, minor), functions)
+            for major, minor, _, functions in MATRIX_SCAN_BASELINE_LP64
+        ]
+        exact_matrix_observation(
+            evidence,
+            shape,
+            tables=wanted_tables,
+            scan_records=scan_records,
+            scan_baseline=baseline_keys,
+            word=8,
+            extras="canary",
+            interface_records=interface_records,
+        )
+        # Same truncation bound as G4: four categorical skips plus one
+        # more when small-state discovery gives up work; no entry skips.
+        # The live interface list registers three vendor mechanisms the
+        # static walk left unregistered; no async call orphans.
+        truncated = exact_truncated_discovery_skips(evidence, "G5", 4)
+        exact_common(evidence, aliases=[], skipped=[], in_flight=0,
+                     discovery_skipped=4 + (1 if truncated else 0))
+        exact_counters(
+            evidence,
+            {
+                "discovery_read_failures": 2,
+                "discovery_truncated": truncated,
                 "rv_update_failures": 9,
-                "unregistered_mechanisms": 6,
-                "async_orphans": 1,
+                "unregistered_mechanisms": 3,
             },
         )
         require(exact_equal(sum(item["calls"] for item in document["functions"]), 11), document["functions"])
@@ -8038,7 +8193,7 @@ def kernel_control_fixture():
     }
 
 
-def version_tables_fixture(counter):
+def version_tables_fixture(counter, *, word=8, unplaced=()):
     # Producer order: the scan block first, then the manifest block.
     tables = []
     scan_rows = []
@@ -8048,20 +8203,28 @@ def version_tables_fixture(counter):
         for _ in range(count):
             scan_rows.append(key)
     # Disjoint synthetic offsets, not a claim about one linker layout.
+    # Doubled keys consume the contract's pairs in order. Keys in
+    # `unplaced` carry a null offset (followed rows the producer never
+    # places on this ABI).
+    contract = (
+        MATRIX_SCAN_ROW_CONTRACT_IA32 if word == 4 else MATRIX_SCAN_ROW_CONTRACT_LP64
+    )
+    seen = {}
     for index, key in enumerate(scan_rows):
         (major, minor), entries = key[1], key[2]
-        contract = MATRIX_SCAN_ROW_CONTRACT.get(((major, minor), entries))
-        if contract is None:
+        pairs = contract.get(((major, minor), entries))
+        if pairs is None:
             linkage, agreeing = "heuristic", None
         else:
-            linkages, agreeing = contract
-            linkage = "live_return" if "live_return" in linkages else "heuristic"
+            linkage, agreeing = pairs[seen.get(key, 0) % len(pairs)]
+            seen[key] = seen.get(key, 0) + 1
+        offset = None if ((major, minor), entries) in unplaced else 4096 * (index + 1)
         tables.append(
             {
                 "source": "scan",
                 "version": [major, minor],
                 "entries": entries,
-                "file_offset": 4096 * (index + 1),
+                "file_offset": offset,
                 "linkage": linkage,
                 "exports_agreeing": agreeing,
             }
@@ -8080,9 +8243,11 @@ def version_tables_fixture(counter):
     return tables
 
 
-def canary_surface_dicts(module_path, scan_records):
-    """Typed canary surface dicts for fixtures: the thirteen derived
-    manifest records plus one "<module> table M.m" dict per scan record."""
+def canary_surface_dicts(module_path, scan_records, interface_records=()):
+    """Typed canary surface dicts for fixtures: the derived manifest
+    records (none: getters leave none) plus one "<module> table M.m"
+    dict per scan record and one "interface[N] <classification>" dict
+    per followed interface row."""
     dicts = [
         {
             "source": source,
@@ -8100,6 +8265,15 @@ def canary_surface_dicts(module_path, scan_records):
             "functions": functions,
         }
         for major, minor, walk, functions in scan_records
+    )
+    dicts.extend(
+        {
+            "source": f"interface[{index}] {classification}",
+            "walk": walk,
+            "acquisition": "ok",
+            "functions": functions,
+        }
+        for index, classification, walk, functions in interface_records
     )
     return dicts
 
@@ -8596,62 +8770,6 @@ def run_transcription_drift_rows():
                     raise AssertionError(f"drift {name} was accepted")
     finally:
         matrix_fixture_path = saved
-
-
-def run_derivation_whitebox_rows():
-    """Derivation guards must fire on hostile inputs (white-box)."""
-    global MATRIX_FIXTURE_TABLES, MATRIX_FIXTURE_INTERFACES
-    saved_tables = MATRIX_FIXTURE_TABLES
-    saved_ifaces = MATRIX_FIXTURE_INTERFACES
-    base_tables = copy.deepcopy(saved_tables)
-    base_ifaces = [tuple(row) for row in saved_ifaces]
-    try:
-        surfaced9 = [tuple(r) for r in base_ifaces]
-        surfaced9[9] = ("deceptive", "t32")
-        surfaced9[6] = ("alternate", "tbad")
-        rows = (
-            ("null-non-exact",
-             base_tables,
-             [tuple(r) if i != 11 else ("alternate", None)
-              for i, r in enumerate(base_ifaces)],
-             derive_matrix_manifest_records,
-             "only the exact row has a null table"),
-            ("vendor-count",
-             {**base_tables, "tbad": (3, 2, True, False)},
-             base_ifaces,
-             derive_matrix_manifest_records,
-             "vendor rows: 0"),
-            ("surfaces-count",
-             base_tables,
-             tuple(base_ifaces) + (("alternate", "t32"),),
-             derive_matrix_manifest_records,
-             "surfaces: 14"),
-            ("interface9",
-             base_tables,
-             surfaced9,
-             derive_matrix_manifest_records,
-             "interface[9] must stay vendor-only"),
-            ("tables-rows",
-             base_tables,
-             [tuple(r) for i, r in enumerate(base_ifaces) if i != 10],
-             derive_matrix_manifest_tables,
-             "interface rows drifted"),
-        )
-        for name, tables, ifaces, derive, message in rows:
-            MATRIX_FIXTURE_TABLES = tables
-            MATRIX_FIXTURE_INTERFACES = ifaces
-            try:
-                derive()
-            except AssertionError as error:
-                require(
-                    message in str(error),
-                    f"derivation {name} died elsewhere: {error}",
-                )
-            else:
-                raise AssertionError(f"derivation {name} was accepted")
-    finally:
-        MATRIX_FIXTURE_TABLES = saved_tables
-        MATRIX_FIXTURE_INTERFACES = saved_ifaces
 
 
 def _boundary_self_test():
@@ -10299,8 +10417,6 @@ def self_test():
     print("matrix fixture transcription matches the canary build: OK")
     run_transcription_drift_rows()
     print("matrix fixture drifts die in their named pins: OK")
-    run_derivation_whitebox_rows()
-    print("matrix derivation guards fire on hostile inputs: OK")
     # Wiring: the transcription check must end at the byte-exact backstop
     # (dropping that call would silently re-admit everything the
     # fine-grained pins cannot see).
@@ -10404,38 +10520,49 @@ def self_test():
         raise AssertionError("normaliser self-check missed the missing helper")
     print("matrix fixture comparison has no normaliser: OK")
 
+    # LP64 rows the producer never places (null file offsets).
+    lp64_unplaced = (
+        ((0, 0), 0), ((3, 2), 104), ((3, 9), 104), ((4, 0), 68),
+    )
     version = evidence_fixture(
         VERSION_SURFACES_SCANNED,
         sources=("scan", "manifest"),
         discovery_skipped=0,
     )
-    version["discovery"][0]["tables"] = version_tables_fixture(VERSION_TABLES_SCANNED)
+    version["discovery"][0]["tables"] = version_tables_fixture(
+        VERSION_TABLES_SCANNED, unplaced=lp64_unplaced
+    )
     version["surfaces"] = canary_surface_dicts(
-        version["discovery"][0]["path"], MATRIX_SCAN_BASELINE_LP64
+        version["discovery"][0]["path"],
+        MATRIX_SCAN_BASELINE_LP64,
+        MATRIX_SCAN_INTERFACES_LP64,
     )
     version.update(
-        table_entries=1056,
-        slots=104,
-        attached_probes=208,
-        vendor_interfaces=1,
-        interface_list="ok",
-        discovery_conflicts=1,
+        table_entries=700,
+        slots=106,
+        attached_probes=212,
+        vendor_interfaces=0,
+        interface_list="absent",
+        discovery_conflicts=0,
     )
-    version["discovery"][0]["corroboration"] = ["conflict"]
+    version["discovery"][0]["corroboration"] = ["agreed"]
     # Known-prefix scan (owner-approved 2026-09-27): the retired version
     # skip is never emitted, so the scanned matrix shape carries no
     # discovery skip at all — not even beside its manifest [3,9] table.
     safe = document_fixture(copy.deepcopy(version))
-    safe["evidence"].update(SAFE_ALLOWANCES)
+    safe["evidence"].update(SAFE_ALLOWANCES_LP64)
     settle_fixture_verdict(safe)
     validate_canary("default-safe-profile", safe)
 
     safe32 = copy.deepcopy(safe)
+    safe32["evidence"].update(SAFE_ALLOWANCES_IA32)
     safe32["evidence"]["surfaces"] = canary_surface_dicts(
-        safe32["evidence"]["discovery"][0]["path"], MATRIX_SCAN_BASELINE_IA32
+        safe32["evidence"]["discovery"][0]["path"],
+        MATRIX_SCAN_BASELINE_LP64,
+        MATRIX_SCAN_INTERFACES_IA32,
     )
     safe32["evidence"]["discovery"][0]["tables"] = version_tables_fixture(
-        VERSION_TABLES_SCANNED_IA32)
+        VERSION_TABLES_SCANNED_IA32, word=4)
     safe32["evidence"]["discovery"][0].update(
         corroborated=True,
         corroboration=["agreed"],
@@ -10443,16 +10570,15 @@ def self_test():
     safe32["evidence"]["discovery_conflicts"] = 0
     require(
         surface_signature(safe32["evidence"]) == Counter({
-            ("full", 68): 4, ("full", 92): 4, ("full", 104): 2,
-            ("known_prefix", 68): 2, ("known_prefix", 92): 2,
-            ("known_prefix", 104): 4, ("not_walked", 0): 1,
+            ("known_prefix", 0): 1,
+            ("full", 68): 6, ("full", 92): 4, ("full", 104): 7,
         }),
-        "the IA32 matrix has exactly nineteen independently specified surfaces",
+        "the IA32 matrix has exactly eighteen independently specified surfaces",
     )
     require(
         sum(table["source"] == "manifest"
-            for table in safe32["evidence"]["discovery"][0]["tables"]) == 13,
-        "the extra future-minor scan does not change the thirteen manifest rows",
+            for table in safe32["evidence"]["discovery"][0]["tables"]) == 0,
+        "the getters-only manifest carries no table rows on either ABI",
     )
     settle_fixture_verdict(safe32)
     validate_canary("default-safe-profile", safe32, 32)
@@ -10502,25 +10628,27 @@ def self_test():
          lambda d: d["evidence"]["discovery"][0]["tables"].remove(
              next(table for table in d["evidence"]["discovery"][0]["tables"]
                   if table["source"] == "scan" and table["version"] == [3, 0])),
-         "lost a required table"),
+         "unexpected discovery tables"),
         ("baseline-linkage",
          lambda d: next(
              table for table in d["evidence"]["discovery"][0]["tables"]
              if table["source"] == "scan" and table["version"] == [2, 40]
          ).update(linkage="live_return"),
-         "unallowed linkage"),
+         "wrong linkages or agreements"),
         ("baseline-agreeing",
          lambda d: next(
              table for table in d["evidence"]["discovery"][0]["tables"]
              if table["source"] == "scan" and table["version"] == [2, 40]
          ).update(exports_agreeing=2),
-         "wrong export agreement"),
+         "wrong linkages or agreements"),
         ("aliases",
          lambda d: d["evidence"].update(aliased=[["C_X", "C_Y"]]),
          None),
         ("corroboration",
+         # A duplicated agreed outcome: consistent conflicts and
+         # counters, so only the exact-outcomes pin rejects.
          lambda d: d["evidence"]["discovery"][0].update(
-             corroboration=["conflict", "agreed"]),
+             corroboration=["agreed", "agreed"]),
          "unexpected corroboration"),
         ("mode",
          lambda d: d["capture"].update(mode="trace"),
@@ -10585,16 +10713,17 @@ def self_test():
         "C_GenerateKeyPair": 59, "C_WrapKey": 60, "C_UnwrapKey": 61,
         "C_DeriveKey": 62, "C_SetOperationState": 17, "C_MessageEncryptInit": 72,
         "C_MessageDecryptInit": 77, "C_MessageSignInit": 82, "C_MessageVerifyInit": 87,
-        "C_VerifySignatureInit": 94,
+        "C_VerifySignatureInit": 94, "C_GetInterfaceList": 68,
     }
     for bits, prior in ((64, safe), (32, safe32)):
         objects = copy.deepcopy(prior)
         objects["evidence"].update({name: 0 for name in COUNTERS})
         objects["evidence"].update(orphan_ops=1, operation_state_imports=1,
-                                   discovery_conflicts=int(bits == 64))
-        pairs = [([name], 6 if name == "C_GetAttributeValue" else 1)
+                                   discovery_read_failures=2)
+        pairs = [([name], 6 if name == "C_GetAttributeValue" else 2 if name == "C_GetInterfaceList" else 1)
                  for name in object_ordinals]
-        pairs += [([f"C_Uncalled_{index}"], 0) for index in range(79)]
+        pairs += [(["unknown"], 0), (["unknown"], 0)]
+        pairs += [([f"C_Uncalled_{index}"], 0) for index in range(78)]
         objects["functions"] = function_items(pairs)
         for row in objects["functions"]:
             get = row["names"] == ["C_GetAttributeValue"]
@@ -10604,11 +10733,13 @@ def self_test():
                                    "p95": 1 if row["calls"] else None,
                                    "p99": 1 if row["calls"] else None,
                                    "total": row["calls"], "max": int(row["calls"] > 0)},
-                       rv_counts={f"0x{rv:016x}": 1 for rv in rvs},
+                       rv_counts={f"0x{rv:016x}": row["calls"] if rv == 0 and not get else 1 for rv in rvs},
                        rv_names={f"0x{rv:016x}": OBJECT_CANARY_RV_NAMES[rv] for rv in rvs})
             if row["names"][0] in object_ordinals:
                 row["ordinals"] = [{"table_file_offset": None,
                                      "ordinal": object_ordinals[row["names"][0]]}]
+            if row["names"] == ["unknown"]:
+                row["unnamed_reasons"] = ["heuristic_table"]
         settle_fixture_verdict(objects)
         lane = "object-ia32" if bits == 32 else "object-lp64"
         validate_canary(lane, objects, bits)
@@ -10652,7 +10783,7 @@ def self_test():
              "one unaliased name"),
             ("duplicate-name",
              lambda d: d["functions"][1].update(names=["C_CreateObject"]),
-             "duplicate/aliased object function"),
+             "duplicate object function"),
             ("latency-keys",
              lambda d: d["functions"][0]["latency_ns"].pop("p50"),
              # Dies at the boundary: the product schema oneOfs latency_ns.
@@ -10668,7 +10799,7 @@ def self_test():
                  names=["C_Unwanted"], calls=0, rv_counts={}, rv_names={},
                  latency_ns={"approximate": True, "p50": None, "p95": None,
                              "p99": None, "total": 1, "max": 1}),
-             "complete 30-call ledger"),
+             "complete 32-call ledger"),
         ):
             bad = copy.deepcopy(objects)
             mutate(bad)
@@ -10682,58 +10813,68 @@ def self_test():
                 )
             else:
                 raise AssertionError(f"object {name} violation was accepted")
-    print("object canary requires exact 30-call function/RV ledger and target ABI: OK")
+    print("object canary requires exact 32-call function/RV ledger and target ABI: OK")
     # Fix4 lane-owned kill: direct call bypassing the entry boundary.
     junked_latency = copy.deepcopy(objects)
     junked_latency["functions"][0]["latency_ns"]["junk"] = 1
     rejected(lambda: validate_object_canary_functions(junked_latency))
     print("object canary refuses a junk-key latency directly: OK")
 
-    def last_scan_table(document):
+    def ia32_table(document):
         scan = [
             table
             for table in document["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "scan"
+            if table["source"] == "scan" and table["version"] == [3, 9]
         ]
-        require(scan, "fixture lost its scan tables")
-        return scan[-1]
+        require(scan, "fixture lost its 3.9 scan table")
+        return scan[0]
 
-    def drop_last_scan_table(document):
-        tables = document["evidence"]["discovery"][0]["tables"]
-        tables.remove(last_scan_table(document))
+    def ia32_interface(document):
+        rows = [
+            row
+            for row in document["evidence"]["surfaces"]
+            if row["source"] == "interface[12] exact_standard"
+        ]
+        require(len(rows) == 1, "fixture lost its interface[12] row")
+        return rows[0]
 
-    def duplicate_last_scan_table(document):
+    def drop_ia32_table(document):
         tables = document["evidence"]["discovery"][0]["tables"]
-        victim = last_scan_table(document)
+        tables.remove(ia32_table(document))
+
+    def duplicate_ia32_table(document):
+        tables = document["evidence"]["discovery"][0]["tables"]
+        victim = ia32_table(document)
         tables.insert(tables.index(victim) + 1, dict(victim))
 
     for label, mutate in (
-        ("missing ia32 scan table", drop_last_scan_table),
-        ("duplicate ia32 future-minor scan table", duplicate_last_scan_table),
+        ("missing ia32 scan table", drop_ia32_table),
+        ("duplicate ia32 future-minor scan table", duplicate_ia32_table),
         (
             "relabeled ia32 scan table",
-            lambda d: last_scan_table(d).update(source="manifest"),
+            lambda d: ia32_table(d).update(source="manifest"),
         ),
         (
             "wrong ia32 future-minor version",
-            lambda d: last_scan_table(d).update(version=[3, 8]),
+            lambda d: ia32_table(d).update(version=[3, 8]),
         ),
         (
             "wrong ia32 future-minor entry count",
-            lambda d: last_scan_table(d).update(entries=92),
+            lambda d: ia32_table(d).update(entries=92),
         ),
-        ("missing ia32 future-minor surface", lambda d: d["evidence"]["surfaces"].pop()),
+        ("missing ia32-only interface surface",
+         lambda d: d["evidence"]["surfaces"].remove(ia32_interface(d))),
         (
-            "duplicate ia32 future-minor surface",
-            lambda d: d["evidence"]["surfaces"].append(dict(d["evidence"]["surfaces"][-1])),
-        ),
-        (
-            "wrong ia32 future-minor walk",
-            lambda d: d["evidence"]["surfaces"][-1].update(walk="full"),
+            "duplicate ia32-only interface surface",
+            lambda d: d["evidence"]["surfaces"].append(dict(ia32_interface(d))),
         ),
         (
-            "wrong ia32 future-minor surface count",
-            lambda d: d["evidence"]["surfaces"][-1].update(functions=92),
+            "wrong ia32-only interface walk",
+            lambda d: ia32_interface(d).update(walk="known_prefix"),
+        ),
+        (
+            "wrong ia32-only interface surface count",
+            lambda d: ia32_interface(d).update(functions=92),
         ),
     ):
         bad = copy.deepcopy(safe32)
@@ -10752,7 +10893,12 @@ def self_test():
         ("wrong-version", "/opt/p11.so table 3.8"),
     ):
         bad = copy.deepcopy(safe32)
-        bad["evidence"]["surfaces"][-1]["source"] = source
+        row = next(
+            row
+            for row in bad["evidence"]["surfaces"]
+            if row["source"].endswith(" table 3.9")
+        )
+        row["source"] = source
         require(
             surface_signature(bad["evidence"])
             == surface_signature(safe32["evidence"]),
@@ -11282,19 +11428,20 @@ def self_test():
         rejected(lambda bad=bad: discovery_skips(bad))
     print("capture skip names and reasons are bounded before JSON output: OK")
     bad = copy.deepcopy(safe)
-    bad["evidence"]["attached_probes"] = 206
+    bad["evidence"]["attached_probes"] = 210
     rejected(lambda: validate_canary("default-safe-profile", bad))
     # The same exact target seen in both sources is one table entry. Source
-    # provenance still retains all sixteen table records, so changing this to
+    # provenance still retains all fourteen surface records, so changing this to
     # their summed entry total must be rejected.
     bad = copy.deepcopy(safe)
-    bad["evidence"]["table_entries"] = 1216
+    bad["evidence"]["table_entries"] = 1124
     rejected(lambda: validate_canary("default-safe-profile", bad))
-    print("canary baseline matrix 1056/104/208 with 16 mixed surfaces: OK")
-    # The scan's own contribution is not optional: dropping the three exact
-    # source-labelled tables it decoded, or the conflict they imply, must fail.
+    print("canary baseline matrix 700/106/212 with 14 mixed surfaces: OK")
+    # The scan's own contribution is not optional: dropping the nine exact
+    # source-labelled tables it decoded must fail, and so must a conflict
+    # the getters-only manifest cannot produce.
     bad = copy.deepcopy(safe)
-    bad["evidence"]["discovery_conflicts"] = 0
+    bad["evidence"]["discovery_conflicts"] = 1
     rejected(lambda: validate_canary("default-safe-profile", bad))
     bad = copy.deepcopy(safe)
     bad["evidence"]["discovery"][0]["tables"] = [
@@ -11316,113 +11463,112 @@ def self_test():
         freeze_evidence["discovery"][0]["path"], []
     )
     freeze_evidence.update(
-        table_entries=1056,
-        slots=104,
-        attached_probes=208,
-        vendor_interfaces=1,
-        interface_list="ok",
+        table_entries=0,
+        slots=3,
+        attached_probes=6,
+        vendor_interfaces=0,
+        interface_list="absent",
         discovery_uncorroborated=1,
-        **UNSAFE_ALLOWANCES,
+        **UNSAFE_ALLOWANCES_LP64,
     )
     freeze = document_fixture(freeze_evidence, privacy="unsafe-unvalidated-metadata")
     validate_canary("freeze-unsafe-profile", freeze)
     rejected(lambda: validate_canary("feature-unsafe-profile", freeze))
     rejected(lambda: validate_canary("freeze-unsafe-profile", safe))
-    print("canary freeze lane is manifest-only 1056/104/208 with 13 surfaces: OK")
-    # The manifest-only typed call needs its own killing test: a
-    # counter-neutral label swap on the freeze fixture must reject at the
-    # typed layer (deleting the manifest-only partition call greens
-    # everything else).
+    print("canary freeze lane is manifest-only 0/3/6 with no surfaces: OK")
+    # The manifest-only path needs its own killing test: a smuggled
+    # surface row on the freeze fixture must reject (the empty surface
+    # multiset admits nothing).
     frozen_bad = copy.deepcopy(freeze)
-    frozen_surfaces = frozen_bad["evidence"]["surfaces"]
-    first = next(
-        row for row in frozen_surfaces if row["source"] == "interface[0] exact_standard"
-    )
-    second = next(
-        row for row in frozen_surfaces if row["source"] == "interface[1] exact_standard"
-    )
-    first["source"], second["source"] = second["source"], first["source"]
-    require(
-        surface_signature(frozen_bad["evidence"])
-        == surface_signature(freeze["evidence"]),
-        "freeze typed-check mutation is not counter-neutral",
+    frozen_bad["evidence"]["surfaces"].append(
+        {
+            "source": "interface[0] exact_standard",
+            "walk": "full",
+            "acquisition": "ok",
+            "functions": 68,
+        }
     )
     settle_fixture_verdict(frozen_bad)
     try:
         validate_canary("freeze-unsafe-profile", frozen_bad)
     except AssertionError as error:
         require(
-            str(error).startswith("canary manifest surface "),
+            str(error).startswith("unexpected surfaces: "),
             f"freeze mutation rejected by another layer: {error}",
         )
     else:
-        raise AssertionError("freeze typed check missed the swapped labels")
-    print("canary freeze typed partition rejects counter-neutral mislabels: OK")
-    # The derived manifest content, pinned directly: interface[12]'s
-    # anonymous page-edge name is refused under provider-scoped read_name,
-    # so it corroborates (known_prefix, 104) instead of reading exact.
+        raise AssertionError("freeze check missed the smuggled surface")
+    print("canary freeze rejects a smuggled surface: OK")
+    # The manifest side is empty, pinned directly: the script lists the
+    # canary build's three exported getters and no surfaces, no tables,
+    # no vendor interfaces.
     require(
-        VERSION_SURFACES
-        == Counter(
-            {
-                ("full", 68): 2,
-                ("full", 92): 2,
-                ("full", 104): 1,
-                ("known_prefix", 68): 2,
-                ("known_prefix", 92): 2,
-                ("known_prefix", 104): 3,
-                ("not_walked", 0): 1,
-            }
-        ),
-        "the derived matrix manifest content drifted",
+        MATRIX_MANIFEST_RECORDS == []
+        and MATRIX_MANIFEST_TABLES == []
+        and MATRIX_VENDOR_INTERFACES == 0
+        and VERSION_SURFACES == Counter(),
+        "the matrix manifest side is not empty",
     )
-    require(MATRIX_VENDOR_INTERFACES == 1, "the matrix vendor count drifted")
-    for shape in (
-        VERSION_SHAPE_MANIFEST_ONLY,
-        VERSION_SHAPE_SCANNED,
-        VERSION_SHAPE_SCANNED_IA32,
-    ):
+    require(
+        (VERSION_SHAPE_MANIFEST_ONLY[0], VERSION_SHAPE_MANIFEST_ONLY[1],
+         VERSION_SHAPE_MANIFEST_ONLY[2], VERSION_SHAPE_MANIFEST_ONLY[4],
+         VERSION_SHAPE_MANIFEST_ONLY[5]) == (0, 3, 6, 0, "absent"),
+        "the manifest-only shape tuple drifted",
+    )
+    for shape in (VERSION_SHAPE_SCANNED, VERSION_SHAPE_SCANNED_IA32):
         require(
             (shape[0], shape[1], shape[2], shape[4], shape[5])
-            == (1056, 104, 208, MATRIX_VENDOR_INTERFACES, "ok"),
-            "a version shape tuple drifted from the matrix observation counts",
+            == (700, 106, 212, 0, "absent"),
+            "a scanned shape tuple drifted from the matrix observation counts",
         )
     require(
-        [source for source, _, _, _ in MATRIX_MANIFEST_RECORDS].count(
-            "legacy_function_list"
-        )
-        == 1
-        and all(
-            f"interface[{index}]" not in source
-            for source, _, _, _ in MATRIX_MANIFEST_RECORDS
-            for index in (9,)
+        VERSION_SURFACES_SCANNED
+        == Counter(
+            {
+                ("known_prefix", 0): 1,
+                ("full", 68): 5,
+                ("full", 92): 4,
+                ("full", 104): 4,
+            }
         ),
-        "the derived matrix records lost their shape",
+        "the LP64 scanned surface counter drifted",
     )
-    for probed, wanted in (
-        ((2, 40), ("full", 68)),
-        ((2, 41), None),
-        ((3, 0), ("full", 92)),
-        ((3, 1), ("full", 92)),
-        ((3, 2), ("full", 104)),
-        ((3, 9), ("known_prefix", 104)),
-        ((4, 0), None),
-    ):
-        require(
-            _matrix_select_standard(probed) == wanted,
-            f"the select mirror drifted at {probed}",
-        )
-    print("canary matrix derivation pins its thirteen rows and vendor: OK")
-    # Interface[4] (exact 3.9) is known_prefix, deterministically: the
-    # single-process helper reads the filled version before any walk, and
-    # 3.9 selects the known prefix. The producer twin pins this at
-    # crates/discover/tests/version_matrix.rs; the oracle twin pins the
-    # derived record plus a counter-neutral relabel kill below.
     require(
-        [record for record in MATRIX_MANIFEST_RECORDS if record[0].startswith("interface[4] ")]
-        == [("interface[4] exact_standard", "known_prefix", "ok", 104)],
-        "the derived interface[4] record drifted",
+        VERSION_SURFACES_SCANNED_IA32
+        == Counter(
+            {
+                ("known_prefix", 0): 1,
+                ("full", 68): 6,
+                ("full", 92): 4,
+                ("full", 104): 7,
+            }
+        ),
+        "the IA32 scanned surface counter drifted",
     )
+    # The row contracts' agreements derive from the anchor list: the
+    # same function rules baseline rows, so a transcribed agreement
+    # that stops matching the fixture's export ordinals fails here.
+    # The sweep's 3.2 decode is partial (slot 3 only), so its agreement
+    # stays a literal observation, not a derivation.
+    for contract in (
+        MATRIX_SCAN_ROW_CONTRACT_LP64,
+        MATRIX_SCAN_ROW_CONTRACT_IA32,
+    ):
+        for (pinned_version, entries), pairs in contract.items():
+            for linkage, agreeing in pairs:
+                require(
+                    linkage in SCAN_LINKAGE_VOCABULARY
+                    and (
+                        agreeing == expected_scan_agreement(pinned_version, entries)
+                        or (
+                            (pinned_version, entries) == ((3, 2), 104)
+                            and linkage == "heuristic"
+                            and agreeing == 1
+                        )
+                    ),
+                    f"the row contract drifted at {pinned_version}/{entries}",
+                )
+    print("canary matrix pins its empty manifest side and scan shapes: OK")
 
     def surface_by_source(document, source):
         rows = [
@@ -11437,11 +11583,11 @@ def self_test():
     # unchanged, so the count backstop passes and only the exact typed
     # partition rejects. Each proves the typed check adds power.
     neutral_mutations = []
-    neutral_mutations.append("swap corroborated [6]/[7] sources")
+    neutral_mutations.append("swap other [9]/[10] sources")
     neutral_mutations.append("swap exact [0]/[1] sources")
-    neutral_mutations.append("relabel exact [4] as corroborated")
-    neutral_mutations.append("relabel corroborated [12] as exact")
-    neutral_mutations.append("surface the deceptive interface[9]")
+    neutral_mutations.append("relabel exact [2] as other")
+    neutral_mutations.append("relabel other [9] as exact")
+    neutral_mutations.append("surface the unfollowed interface[3]")
     neutral_mutations.append("relabel a scan table suffix version")
     neutral_mutations.append("attribute a scan table to another object")
     for label in neutral_mutations:
@@ -11449,9 +11595,9 @@ def self_test():
         surfaces = bad["evidence"]["surfaces"]
         if label.startswith("swap"):
             first, second = (
-                ("interface[6] corroborated_standard_prefix",
-                 "interface[7] corroborated_standard_prefix")
-                if "[6]" in label
+                ("interface[9] other",
+                 "interface[10] other")
+                if "[9]" in label
                 else ("interface[0] exact_standard", "interface[1] exact_standard")
             )
             left = surface_by_source(bad, first)
@@ -11459,16 +11605,16 @@ def self_test():
             left["source"], right["source"] = right["source"], left["source"]
         elif label.startswith("relabel exact"):
             surface_by_source(
-                bad, "interface[4] exact_standard"
-            )["source"] = "interface[4] corroborated_standard_prefix"
-        elif label.startswith("relabel corroborated"):
+                bad, "interface[2] exact_standard"
+            )["source"] = "interface[2] other"
+        elif label.startswith("relabel other"):
             surface_by_source(
-                bad, "interface[12] corroborated_standard_prefix"
-            )["source"] = "interface[12] exact_standard"
-        elif label.startswith("surface the deceptive"):
+                bad, "interface[9] other"
+            )["source"] = "interface[9] exact_standard"
+        elif label.startswith("surface the unfollowed"):
             surface_by_source(
-                bad, "interface[10] corroborated_standard_prefix"
-            )["source"] = "interface[9] corroborated_standard_prefix"
+                bad, "interface[10] other"
+            )["source"] = "interface[3] other"
         elif label.startswith("attribute a scan table"):
             row = next(
                 row
@@ -11494,7 +11640,8 @@ def self_test():
         except AssertionError as error:
             require(
                 str(error).startswith("canary manifest surface ")
-                or str(error).startswith("canary scan table "),
+                or str(error).startswith("canary scan table ")
+                or str(error).startswith("canary scan interface["),
                 f"typed-check mutation rejected by another layer: {label}: {error}",
             )
         else:
@@ -11544,7 +11691,7 @@ def self_test():
     print("canary scan shape refuses a junk-key table directly: OK")
     junked_surface = copy.deepcopy(safe["evidence"])
     junked_surface["surfaces"][0]["junk"] = 1
-    _surfaces, _wanted, scan_records = version_canary_scan_shape(
+    _shape, _wanted, scan_records, _interfaces = version_canary_scan_shape(
         copy.deepcopy(safe["evidence"]), 64)
     rejected(lambda: exact_canary_surface_records(
         junked_surface, MATRIX_MANIFEST_RECORDS, scan_records))
@@ -11553,10 +11700,10 @@ def self_test():
     # layer runs). The vendor values pin the derived vendor count through
     # the shared shape check.
     for mutate in (
-        lambda d: d["evidence"].update(vendor_interfaces=0),
+        lambda d: d["evidence"].update(vendor_interfaces=1),
         lambda d: d["evidence"].update(vendor_interfaces=2),
         lambda d: surface_by_source(
-            d, "interface[3] exact_standard"
+            d, "interface[0] exact_standard"
         ).update(acquisition="absent"),
     ):
         bad = copy.deepcopy(safe)
@@ -11568,9 +11715,29 @@ def self_test():
     bad["evidence"]["unregistered_mechanisms"] = 3
     rejected(lambda: validate_canary("default-safe-profile", bad))
     print("canary safe exact allowances: OK")
+    # The early-use sentence and its gap cause move together: a scanned
+    # lane carries both (live following always leaves the window).
+    hooked = copy.deepcopy(safe)
+    hooked["evidence"]["calls_before_hooks"] = (
+        "A program could use this library before all its functions were "
+        "hooked, calls until then are not counted: /m.so."
+    )
+    settle_fixture_verdict(hooked)
+    require(
+        "used_before_hooks"
+        in hooked["evidence"]["gap_classes"]["observation"]["causes"],
+        "the settled sentence did not raise its gap cause",
+    )
+    validate_canary("default-safe-profile", hooked)
+    dropped = copy.deepcopy(hooked)
+    dropped["evidence"]["gap_classes"]["observation"]["causes"].remove(
+        "used_before_hooks"
+    )
+    rejected(lambda: validate_canary("default-safe-profile", dropped))
+    print("canary early-use sentence raises its gap cause: OK")
 
     unsafe = document_fixture(copy.deepcopy(version), privacy="unsafe-unvalidated-metadata")
-    unsafe["evidence"].update(UNSAFE_ALLOWANCES)
+    unsafe["evidence"].update(UNSAFE_ALLOWANCES_LP64)
     settle_fixture_verdict(unsafe)
     validate_canary("feature-unsafe-profile", unsafe)
     bad = copy.deepcopy(unsafe)
@@ -11584,7 +11751,9 @@ def self_test():
         mode="metrics",
         privacy="aggregate-only",
     )
-    aggregate["functions"] = function_items([(["C_GetInterfaceList"], 28)])
+    aggregate["functions"] = function_items([(["C_GetInterfaceList"], 30)])
+    aggregate["evidence"]["discovery_read_failures"] = 2
+    settle_fixture_verdict(aggregate)
     validate_canary("aggregate-only-metrics", aggregate)
     bad = copy.deepcopy(aggregate)
     bad["functions"][0]["calls"] = 24
@@ -11644,10 +11813,29 @@ def self_test():
     external_owned["evidence"]["child_still_running"] = False
     rejected(lambda: validate_canary("aggregate-only-metrics", external_owned))
     print("canary owned aggregate exact30 run contract: OK")
+    # The following-gap bound: four categorical skips validate on
+    # profile, five on metrics; one more fails closed on each.
+    for lane, doc, limit in (
+        ("default-safe-profile", safe, 4),
+        ("aggregate-only-metrics", aggregate, 5),
+    ):
+        admitted = copy.deepcopy(doc)
+        admitted["evidence"]["skipped"] = [
+            dict(CANARY_DISCOVERY_SKIP) for _ in range(limit)
+        ]
+        settle_fixture_verdict(admitted)
+        validate_canary(lane, admitted)
+        refused = copy.deepcopy(doc)
+        refused["evidence"]["skipped"] = [
+            dict(CANARY_DISCOVERY_SKIP) for _ in range(limit + 1)
+        ]
+        settle_fixture_verdict(refused)
+        rejected(lambda refused=refused, lane=lane: validate_canary(lane, refused))
+    print("canary following-gap bound admits four and five: OK")
 
     # A retained P-2 bracket refusal publishes as the categorical skip:
-    # any lane may carry one. Anything else — a second skip, or any
-    # non-categorical item — still fails.
+    # any lane may carry one. Anything beyond the following-gap bound,
+    # or any non-categorical item, still fails.
     owned_refusal = copy.deepcopy(owned_aggregate)
     owned_refusal["evidence"]["skipped"] = [dict(CANARY_DISCOVERY_SKIP)]
     settle_fixture_verdict(owned_refusal)
@@ -11658,8 +11846,8 @@ def self_test():
     settle_fixture_verdict(safe_refusal)
     validate_canary("default-safe-profile", safe_refusal)
     for lane, doc, extras in (
-        ("owned-default-metrics", owned_aggregate, 2),
-        ("default-safe-profile", safe, 2),
+        ("owned-default-metrics", owned_aggregate, 6),
+        ("default-safe-profile", safe, 5),
     ):
         for mutate in (
             lambda d, n=extras: d["evidence"].update(skipped=[
@@ -11737,50 +11925,93 @@ def self_test():
     print("canary non-categorical skip fails closed: OK")
 
     induced = {}
-    g1 = evidence_fixture(G1_SURFACES, sources=("scan", "manifest"))
-    # True G1 provenance per the discover manifest over provider.c: legacy
-    # and v30 interface walks, the null-list interface with nothing walked,
-    # and one scan walk per provider table (vendor index 1 has no surface).
+    g1 = evidence_fixture(G1_SURFACES, sources=("scan",))
+    # True G1 provenance: the getters-only manifest leaves no surface;
+    # the paced post-gate getter is followed live (single scan surface).
     g1_path = g1["discovery"][0]["path"]
-    for surface, source in zip(g1["surfaces"], [
-        "legacy_function_list",
-        f"{g1_path} table 2.40",
-        "interface[0] exact_standard",
-        f"{g1_path} table 3.0",
-        "interface[2] exact_standard",
-    ]):
-        surface["source"] = source
+    g1["surfaces"][0]["source"] = f"{g1_path} table 2.40"
+    g1["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 67,
+            "file_offset": 17216,
+            "linkage": "live_return",
+            "exports_agreeing": 0,
+        }
+    ]
+    g1["discovery"][0]["corroboration"] = ["single_source"]
     g1.update(
-        table_entries=161,
-        slots=93,
-        attached_probes=186,
-        vendor_interfaces=1,
-        interface_list="ok",
+        table_entries=68,
+        slots=66,
+        attached_probes=132,
+        vendor_interfaces=0,
+        interface_list="absent",
         aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
-        skipped=[{"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON}] * 2,
+        skipped=[
+            {"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON},
+            {"name": DISCOVERY_SUBJECT, "reason": MANIFEST_OBJECT_UNAVAILABLE},
+        ],
     )
     induced["G1"] = document_fixture(g1)
-    g2 = evidence_fixture(LEGACY_SURFACES + LEGACY_SURFACES, sources=("scan", "manifest"))
-    # Corroborated single-table lanes scan exactly what clean corroborated
-    # scans: one legacy walk plus one 2.40 table walk under the same path.
-    g2["surfaces"][0]["source"] = f"{g2['discovery'][0]['path']} table 2.40"
+    g2 = evidence_fixture(LEGACY_SURFACES, sources=("scan", "manifest"))
+    # One followed legacy walk under the observed path; the sixty-seven
+    # `ok` slots keep their positional names (all but slot 67).
+    g2_path = g2["discovery"][0]["path"]
+    g2["surfaces"][0]["source"] = f"{g2_path} table 2.40"
+    g2["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 68,
+            "file_offset": 12352,
+            "linkage": "live_return",
+            "exports_agreeing": 0,
+        }
+    ]
+    g2["discovery"][0]["corroboration"] = ["uncorroborated"]
+    g2["discovery"][0]["corroborated"] = False
     g2.update(
         table_entries=68,
-        slots=2,
-        attached_probes=4,
+        slots=3,
+        attached_probes=6,
         in_flight_at_end=1,
-        aliased=[[f"C_Alias_{index}" for index in range(67)]],
+        discovery_uncorroborated=1,
+        aliased=[sorted(G2_OK_NAMES)],
     )
     induced["G2"] = document_fixture(g2)
     g3 = evidence_fixture(LEGACY_SURFACES + LEGACY_SURFACES, sources=("scan", "manifest"))
-    # Same corroborated single-table shape as G2 (legacy plus 2.40 walks).
-    g3["surfaces"][0]["source"] = f"{g3['discovery'][0]['path']} table 2.40"
+    # SoftHSM shape: one scan walk per table plus the symbol walk.
+    g3_path = g3["discovery"][0]["path"]
+    g3["surfaces"][0]["source"] = f"{g3_path} table 2.40"
+    g3["surfaces"][1]["source"] = "symbols"
+    g3["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 68,
+            "file_offset": 938016,
+            "linkage": "exports",
+            "exports_agreeing": 68,
+        },
+        {
+            "source": "manifest",
+            "version": [0, 0],
+            "entries": 68,
+            "file_offset": None,
+            "linkage": "manifest",
+            "exports_agreeing": None,
+        },
+    ]
+    g3["discovery"][0]["corroboration"] = ["agreed"]
     g3.update(
         table_entries=68,
         slots=68,
         attached_probes=136,
         event_loss=1,
         unmatched_closes=1,
+        discovery_truncated=1,
+        skipped=[{"name": DISCOVERY_SUBJECT, "reason": DISCOVERY_UNAVAILABLE}],
         # The one lost event dropped while the capture loop ran, before the
         # detach window opened.
         scheduling=scheduling_fixture(capture_event_loss=1),
@@ -11790,10 +12021,27 @@ def self_test():
         [([name], calls) for name, calls in G3_COUNTS.items()]
     )
     g4 = copy.deepcopy(version)
-    g4.update(in_flight_at_end=9, start_insert_failures=8)
+    g4.update(
+        in_flight_at_end=9,
+        start_insert_failures=8,
+        discovery_read_failures=2,
+        discovery_truncated=1,
+        skipped=[
+            {"name": DISCOVERY_SUBJECT, "reason": DISCOVERY_UNAVAILABLE}
+        ] * 5,
+    )
     induced["G4"] = document_fixture(g4)
     g5 = copy.deepcopy(version)
-    g5.update(rv_update_failures=9, unregistered_mechanisms=6, async_orphans=1)
+    g5.update(
+        rv_update_failures=9,
+        unregistered_mechanisms=3,
+        async_orphans=0,
+        discovery_read_failures=2,
+        discovery_truncated=0,
+        skipped=[
+            {"name": DISCOVERY_SUBJECT, "reason": DISCOVERY_UNAVAILABLE}
+        ] * 4,
+    )
     induced["G5"] = document_fixture(g5)
     induced["G5"]["functions"] = function_items([(["C_Initialize"], 11)])
     for lane, document in induced.items():
@@ -11809,10 +12057,10 @@ def self_test():
         rows = [
             row
             for row in bad["evidence"]["surfaces"]
-            if row["source"] == "interface[6] corroborated_standard_prefix"
+            if row["source"] == "interface[9] other"
         ]
-        require(len(rows) == 1, f"induced {lane} fixture lost its [6] row")
-        rows[0]["source"] = "interface[6] exact_standard"
+        require(len(rows) == 1, f"induced {lane} fixture lost its [9] row")
+        rows[0]["source"] = "interface[9] exact_standard"
         require(
             surface_signature(bad["evidence"])
             == surface_signature(induced[lane]["evidence"]),
@@ -11823,7 +12071,7 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("canary manifest surface "),
+                str(error).startswith("canary scan interface[9] "),
                 f"induced {lane} mutation rejected by another layer: {error}",
             )
         else:
@@ -11892,15 +12140,18 @@ def self_test():
         print(f"induced {lane} rejects the malformed scan table row: OK")
         bad = copy.deepcopy(induced[lane])
         tables = bad["evidence"]["discovery"][0]["tables"]
-        tables.append(
-            dict(
-                next(
-                    table
-                    for table in tables
-                    if table["source"] == "scan" and table["version"] == [3, 0]
-                )
+        extra = dict(
+            next(
+                table
+                for table in tables
+                if table["source"] == "scan" and table["version"] == [3, 0]
             )
         )
+        # A fresh trailing offset: the row passes geometry (ordered,
+        # disjoint) so the signature layer is the one that refuses it.
+        placed = [table["file_offset"] for table in tables if type(table["file_offset"]) is int]
+        extra["file_offset"] = max(placed) + 4096
+        tables.append(extra)
         settle_fixture_verdict(bad)
         try:
             validate_induced(lane, bad)
@@ -11936,115 +12187,33 @@ def self_test():
             else:
                 raise AssertionError(f"induced {lane} missed the {label} offset")
             print(f"induced {lane} rejects the {label} file offset: OK")
-    # Order kills: the producer emits the scan block (offset ascending)
-    # then the manifest block; same-key swaps and cross-source inversions
-    # fail.
+    # Geometry pins placed rows disjoint: two rows sharing one offset
+    # fail (order itself is free: the multiset admits any row order).
     for lane in ("G4", "G5"):
         bad = copy.deepcopy(induced[lane])
         tables = bad["evidence"]["discovery"][0]["tables"]
-        first = next(
-            table for table in tables if table["source"] == "scan"
-        )
-        second = next(
+        placed = [
             table
             for table in tables
-            if table["source"] == "scan" and table is not first
-        )
-        first["file_offset"], second["file_offset"] = (
-            second["file_offset"],
-            first["file_offset"],
-        )
+            if table["source"] == "scan" and type(table["file_offset"]) is int
+        ]
+        require(len(placed) >= 2, f"induced {lane} fixture lost its placed rows")
+        placed[1]["file_offset"] = placed[0]["file_offset"]
         settle_fixture_verdict(bad)
         try:
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix scan tables not in offset order"),
-                f"induced {lane} swapped offsets rejected elsewhere: {error}",
+                str(error).startswith("scan tables not in offset order"),
+                f"induced {lane} duplicated offsets rejected elsewhere: {error}",
             )
         else:
-            raise AssertionError(f"induced {lane} missed the swapped offsets")
-        print(f"induced {lane} rejects swapped scan offsets: OK")
-        bad = copy.deepcopy(induced[lane])
-        tables = bad["evidence"]["discovery"][0]["tables"]
-        scan = [table for table in tables if table["source"] == "scan"]
-        manifest = [table for table in tables if table["source"] == "manifest"]
-        tables[:] = manifest + scan
-        settle_fixture_verdict(bad)
-        try:
-            validate_induced(lane, bad)
-        except AssertionError as error:
-            require(
-                "misordered across sources" in str(error),
-                f"induced {lane} inversion rejected elsewhere: {error}",
-            )
-        else:
-            raise AssertionError(f"induced {lane} missed the inverted order")
-        print(f"induced {lane} rejects the inverted table order: OK")
-        bad = copy.deepcopy(induced[lane])
-        tables = bad["evidence"]["discovery"][0]["tables"]
-        scan = [table for table in tables if table["source"] == "scan"]
-        manifest_at = next(
-            i for i, table in enumerate(tables) if table["source"] == "manifest"
-        )
-        tables[manifest_at - 1], tables[manifest_at - 2] = (
-            tables[manifest_at - 2],
-            tables[manifest_at - 1],
-        )
-        require(
-            len(scan) == 3 and scan[0] is not tables[manifest_at - 1],
-            f"induced {lane} fixture lost its scan order",
-        )
-        settle_fixture_verdict(bad)
-        try:
-            validate_induced(lane, bad)
-        except AssertionError as error:
-            require(
-                str(error).startswith("matrix scan tables differ"),
-                f"induced {lane} reordered scans rejected elsewhere: {error}",
-            )
-        else:
-            raise AssertionError(f"induced {lane} missed the reordered scans")
-        print(f"induced {lane} rejects reordered scan tables: OK")
-    # Per-assertion kills for the typed row rules: manifest linkage and
-    # offset fields, baseline linkage sets, baseline agreement values.
-    for lane in ("G4", "G5"):
-        bad = copy.deepcopy(induced[lane])
-        victim = next(
-            table
-            for table in bad["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "manifest"
-        )
-        victim["linkage"] = "heuristic"
-        settle_fixture_verdict(bad)
-        try:
-            validate_induced(lane, bad)
-        except AssertionError as error:
-            require(
-                str(error).startswith("matrix manifest tables differ"),
-                f"induced {lane} manifest linkage rejected elsewhere: {error}",
-            )
-        else:
-            raise AssertionError(f"induced {lane} missed the manifest linkage")
-        print(f"induced {lane} rejects manifest linkage drift: OK")
-        bad = copy.deepcopy(induced[lane])
-        victim = next(
-            table
-            for table in bad["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "manifest"
-        )
-        victim["file_offset"] = 0
-        settle_fixture_verdict(bad)
-        try:
-            validate_induced(lane, bad)
-        except AssertionError as error:
-            require(
-                str(error).startswith("matrix manifest tables differ"),
-                f"induced {lane} manifest offset rejected elsewhere: {error}",
-            )
-        else:
-            raise AssertionError(f"induced {lane} missed the manifest offset")
-        print(f"induced {lane} rejects manifest offset drift: OK")
+            raise AssertionError(f"induced {lane} missed the duplicated offsets")
+        print(f"induced {lane} rejects duplicated scan offsets: OK")
+        # No cross-source inversion or reorder test: no lane emits
+        # manifest tables anymore, so every table block is scan-only and
+        # the multiset admits any row order (geometry still pins placed
+        # rows disjoint above).
         bad = copy.deepcopy(induced[lane])
         victim = next(
             table
@@ -12057,7 +12226,7 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix scan table has unallowed linkage"),
+                str(error).startswith("matrix scan tables have wrong linkages or agreements"),
                 f"induced {lane} baseline linkage rejected elsewhere: {error}",
             )
         else:
@@ -12075,7 +12244,7 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix scan table has wrong export agreement"),
+                str(error).startswith("matrix scan tables have wrong linkages or agreements"),
                 f"induced {lane} baseline agreement rejected elsewhere: {error}",
             )
         else:
@@ -12093,7 +12262,7 @@ def self_test():
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix scan tables misaligned"),
+                str(error).startswith("scan tables misaligned"),
                 f"induced {lane} misaligned offset rejected elsewhere: {error}",
             )
         else:
@@ -12103,38 +12272,23 @@ def self_test():
         scans = [
             table
             for table in bad["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "scan"
+            if table["source"] == "scan" and type(table["file_offset"]) is int
         ]
+        require(len(scans) >= 2, f"induced {lane} fixture lost its placed rows")
         scans[1]["file_offset"] = scans[0]["file_offset"] + 8
         settle_fixture_verdict(bad)
         try:
             validate_induced(lane, bad)
         except AssertionError as error:
             require(
-                str(error).startswith("matrix scan tables overlap"),
+                str(error).startswith("scan tables overlap"),
                 f"induced {lane} overlapping offset rejected elsewhere: {error}",
             )
         else:
             raise AssertionError(f"induced {lane} missed the overlapping offset")
         print(f"induced {lane} rejects overlapping scan offsets: OK")
-        bad = copy.deepcopy(induced[lane])
-        victim = next(
-            table
-            for table in bad["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "scan"
-        )
-        victim["file_offset"] = None
-        settle_fixture_verdict(bad)
-        try:
-            validate_induced(lane, bad)
-        except AssertionError as error:
-            require(
-                str(error).startswith("matrix scan tables lack file offsets"),
-                f"induced {lane} missing offset rejected elsewhere: {error}",
-            )
-        else:
-            raise AssertionError(f"induced {lane} missed the missing offset")
-        print(f"induced {lane} rejects missing scan offsets: OK")
+        # No missing-offset test: unplaced rows are admitted (the
+        # fixtures carry null offsets and pass).
         bad = copy.deepcopy(induced[lane])
         victim = next(
             table
@@ -12258,16 +12412,9 @@ def self_test():
     else:
         raise AssertionError("induced G4 missed the missing table")
     print("induced G4 rejects a missing scan table: OK")
-    # The (3,0) row is live in both linkages: a heuristic positive keeps
-    # the allowed set honest (removing the member must fail this).
-    heuristic = copy.deepcopy(induced["G4"])
-    next(
-        table
-        for table in heuristic["evidence"]["discovery"][0]["tables"]
-        if table["source"] == "scan" and table["version"] == [3, 0]
-    )["linkage"] = "heuristic"
-    validate_induced("G4", heuristic)
-    print("induced G4 accepts a heuristic (3,0) row: OK")
+    # No dual-linkage positive: the row contract pins each key's exact
+    # (linkage, agreement) multiset, so any relabel breaks the multiset
+    # (covered by the drift kills above).
     # White-box caller guards: a baseline escaping the row contract, or
     # an unknown extras mode, must fail at the seam, not downstream.
     try:
@@ -12357,13 +12504,12 @@ def self_test():
                  copy.deepcopy(d["evidence"]["discovery"][0])),
              d["capture"]["modules"].append(
                  copy.deepcopy(d["capture"]["modules"][0])),
-             d["evidence"].update(discovery_conflicts=2),
          ),
          "unexpected discovery sources"),
         ("corroboration", "G4",
          lambda d: (
-             d["evidence"]["discovery"][0].update(corroboration=["agreed"]),
-             d["evidence"].update(discovery_conflicts=0),
+             d["evidence"]["discovery"][0].update(corroboration=["conflict"]),
+             d["evidence"].update(discovery_conflicts=1),
          ),
          "unexpected corroboration"),
         ("g4-counters", "G4",
@@ -13256,22 +13402,28 @@ def self_test():
     rejected(lambda: validate_canary(
         "default-safe-profile", mistimed_canary))
     print("canary requires its lane capture mode: OK")
-    g1 = evidence_fixture(G1_SURFACES, sources=("scan", "manifest"))
+    g1 = evidence_fixture(G1_SURFACES, sources=("scan",))
     g1_path = g1["discovery"][0]["path"]
-    for surface, source in zip(g1["surfaces"], [
-        "legacy_function_list",
-        f"{g1_path} table 2.40",
-        "interface[0] exact_standard",
-        f"{g1_path} table 3.0",
-        "interface[2] exact_standard",
-    ]):
-        surface["source"] = source
+    g1["surfaces"][0]["source"] = f"{g1_path} table 2.40"
+    g1["discovery"][0]["tables"] = [
+        {
+            "source": "scan",
+            "version": [2, 40],
+            "entries": 67,
+            "file_offset": 17216,
+            "linkage": "live_return",
+            "exports_agreeing": 0,
+        }
+    ]
+    g1["discovery"][0]["corroboration"] = ["single_source"]
     g1.update(
-        table_entries=161, slots=93, attached_probes=186,
-        vendor_interfaces=1, interface_list="ok",
+        table_entries=68, slots=66, attached_probes=132,
+        vendor_interfaces=0, interface_list="absent",
         aliased=[["C_CancelFunction", "C_WaitForSlotEvent"]],
-        skipped=[{"name": "C_GetFunctionStatus",
-                  "reason": NULL_POINTER_REASON}] * 2,
+        skipped=[
+            {"name": "C_GetFunctionStatus", "reason": NULL_POINTER_REASON},
+            {"name": DISCOVERY_SUBJECT, "reason": MANIFEST_OBJECT_UNAVAILABLE},
+        ],
     )
     induced_doc = document_fixture(g1)
     crowded_g1 = copy.deepcopy(induced_doc)

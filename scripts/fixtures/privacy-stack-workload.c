@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef unsigned char CK_BYTE;
 typedef unsigned long CK_ULONG, CK_RV, CK_FLAGS;
@@ -64,6 +65,9 @@ int main(int argc, char **argv)
     }
     void *module = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!module) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
+    /* Let an attached observer reinstall its probes after our exec and
+     * hook the getters before the first call. */
+    if (getenv("P11SCOPE_HOLD")) sleep(2);
     CK_RV (*get_interfaces)(CK_INTERFACE *, CK_ULONG *) = dlsym(module, "C_GetInterfaceList");
     if (!get_interfaces) { fprintf(stderr, "no C_GetInterfaceList\n"); return 1; }
 
@@ -81,6 +85,9 @@ int main(int argc, char **argv)
     }
     free(interfaces);
     if (!table) { fprintf(stderr, "no exact PKCS 11 v3.2 table\n"); return 1; }
+    /* Let an attached observer follow the published list and hook the
+     * table before the burst: the manifest names only the getters. */
+    if (getenv("P11SCOPE_HOLD")) sleep(2);
     void **functions = (void **)((char *)table + 8);
 
     CK_MECHANISM mechanism = {0x8000cafeUL, (void *)KEY, sizeof(KEY) - 1};

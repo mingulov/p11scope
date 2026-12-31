@@ -523,8 +523,12 @@ def assert_safe_profile(doc):
     assert doc["templates"]["operations"] == [], doc["templates"]
     ev = doc["evidence"]
     assert ev["unregistered_mechanisms"] == 2, ev
-    assert ev["semantic_capture_failures"] == 3, ev
-    assert ev["async_target_failures"] == 2, ev
+    if TARGET_BITS == 32:
+        assert ev["semantic_capture_failures"] == 3, ev
+        assert ev["async_target_failures"] == 2, ev
+    else:
+        assert ev["semantic_capture_failures"] == 1, ev
+        assert ev["async_target_failures"] == 0, ev
 
 
 def assert_safe_trace(text):
@@ -555,8 +559,12 @@ def assert_safe_trace(text):
         for value in (UNKNOWN, MAXIMUM):
             assert str(value) not in text and f"0x{value:x}" not in text, value
     assert ev["unregistered_mechanisms"] == 2, ev
-    assert ev["semantic_capture_failures"] == 3, ev
-    assert ev["async_target_failures"] == 2, ev
+    if TARGET_BITS == 32:
+        assert ev["semantic_capture_failures"] == 3, ev
+        assert ev["async_target_failures"] == 2, ev
+    else:
+        assert ev["semantic_capture_failures"] == 1, ev
+        assert ev["async_target_failures"] == 0, ev
 
 
 def assert_unsafe_profile(doc):
@@ -604,8 +612,12 @@ def assert_unsafe_profile(doc):
             "observed_true": [], "observed_false": []
         }, fault
     ev = doc["evidence"]
-    assert ev["semantic_capture_failures"] == 7, ev
-    assert ev["async_target_failures"] == 2, ev
+    if TARGET_BITS == 32:
+        assert ev["semantic_capture_failures"] == 7, ev
+        assert ev["async_target_failures"] == 2, ev
+    else:
+        assert ev["semantic_capture_failures"] == 5, ev
+        assert ev["async_target_failures"] == 0, ev
     assert ev["templates_truncated"] is False, ev
 
 
@@ -616,8 +628,12 @@ def assert_unsafe_trace(text):
         "pss_hash", "pss_mgf", "pss_salt", "gcm220_iv", "gcm220_aad",
         "gcm220_tag", "gcm240_iv", "gcm240_aad", "gcm240_tag")]]:
         assert str(value) in text or f"0x{value:x}" in text, f"trace missed {value:#x}"
-    assert ev["semantic_capture_failures"] == 7, ev
-    assert ev["async_target_failures"] == 2, ev
+    if TARGET_BITS == 32:
+        assert ev["semantic_capture_failures"] == 7, ev
+        assert ev["async_target_failures"] == 2, ev
+    else:
+        assert ev["semantic_capture_failures"] == 5, ev
+        assert ev["async_target_failures"] == 0, ev
 
 
 def _assert_aggregate_metrics(doc, expected_calls):
@@ -2393,14 +2409,14 @@ def main(argv=None):
             "observer_calls": 10, "inspect_calls": 0, "helper_calls": 0,
         }))
 
-        def terminal(privacy, semantic, unregistered=0):
+        def terminal(privacy, semantic, unregistered=0, async_failures=2):
             return {
                 **full_fixture,
                 "privacy_mode": privacy, "completeness": "PARTIAL",
                 "capture_aborted": None,
                 "final_drain": False, "counters_available": True,
                 "semantic_capture_failures": semantic,
-                "unregistered_mechanisms": unregistered, "async_target_failures": 2,
+                "unregistered_mechanisms": unregistered, "async_target_failures": async_failures,
                 **selection_fixture,
             }
 
@@ -2419,7 +2435,7 @@ def main(argv=None):
             "capture": {"mode": "profile", "privacy_mode": "allowlisted"},
             "evidence": {**full_fixture, **selection_fixture,
                          "completeness": "PARTIAL", "unregistered_mechanisms": 2,
-                         "semantic_capture_failures": 3, "async_target_failures": 2},
+                         "semantic_capture_failures": 1, "async_target_failures": 0},
             "mechanisms": [{"mechanism": REGISTERED, "params": None,
                             "params_omitted": "policy", "registered": True}],
             "templates": {"operations": []},
@@ -2591,7 +2607,7 @@ def main(argv=None):
         initialize(64)
         safe_trace = "CAPTURE privacy=allowlisted\nC_DigestInit CKM_SHA256\n" + count_line() + \
             "EVIDENCE " + json.dumps(
-            terminal("allowlisted", 3, 2)
+            terminal("allowlisted", 1, 2, async_failures=0)
         )
         assert_safe_trace(safe_trace)
         reject("safe trace alias", lambda: assert_safe_trace(
@@ -2599,7 +2615,7 @@ def main(argv=None):
         ))
         reject("safe trace needs rendered call", lambda: assert_safe_trace(
             "CAPTURE privacy=allowlisted\n" + count_line() +
-            "EVIDENCE " + json.dumps(terminal("allowlisted", 3, 2))
+            "EVIDENCE " + json.dumps(terminal("allowlisted", 1, 2, async_failures=0))
         ))
         reject("safe trace missing count evidence", lambda: assert_safe_trace(
             safe_trace.replace(count_line(), "")
@@ -2782,10 +2798,12 @@ def main(argv=None):
             {"layout": "v2.40", "iv_len": ALIASES["gcm240_iv"],
              "aad_len": ALIASES["gcm240_aad"], "tag_bits": ALIASES["gcm240_tag"]},
         ]
+        unsafe_semantic, unsafe_async = (5, 0) if entry_bits == 64 else (7, 2)
         unsafe = {
             "schema": "p11scope/observed-profile/v3",
             "capture": {"mode": "profile", "privacy_mode": "unsafe-unvalidated-metadata"},
-            "evidence": {**terminal("unsafe-unvalidated-metadata", 7),
+            "evidence": {**terminal("unsafe-unvalidated-metadata", unsafe_semantic,
+                                    async_failures=unsafe_async),
                          "templates_truncated": False},
             "mechanisms": [
                 {"mechanism": REGISTERED, "params": None, "registered": True},
@@ -2812,7 +2830,7 @@ def main(argv=None):
         bad_unsafe["templates"]["operations"][0]["policy_booleans"]["observed_true"].pop()
         reject("unsafe profile policy boolean", lambda: assert_unsafe_profile(bad_unsafe))
         bad_unsafe = json.loads(json.dumps(unsafe))
-        bad_unsafe["evidence"]["semantic_capture_failures"] = 6
+        bad_unsafe["evidence"]["semantic_capture_failures"] = unsafe_semantic - 1
         reject("unsafe profile failure total", lambda: assert_unsafe_profile(bad_unsafe))
 
         unsafe_values = [UNKNOWN, MAXIMUM, *[ALIASES[name] for name in (
@@ -2821,7 +2839,8 @@ def main(argv=None):
         unsafe_trace = "CAPTURE privacy=unsafe-unvalidated-metadata\n" + \
             " ".join(f"0x{value:x}" for value in unsafe_values) + "\n" + count_line() + \
             "EVIDENCE " + \
-            json.dumps(terminal("unsafe-unvalidated-metadata", 7))
+            json.dumps(terminal("unsafe-unvalidated-metadata", unsafe_semantic,
+                                async_failures=unsafe_async))
         assert_unsafe_trace(unsafe_trace)
         missing = f"0x{ALIASES['pss_hash']:x}"
         reject("unsafe trace PSS alias", lambda: assert_unsafe_trace(

@@ -15,6 +15,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 typedef unsigned long CK_RV;
 typedef CK_RV (*fn0)(void);
@@ -33,6 +34,11 @@ int main(int argc, char **argv)
 
     void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!h) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
+    /* Let an attached observer reinstall its probes after our exec and
+     * hook the getters before the first call: without this pause the
+     * C_GetFunctionList call this lane's following starts from is
+     * intermittently missed. */
+    if (getenv("P11SCOPE_HOLD")) sleep(2);
     unsigned long (*gfl)(void **) =
         (unsigned long (*)(void **))dlsym(h, "C_GetFunctionList");
     void *list = NULL;
@@ -41,6 +47,11 @@ int main(int argc, char **argv)
 
     fn0 cancel = (fn0)fns[I_CancelFunction];
     fn0 wait_for_slot = (fn0)fns[I_WaitForSlotEvent];
+
+    /* Let an attached observer follow the returned list and hook the
+     * table before the burst: the manifest names only the getters, so
+     * the aliased slots' probes do not exist until the follow lands. */
+    if (getenv("P11SCOPE_HOLD")) sleep(2);
 
     for (int i = 0; i < n_cancel; i++) cancel();
     for (int i = 0; i < n_wait; i++) wait_for_slot();

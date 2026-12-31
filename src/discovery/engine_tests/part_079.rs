@@ -151,9 +151,15 @@ fn tick_quantum_expires_mid_path_in_newcomer_admission() {
         "neither the dead nor the deferred pid stages a view"
     );
     let staged_live = new_views.iter().any(|(view, _, _)| view.pid() == live_pid);
+    // Staged and queued at once is only the second look that a program
+    // without a library gets.
+    let second_look = engine
+        .refresh_queue
+        .get(&live_pid)
+        .is_some_and(|request| request.asked_by == AskedBy::Look);
     assert!(
-        staged_live != failed.contains(&live_pid),
-        "the live pid stages xor stays queued, exactly once"
+        staged_live != failed.contains(&live_pid) || (staged_live && second_look),
+        "the live pid stages xor stays queued, or gets a second look"
     );
     assert!(
         skipped

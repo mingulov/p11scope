@@ -572,11 +572,11 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     let mut ticks = 0;
     let (mut armed, mut hooked, mut table_hooked) = (None, None, None);
     let mut hooks_before_the_table = 0;
-    // The storm goes on for a while after the provider is hooked, and past
-    // the bound of the exit ledgers.
+    // The storm goes on for a while after the provider's table is hooked, and
+    // past the bound of the exit ledgers.
     while started.elapsed() < Duration::from_secs(180)
         && (engine.pid_descendant_gaps() <= MAX_SCAN_PIDS as u64 + 128
-            || hooked
+            || table_hooked
                 .is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20)))
     {
         live_tick(&mut engine, &mut session, WHAT);

@@ -55,14 +55,12 @@ the record of the binary you installed.
 
 ### System packages (DEB/RPM)
 
-The system packages install the same static observer binary plus the glibc
-discovery helper (same bytes as the tarballs, no rebuild) to `/usr/bin`,
-with licenses and provenance under `/usr/share/doc/p11scope`. They carry
-no file capabilities, set-id bits, services or maintainer scripts. The musl
-helper stays tarball-only for musl systems. The packages are
-install-tested on Ubuntu 26.04 and Fedora 44. The bundled helper needs
-glibc 2.34 or newer, so it does not run on older distributions. Download
-the package and
+The system packages install the same static observer binary plus the
+`p11scope-manifest` script (same bytes as the tarballs, no rebuild) to
+`/usr/bin`, with licenses and provenance under `/usr/share/doc/p11scope`.
+They carry no file capabilities, set-id bits, services or maintainer
+scripts. The packages are install-tested on Ubuntu 26.04 and Fedora 44
+and need Python 3 for the script. Download the package and
 `SHA256SUMS`, verify the checksum and the build attestation, then install
 the file (Debian/Ubuntu shown; Fedora/RHEL uses `dnf install` with the
 `.rpm` file). Switching to packages: remove a tarball-installed
@@ -87,13 +85,11 @@ On Fedora/RHEL, replace the download with
 `gh attestation verify p11scope-0.8.3-1.x86_64.rpm --repo mingulov/p11scope`,
 and install with `sudo dnf install ./p11scope-0.8.3-1.x86_64.rpm`.
 
-To use attested semantic capture, download and verify the helper bundle for
-the provider's C library, then extract and install its `p11scope-discover`
-executable in the same way. Run `p11scope-discover --version` and the helper
-itself as an ordinary user; never give it file capabilities or a set-id bit.
-The observer needs Linux x86-64 and the kernel and privilege requirements
-below. The helper needs the matching provider ABI and libc; a 32-bit provider
-requires a separately built 32-bit helper.
+To use attested semantic capture, make a manifest with the packaged
+`p11scope-manifest`: it only reads the provider file, so one script serves
+every provider ABI and C library. Run it as an ordinary user; it needs no
+file capabilities or set-id bit. The observer needs Linux x86-64 and the
+kernel and privilege requirements below.
 
 The v0.8.3 release also includes `p11scope-0.8.3-source.tar.gz`. It contains the
 committed source and the two pinned Aya archives needed to reconstruct the
@@ -199,12 +195,12 @@ sudo apt remove p11scope  # DEB (Debian/Ubuntu)
 sudo dnf remove p11scope  # RPM (Fedora/RHEL)
 ```
 
-A tarball install is the files you copied (`p11scope-discover` only if you
-installed the helper); file capabilities live on the binary and vanish
-with it:
+A tarball install is the files you copied (`p11scope-manifest` beside
+`p11scope`; `p11scope-discover` only on an old install that had the helper);
+file capabilities live on the binary and vanish with it:
 
 ```sh
-sudo rm -f /usr/local/bin/p11scope /usr/local/bin/p11scope-discover
+sudo rm -f /usr/local/bin/p11scope /usr/local/bin/p11scope-manifest /usr/local/bin/p11scope-discover
 ```
 
 Remove a pulled observer image with:

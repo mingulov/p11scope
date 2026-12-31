@@ -261,7 +261,7 @@ The 4-step command reference follows; read the concepts after it as needed
 sudo p11scope doctor --pid <PID>
 sudo p11scope inspect --pid <PID>
 
-# 2. Count-only diagnostics — no helper or observer-initiated provider calls.
+# 2. Count-only diagnostics — no observer-initiated provider calls.
 sudo p11scope profile --pid <PID> --duration 60 -o observed-profile.json
 
 # 3. Or stream one line per call.
@@ -736,7 +736,7 @@ with `--manifest`; it is explicit operator attestation of exact accepted
 function-name/offset claims, hash-matched against the pinned file, and
 corroborated when the provider is already mapped. Scan-only discovery without
 layout evidence is semantics-unverified and count-only, but aggregate counts/RVs/latency
-remain available. A helper run after the fact cannot repair a missed capture window,
+remain available. A manifest made after the fact cannot repair a missed capture window,
 and `--manifest` remains the explicit-attestation path for that case.
 
 Attach takes time to land (seconds for hundreds of probes), and the first
@@ -778,26 +778,6 @@ there through a temporary file beside it, never following the link.
 `p11scope-manifest --help` prints its usage on stdout and
 exits 0. There is no isolation flag: it loads nothing and runs nothing,
 so there is nothing to fence, and providers you do not trust are safe to list.
-
-The isolated profile is a damage-reduction fence, not a full sandbox.
-It protects the host from the provider, not the honesty of the manifest:
-the provider shares the helper process with the manifest writer, so a
-hostile provider can shape what the manifest says about objects it
-loaded. Residuals: the provider runs in-process as your uid, reads every file you
-can read, inherits your environment (including any tokens) and
-supplementary groups, and may lower their priority; on Landlock ABI
-below 6 it may also signal your processes (ABI 6 and newer confine
-signals and abstract Unix sockets to the fenced domain); terminal stdio
-ioctls other than
-`TIOCSTI`/`TIOCLINUX` still pass, as does `AF_UNIX` datagram `sendto`
-without `connect`. Cross-process `/proc/<pid>/mem`, `/proc/<pid>/environ`,
-`/proc/<pid>/maps` and `/proc/<pid>/fd` are all refused by Landlock
-ptrace scoping (a fenced process reaches only processes in its own
-domain), and the direct `ptrace`, `process_vm` and `pidfd_getfd` calls
-are denied by seccomp on top.
-World-readable entries such as `/proc/<pid>/cmdline` stay visible. Ioctls of
-filesystems outside the listed types still pass until a later allowlist
-lands.
 
 Provider entry points are hooked through nine built-ins:
 `C_GetFunctionList`, `C_GetInterfaceList`, `C_GetInterface`, and the same
@@ -934,8 +914,8 @@ refused).
 
 `scripts/attach-pod.sh` resolves a pod/container to its host cgroup and runs the
 manifest-free `profile --cgroup` path from a node shell; the in-cluster
-equivalent is the [DaemonSet](#kubernetes-daemonset). Neither copies a helper
-or provider into the pod. The operator still needs node access and the
+equivalent is the [DaemonSet](#kubernetes-daemonset). Neither copies a provider
+into the pod. The operator still needs node access and the
 privileges described below.
 On a node that itself runs in a nested PID namespace (kind, k3d), `--pid` is
 refused and `--cgroup` captures are `PARTIAL` with the cause `pid_namespace`;
@@ -958,18 +938,6 @@ provider. Anonymous or JIT-generated targets and process-specific tables remain
 outside this release's completeness guarantee. The kernel keys each accepted
 uprobe to the pinned inode and offset, and the BPF scope guard runs before any
 argument read.
-
-Before loading provider code, the optional helper clears capabilities, uses
-an unprivileged UID/GID and sets `no_new_privs`. An elevated invocation clears
-supplementary groups when dropping to that identity (the invoking user, or
-the `nobody` fallback for direct root); an ordinary non-root invocation can
-retain its existing non-root groups. The module and output directory must be
-accessible to that resulting identity. The helper preopens its own
-`/proc/self/mem` for bounded reads and keeps Linux dumpability disabled while
-provider code runs; it does not restore dumpability after changing IDs.
-This is not a seccomp or Landlock sandbox. Library constructors and discovery
-exports execute with that user's access, so use the helper only with code
-you trust to run as that user. The observer never launches it automatically.
 
 Both `profile` and `trace` require exactly one of `--pid`, `--cgroup`, or
 `--system`; `--module` and `--manifest` are repeatable optional discovery
@@ -2919,7 +2887,7 @@ nothing, seals nothing, and never enables linked mode.
 
 | Tier | Proven prefix | Meaning and loss |
 | --- | --- | --- |
-| T0 offline | host load/link preflight failed | Offline helper, inspect, and report work only; no live-call evidence. |
+| T0 offline | host load/link preflight failed | Offline script, inspect, and report work only; no live-call evidence. |
 | T1 host attach | eligible host, real embedded BPF object/maps/program load, and an actual self-uprobe link | Host load/link preflight passed; target readability failed or is unassessed, and workload event delivery is unmeasured. |
 | T2 target readable | T1 plus one stable target generation, readable `maps`, `mem`, and `root`, and exact executable/provider identity opens through that root | The target can be planned; lifecycle changes may be missed, so an attempted capture can be `PARTIAL`. |
 | T3 lifecycle | T2 plus successful real exec and exit lifecycle links | Lifecycle links preflighted; a requested scope-specific lane is unavailable or degraded. Event delivery remains unmeasured. |

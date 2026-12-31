@@ -2361,6 +2361,10 @@ without recording a gap row for the interval.
 
 ### Stub-pool provider manifests cover one getter-call order
 
+Fixed in 0.8.4: the offline helper that minted the enumeration is gone
+with its stub-pool fixture, and `p11scope-manifest` never calls a getter,
+so no manifest covers a mint order anymore.
+
 Since 0.7.1 the offline helper mints the interface enumeration before
 the legacy table, so the manifest records the first-mint v3 slots
 (68/69, `C_GetInterfaceList`/`C_GetInterface`) that a workload's first

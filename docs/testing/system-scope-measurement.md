@@ -20,8 +20,8 @@ Invoke the runner from a non-root shell only when privileged experiments
 are authorized. It requires working noninteractive sudo, GCC, Python 3,
 `timeout`, `softhsm2-util`, and the SoftHSM module at the path checked by the
 script. It prepares a private provider inode and private observer copies,
-retains physical file/mapping receipts, and supervises the actual workload,
-observer and helper process generations. A new condition must use a safe
+retains physical file/mapping receipts, and supervises the actual workload
+and observer process generations. A new condition must use a safe
 private output directory and must not overlap unrelated BPF experiments.
 
 | Option | Purpose |
@@ -31,7 +31,7 @@ private output directory and must not overlap unrelated BPF experiments.
 | `--duration`, `--n-calls`, `--pace-us`, `--seed` | Declare the capture bound and workload. Pacing is nominal; use measured burst times and completed counts for achieved rate. |
 | `--ring-bytes`, `--drain-interval-ms` | Record capture tuning without treating larger buffers as proof of coverage. |
 | `--sink file\|discard\|slow-pipe`, `--sink-rate-kbps` | Compare ordinary stdout, discarded output and a throttled reader. The separate trace `-o` stream remains an evidence source. |
-| `--profile release\|debug`, `--binary`, `--no-build` | Select a declared build or use prepared observer/discover binaries. |
+| `--profile release\|debug`, `--binary`, `--no-build` | Select a declared build or use a prepared observer binary. |
 | `--work` | Select the private run directory. The observer's output-ancestor checks still apply. |
 
 A requested duration must leave room for setup and the complete measured

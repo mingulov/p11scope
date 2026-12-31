@@ -237,7 +237,7 @@ validates the covering run (`accepted_pkcs11_full_run_id`).
 Each selected package mode gets its own ordinary `ubuntu-26.04` runner,
 official `build-release.sh --capture-mode MODE --jobs N`, successful receipt,
 source export, notices and package validation before its own public upload.
-All final-binary canaries, helper, static and hostile-target checks stay in the
+All final-binary canaries, static and hostile-target checks stay in the
 official builder. FULL and P0 upload independently as
 `release-preview-public-assets` and `release-preview-public-assets-p0` in this
 separate run; a P0 failure does not withhold successful FULL assets. Both
@@ -405,7 +405,7 @@ cd - >/dev/null
 ```
 
 The official builder's smoke lanes run against the exact binaries copied into
-`work/dist/`, including its packaged static observer and glibc helper. Record
+`work/dist/`, including its packaged static observer and manifest script. Record
 those commands and results from the receipt. An external kernel, container or
 long-running lane counts as final-artifact qualification only if it actually
 uses these prebuilt bytes; record the binary SHA-256 with its result. A lane
@@ -426,16 +426,17 @@ locked dependency graph, including the statically linked Rust crates and musl
 libc. Retain license texts in the bundle even though the source export also
 contains them. The packager also builds the system packages
 `p11scope_0.5.0_amd64.deb` and `p11scope-0.5.0-1.x86_64.rpm` from the exact
-tarball bytes (the static musl observer plus the glibc helper, which matches
-the target distributions; no second build, no maintainer scripts, no file
-capabilities or set-id bits); `dpkg-deb` and `rpmbuild` must be on `PATH`.
+tarball bytes (the static musl observer plus the manifest script, which needs
+only python3 on the target distributions; no second build, no maintainer
+scripts, no file capabilities or set-id bits); `dpkg-deb` and `rpmbuild`
+must be on `PATH`.
 The package directory also contains the versioned source
-archive, top-level `RELEASE.json` and `SHA256SUMS` (which covers the three
-tarballs, the source archive, the `.deb`, the `.rpm` and `RELEASE.json`);
-those metadata files accompany the six archives on GitHub.
+archive, top-level `RELEASE.json` and `SHA256SUMS` (which covers the one
+tarball, the source archive, the `.deb`, the `.rpm` and `RELEASE.json`);
+those metadata files accompany the four archives on GitHub.
 
 Use `cargo-about` 0.9.2 and the official musl 1.2.5 source archive (the Rust 1.101.0 static target
-builds patched musl 1.2.5; the Alpine helper links musl 1.2.5-r13). Both pins
+builds patched musl 1.2.5). Both pins
 are enforced: the notice generator accepts only `cargo-about 0.9.2` output
 and the recipe-pinned musl SHA-256. Verify its SHA-256
 before running the notice generator. The
@@ -473,8 +474,8 @@ export. A separately assembled full offline export is documented in
 [docs/build-offline.md](docs/build-offline.md). GitHub's automatic source
 archive lacks even the two embedded Aya archives.
 
-Verify `SHA256SUMS` against the three versioned `.tar.gz` observer/helper
-assets, the versioned source archive, the `.deb`, the `.rpm`, and top-level
+Verify `SHA256SUMS` against the versioned `.tar.gz` observer
+asset, the versioned source archive, the `.deb`, the `.rpm`, and top-level
 `RELEASE.json`:
 
 ```sh
@@ -483,8 +484,7 @@ assets, the versioned source archive, the `.deb`, the `.rpm`, and top-level
 
 Extract each archive into a fresh private
 directory and inspect its exact member set, modes, executable version,
-license notices and provenance. For the musl dynamic helper, use a compatible
-musl host or container for its executable smoke; inspecting the archive is
+license notices and provenance. Inspecting the archive is
 still required on the build host. Then run the recipient journey from the
 extracted bytes, not from `PATH`: the clean-context checklist is
 [tests/fixtures/t11-package-acceptance/package-recipient-checklist.md](tests/fixtures/t11-package-acceptance/package-recipient-checklist.md)

@@ -55,9 +55,8 @@ Actual gaps remain explicit in coverage.
 
 Standard function names require evidence for the ordinal layout; other valid
 targets remain useful as unknown, count-only observations. Alternate, null or
-unreadable interface names alone do not discard those targets. The explicit
-offline helper makes ten fixed `C_GetInterface` queries when that export is
-available and never calls `C_Initialize`; live observation remains passive.
+unreadable interface names alone do not discard those targets. The explicit offline script only reads the provider file and never calls
+anything; live observation remains passive.
 ## First useful result
 
 After installing, check host readiness, then start with a whole-machine
@@ -626,8 +625,7 @@ identify final tagged-artifact qualification and hosted CI. The
 [changelog](../CHANGELOG.md#qualification-of-this-release) and earlier campaign
 records in `docs/` retain revision-specific historical evidence.
 
-When used, the helper recreates the table in its own process; it never reads or
-injects into the observed process. Uprobes are bound to the verified target
+Uprobes are bound to the verified target
 inode and file offset, and the PID/cgroup guard executes before argument
 capture.
 

@@ -15,15 +15,23 @@ impl Engine {
     /// The staged files with no pin yet: what the next pass asks again.
     /// Empty when nothing is staged or everything staged is pinned.
     /// Whether `path` was staged for a plain `--module` whose name a scan has
-    /// matched: the file the user meant is found, so what the host's own file
-    /// of that name lacks is no gap, and it needs no confirming.
-    pub(in crate::discovery::engine) fn is_answered_module_name(&self, path: &Path) -> bool {
+    /// matched, as with a container's library: the host's own file of that
+    /// name, hooked, needs no confirming.
+    pub(in crate::discovery::engine) fn is_matched_module_name(&self, path: &Path) -> bool {
         let used = self.budget.module_sightings();
         self.inputs.hint_staged().iter().any(|hint| {
             used.was_used(hint)
                 && (hint == path
                     || target_paths_equal(&hint.to_string_lossy(), &path.to_string_lossy()))
         })
+    }
+
+    /// Whether such a name leads to no file on the host now, so there is
+    /// nothing to hook and no gap. A path says nothing of another file: while
+    /// the host has one, it is asked for like any listed file.
+    fn is_answered_module_name(&self, path: &Path) -> bool {
+        use crate::discovery::named_files::{Lead, follow};
+        self.is_matched_module_name(path) && matches!(follow(path), Lead::Missing)
     }
 
     /// Takes back the pin gaps of the names that are answered.

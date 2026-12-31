@@ -120,7 +120,7 @@ fn a_read_at_the_start_that_takes_turns_is_not_late() {
         .iter()
         .any(|module| module.is_read_from_file());
     assert!(read, "the table in the file");
-    assert_eq!(engine.learn.never_hooked(), &BTreeSet::new());
+    assert_eq!(engine.publish.never_hooked().files().count(), 0);
 }
 
 /// Two builds of one provider, the listed file of them, and a capture of it.

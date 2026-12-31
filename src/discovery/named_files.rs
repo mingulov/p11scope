@@ -42,7 +42,30 @@ pub(crate) enum Lead {
 
 /// Follows `input` as this process sees it, then as the host does.
 pub(crate) fn follow(input: &Path) -> Lead {
-    follow_from(input, Path::new(HOST_ROOT))
+    #[cfg(not(test))]
+    let host_root = PathBuf::from(HOST_ROOT);
+    #[cfg(test)]
+    let host_root = host_root::of_this_test().unwrap_or_else(|| PathBuf::from(HOST_ROOT));
+    follow_from(input, &host_root)
+}
+
+/// A test that runs without privileges cannot open the host's root; it names
+/// one here.
+#[cfg(test)]
+pub(crate) mod host_root {
+    use std::{cell::RefCell, path::PathBuf};
+
+    thread_local! {
+        static ROOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn of_this_test() -> Option<PathBuf> {
+        ROOT.with_borrow(Clone::clone)
+    }
+
+    pub(crate) fn set(root: impl Into<PathBuf>) {
+        ROOT.set(Some(root.into()));
+    }
 }
 
 /// [`follow`] with the host's root given.

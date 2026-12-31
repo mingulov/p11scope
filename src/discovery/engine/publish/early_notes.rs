@@ -62,6 +62,11 @@ impl PublishState {
         &self.used_early
     }
 
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn never_hooked(&self) -> &EarlyNotes {
+        &self.never_hooked
+    }
+
     /// Finds the modules of the noted files while their keys are still theirs.
     /// Whoever takes over other pins or another plan calls this.
     pub(super) fn settle_early_notes(&mut self) {

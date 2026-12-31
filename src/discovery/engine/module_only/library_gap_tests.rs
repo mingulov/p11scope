@@ -776,32 +776,100 @@ fn another_spelling_of_a_function_is_no_second_name() {
     assert!(!getter.aliased && !getter.semantic_ambiguous, "{getter:?}");
 }
 
-/// A plain `--module` names a file that a process of a container has under
-/// that path, and the host does not, or has another build of: once a scan has
-/// matched the name, the host's file makes no gap and no doubt.
-#[test]
-fn a_module_name_that_a_scan_matched_leaves_no_gap_for_the_host_file() {
-    let dir = tempfile::tempdir().unwrap();
-    let hints = vec![tabled_library(dir.path()), dir.path().join("absent.so")];
+/// A plain `--module` capture of everything whose names a scan has matched
+/// already, as with a container's library under the same path.
+fn capture_of_matched_names(hints: &[PathBuf]) -> Engine {
+    // This computer's own root stands for the host's.
+    crate::discovery::named_files::host_root::set("/");
     let mut engine = Engine::empty();
     engine.inputs.set_inventory_selection(
         Scope::System,
         crate::discovery::hooks::HookRegistry::builtin(),
-        hints.clone(),
+        hints.to_vec(),
     );
-    for hint in &hints {
+    for hint in hints {
         engine.budget.module_sightings().used(hint);
     }
-    engine.inputs.set_hint_staged(hints.clone());
-    crate::discovery::engine::initial_plan::pin_staged(&mut engine, &Scope::System, &hints)
+    engine.inputs.set_hint_staged(hints.to_vec());
+    crate::discovery::engine::initial_plan::pin_staged(&mut engine, &Scope::System, hints)
         .expect("the host's files are staged");
     super::finish_discovered_plan(&mut engine).expect("a plan");
-    let about_absent: Vec<_> = (engine.publish.counters.object_skips.iter())
-        .filter(|skip| skip.subject.ends_with("absent.so"))
-        .collect();
-    assert!(about_absent.is_empty(), "{about_absent:?}");
+    engine
+}
+
+/// The report's gap rows about `path`.
+fn gaps_about(engine: &Engine, path: &std::path::Path) -> usize {
+    let path = path.to_string_lossy();
+    let counters = &engine.publish.counters;
+    let base = &engine.cgroup.base_counters().object_skips;
+    (counters.object_skips.iter().chain(base))
+        .chain(&engine.publish.plan().skipped)
+        .filter(|skip| skip.subject == path)
+        .count()
+}
+
+fn has_hooks(engine: &Engine, path: &std::path::Path) -> bool {
+    let plan = engine.publish.plan();
+    let mut modules = plan.modules.iter();
+    modules.any(|module| {
+        std::path::Path::new(&module.path) == path
+            && (plan.slots.iter())
+                .any(|slot| plan.is_active(slot.index) && slot.module_ids.contains(&module.id))
+    })
+}
+
+/// The host has no file of the matched name, or one that is hooked: nothing is
+/// missing, so there is no gap and no doubt.
+#[test]
+fn a_matched_module_name_makes_no_gap_for_an_absent_or_hooked_host_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let hints = [tabled_library(dir.path()), dir.path().join("absent.so")];
+    let engine = capture_of_matched_names(&hints);
+    assert_eq!(gaps_about(&engine, &hints[1]), 0);
     assert_eq!(engine.publish.counters.uncorroborated, 0);
     assert_eq!(engine.unhooked_staged_files(), Vec::<PathBuf>::new());
+}
+
+/// The same path in a container says nothing of the host's own file: while
+/// that one cannot be hooked, a program of the host can use it unseen.
+#[test]
+fn a_matched_module_name_keeps_the_gap_of_a_host_file_that_cannot_be_read() {
+    const TEST: &str = "discovery::engine::module_only::library_gap_tests::a_matched_module_name_keeps_the_gap_of_a_host_file_that_cannot_be_read";
+    if !crate::test_support::isolation::enter(TEST, "matched-name-writer") {
+        return;
+    }
+    p11scope_providers::guard::set_up(true, |_| {});
+    let dir = tempfile::tempdir().unwrap();
+    let hint = tabled_library(dir.path());
+    let writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&hint)
+        .expect("a writer");
+    let mut engine = capture_of_matched_names(std::slice::from_ref(&hint));
+    assert!(gaps_about(&engine, &hint) > 0);
+    assert_eq!(engine.unhooked_staged_files(), [hint.clone()]);
+    tick_once(&mut engine);
+    assert!(gaps_about(&engine, &hint) > 0);
+    drop(writer);
+    tick_once(&mut engine);
+    assert!(has_hooks(&engine, &hint));
+    // The pin gap goes; what was not counted before stays said.
+    let still = (engine.publish.counters.object_skips.iter())
+        .any(|skip| skip.reason.contains("open for writing"));
+    assert!(!still, "{:?}", engine.publish.counters.object_skips);
+}
+
+/// A host file that appears after the start is hooked like any listed file.
+#[test]
+fn a_matched_module_name_still_hooks_a_host_file_that_appears_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let hint = dir.path().join("late.so");
+    let mut engine = capture_of_matched_names(std::slice::from_ref(&hint));
+    assert_eq!(gaps_about(&engine, &hint), 0);
+    std::fs::copy(tabled_library(dir.path()), &hint).expect("the provider appears");
+    assert_eq!(engine.unhooked_staged_files(), [hint.clone()]);
+    tick_once(&mut engine);
+    assert!(has_hooks(&engine, &hint));
 }
 
 mod rewritten;

@@ -40,15 +40,15 @@ pub(in crate::discovery::scan) fn known_plain_files(
     // The other mappings of the files that need each one asked.
     let mut others = Vec::new();
     for ((key, group), file) in groups.iter().zip(first) {
-        let Some((identity, pin, fd_dev)) = file else {
+        let Some((identity, pin, _fd_dev)) = file else {
             continue;
         };
-        // The birth stays unnamed, like the store leg: this lookup is
-        // built from scan parts without one.
+        // The birth comes from the mapped file's identity, as the store
+        // leg's open file names it: the same file meets itself here.
         let inspected = InspectedFileKey {
             device: key.device,
             inode: key.inode,
-            stamp: Stamp::joined(fd_dev, pin, None),
+            stamp: Stamp::of_identity(identity, pin),
         };
         let Some(facts) = budget.plain_file_facts_for(&inspected) else {
             continue;

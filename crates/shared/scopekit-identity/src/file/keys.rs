@@ -182,26 +182,27 @@ impl StatFileId {
         }
     }
 
-    /// Build from a raw `statx` buffer: device, inode and birth.
+    /// Build from a raw [`Statx`] buffer: device, inode and birth.
     ///
     /// The numbers and the birth of one `statx` call, so a `map_files`
     /// range read through a held directory compares like-for-like with
     /// the same entry read through [`StatFileId::from_metadata`]. The
     /// birth is unknown where the filesystem tells none (the `BTIME`
     /// bit clear, or a zero stamp).
-    pub fn from_statx(statx: &libc::statx) -> Self {
-        let born = (statx.stx_mask & libc::STATX_BTIME != 0
-            && (statx.stx_btime.tv_sec != 0 || statx.stx_btime.tv_nsec != 0))
+    pub(crate) fn from_statx(statx: &Statx) -> Self {
+        let (sec, nsec) = statx.birth();
+        let born = (statx.mask() & STATX_BTIME != 0 && (sec != 0 || nsec != 0))
             .then(|| {
-                u64::try_from(statx.stx_btime.tv_sec).ok().and_then(|secs| {
+                u64::try_from(sec).ok().and_then(|secs| {
                     std::time::UNIX_EPOCH
-                        .checked_add(std::time::Duration::new(secs, statx.stx_btime.tv_nsec))
+                        .checked_add(std::time::Duration::new(secs, nsec))
                 })
             })
             .flatten();
+        let (major, minor) = statx.device();
         Self {
-            dev: StatDev::from_word(libc::makedev(statx.stx_dev_major, statx.stx_dev_minor)),
-            ino: statx.stx_ino,
+            dev: StatDev::from_word(libc::makedev(major, minor)),
+            ino: statx.ino(),
             born,
         }
     }
@@ -213,6 +214,80 @@ impl StatFileId {
     /// comparison across unheld observations uses `==`.
     pub const fn bare_numbers(self) -> (u64, u64) {
         (self.dev.word(), self.ino)
+    }
+}
+
+/// The `statx` mask asking for the basic stats and the birth.
+pub(crate) const STATX_WANT_BIRTH: u32 = 0x07ff | 0x0800;
+/// The `BTIME` bit of a returned `statx` mask.
+const STATX_BTIME: u32 = 0x0800;
+
+/// One kernel timestamp of `struct statx`: seconds and nanoseconds.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct StatxTimestamp {
+    tv_sec: i64,
+    tv_nsec: u32,
+    reserved: i32,
+}
+
+/// The kernel's `struct statx` (uapi `linux/stat.h`, 256 bytes), read
+/// through the raw syscall: not every libc target binds `statx` (musl's
+/// `libc` crate does not), so the layout is the kernel's own. Field
+/// order follows the uapi header (`rdev` before `dev`); the size
+/// assert pins it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(
+    dead_code,
+    reason = "the kernel layout: unread fields keep the offsets"
+)]
+pub(crate) struct Statx {
+    mask: u32,
+    blksize: u32,
+    attributes: u64,
+    nlink: u32,
+    uid: u32,
+    gid: u32,
+    mode: u16,
+    spare0: u16,
+    ino: u64,
+    size: u64,
+    blocks: u64,
+    attributes_mask: u64,
+    times: [StatxTimestamp; 4],
+    rdev_major: u32,
+    rdev_minor: u32,
+    dev_major: u32,
+    dev_minor: u32,
+    mnt_id: u64,
+    spare: [u64; 13],
+}
+
+const _: () = assert!(std::mem::size_of::<Statx>() == 256);
+const _: () = assert!(std::mem::size_of::<StatxTimestamp>() == 16);
+
+impl Statx {
+    /// The returned mask: which fields the kernel filled.
+    fn mask(self) -> u32 {
+        self.mask
+    }
+
+    /// The inode number.
+    fn ino(self) -> u64 {
+        self.ino
+    }
+
+    /// The device as the `(major, minor)` pair.
+    fn device(self) -> (u32, u32) {
+        (self.dev_major, self.dev_minor)
+    }
+
+    /// The birth stamp as `(seconds, nanoseconds)`; meaningful only
+    /// where the returned mask carries `BTIME`.
+    fn birth(self) -> (i64, u32) {
+        let birth = self.times[1];
+        (birth.tv_sec, birth.tv_nsec)
     }
 }
 

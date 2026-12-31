@@ -10,6 +10,7 @@ use scopekit_identity::dev::StatDev;
 use scopekit_identity::file::change;
 use scopekit_identity::file::change::{pin_from_metadata, pin_from_stat, pin_of, pin_of_fd};
 use scopekit_identity::file::keys::{KernelFileId, StatFileId};
+use scopekit_identity::file::map_files::{MapFilesDir, map_files_identity};
 use scopekit_procfs::maps::{Device, ObjectKey, parse_maps};
 use std::os::unix::fs::MetadataExt as _;
 
@@ -313,4 +314,53 @@ fn corpus_change_pins_round_trip_and_rotations_detect() {
     }
     assert!(pins > 0, "the change corpus must hold pins");
     assert!(rotations > 0, "the change corpus must hold rotations");
+}
+
+/// A `map_files` range read through a held directory meets the same
+/// entry read through its path, birth included: the hand-rolled
+/// `statx` layout reads the same file the same way on every target.
+#[test]
+fn map_files_dir_identity_meets_the_entry_identity() {
+    let maps = std::fs::read("/proc/self/maps").unwrap();
+    let entries = parse_maps(&maps).unwrap();
+    let live = entries.iter().find(|entry| {
+        entry.inode != 0
+            && entry
+                .raw_path
+                .as_ref()
+                .is_some_and(|path| path.first() == Some(&b'/') && !path.ends_with(b"(deleted)"))
+    });
+    let Some(live) = live else {
+        eprintln!("no live file mapping in /proc/self/maps; nothing to compare");
+        return;
+    };
+    let pid = std::process::id();
+    let Ok(dir) = MapFilesDir::open(pid) else {
+        eprintln!("map_files needs more privilege here; nothing to compare");
+        return;
+    };
+    let (Ok(through_dir), Ok(through_entry)) = (
+        dir.identity(live.start, live.end),
+        map_files_identity(pid, live.start, live.end),
+    ) else {
+        eprintln!("map_files needs more privilege here; nothing to compare");
+        return;
+    };
+    assert_eq!(
+        through_dir, through_entry,
+        "the directory reader meets the entry reader, birth included"
+    );
+    let path = String::from_utf8_lossy(live.raw_path.as_ref().unwrap()).into_owned();
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return;
+    };
+    if through_dir.bare_numbers() != (meta.dev(), meta.ino()) {
+        eprintln!("the mapping's file changed mid-test; nothing to compare");
+        return;
+    }
+    assert_eq!(
+        through_dir,
+        StatFileId::from_metadata(&meta),
+        "the hand-rolled statx reads the file's own birth"
+    );
 }

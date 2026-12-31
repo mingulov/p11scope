@@ -26,7 +26,7 @@
 //! the switch: they orchestrate views, mount caches and budgets, while
 //! this module owns every proof they run.
 
-use crate::file::keys::StatFileId;
+use crate::file::keys::{StatFileId, Statx};
 use crate::file::mapped::MappedFile;
 use crate::file::opened::file_system_magic_at;
 use std::os::fd::AsRawFd as _;
@@ -77,8 +77,35 @@ pub fn map_files_identity(pid: u32, start: u64, end: u64) -> std::io::Result<Sta
     map_files_entry_identity(&format!("/proc/{pid}/map_files/{start:x}-{end:x}"))
 }
 
+/// One `statx` of `name` relative to `dirfd` (following links),
+/// asking for the basic stats and the birth.
+pub(crate) fn statx_at(
+    dirfd: std::os::unix::io::RawFd,
+    name: &std::ffi::CStr,
+) -> std::io::Result<Statx> {
+    use crate::file::keys::STATX_WANT_BIRTH;
+    let mut buf = std::mem::MaybeUninit::<Statx>::zeroed();
+    // SAFETY: a valid directory fd, a NUL-terminated relative name,
+    // and a zeroed kernel-layout `statx` buffer read only on success.
+    if unsafe {
+        libc::syscall(
+            libc::SYS_statx,
+            dirfd,
+            name.as_ptr() as *const libc::c_char,
+            0,
+            STATX_WANT_BIRTH,
+            buf.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: zero-initialized and filled by the successful call.
+    Ok(unsafe { buf.assume_init() })
+}
+
 /// One process's `/proc/<pid>/map_files` directory, held open so each
-/// range is one `fstatat` relative to it instead of a full `/proc` path
+/// range is one `statx` relative to it instead of a full `/proc` path
 /// walk (DR-C1b-3). The same entry, followed the same way, as
 /// [`map_files_identity`]: like for like. The directory names the process
 /// it was opened for; after an exit its lookups fail and never reach a
@@ -113,26 +140,12 @@ impl MapFilesDir {
     pub fn identity(&self, start: u64, end: u64) -> std::io::Result<StatFileId> {
         let mut name = [0u8; MAP_FILES_NAME_LEN];
         write_map_files_name(start, end, &mut name);
-        let mut buf = std::mem::MaybeUninit::<libc::statx>::uninit();
-        // SAFETY: a valid directory fd, a writable statx buffer read only
-        // on success, and `name`, which holds `{hex}-{hex}` plus its NUL
-        // terminator with no interior NUL, so its pointer is a valid
-        // NUL-terminated relative name for the call.
-        if unsafe {
-            libc::statx(
-                self.dir.as_raw_fd(),
-                name.as_ptr() as *const libc::c_char,
-                0,
-                libc::STATX_BASIC_STATS | libc::STATX_BTIME,
-                buf.as_mut_ptr(),
-            )
-        } != 0
-        {
-            return Err(std::io::Error::last_os_error());
-        }
-        // SAFETY: initialized by the successful `statx`.
-        let statx = unsafe { buf.assume_init() };
-        Ok(StatFileId::from_statx(&statx))
+        let name = std::ffi::CStr::from_bytes_until_nul(&name)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        Ok(StatFileId::from_statx(&statx_at(
+            self.dir.as_raw_fd(),
+            name,
+        )?))
     }
 }
 
@@ -283,6 +296,24 @@ impl Drop for OwnPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hand-rolled `statx` layout reads a plain file exactly as
+    /// `Metadata` does: numbers and birth. No privileges needed, so
+    /// this pins the layout on every target and lane.
+    #[test]
+    fn statx_at_meets_metadata_on_a_plain_file() {
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::MetadataExt as _;
+        let path = std::env::temp_dir().join(format!("statx-layout-{}", std::process::id()));
+        std::fs::write(&path, b"bytes").unwrap();
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let statx = statx_at(libc::AT_FDCWD, &name).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let id = StatFileId::from_statx(&statx);
+        assert_eq!(id.bare_numbers(), (meta.dev(), meta.ino()));
+        assert_eq!(id, StatFileId::from_metadata(&meta));
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn name_rendering_matches_format_on_edges() {

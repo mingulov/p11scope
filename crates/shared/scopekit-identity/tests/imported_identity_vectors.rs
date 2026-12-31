@@ -234,7 +234,6 @@ fn scopebase_hardlink_alias_shares_identity() {
     let alias = dir.join("alias.bin");
     std::fs::hard_link(&path, &alias).unwrap();
     let a = std::fs::metadata(&path).unwrap();
-    let b = std::fs::metadata(&alias).unwrap();
     assert!(a.nlink() >= 2, "fixture unexercised: no second link");
     assert_eq!(
         read_path(&path).unwrap().identity(),

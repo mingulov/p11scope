@@ -38,9 +38,13 @@ pub struct FileReading {
 /// The file kind, from the reading's mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
+    /// A regular file.
     Regular,
+    /// A directory.
     Directory,
+    /// A symbolic link (the reading followed it).
     Symlink,
+    /// Anything else (socket, fifo, device).
     Other,
 }
 

@@ -470,8 +470,8 @@ fn cgroup_pass_prunes_departed_native_state() {
         .binder
         .note_exec_coverage(ExecCoverage::scripted(domain, 0));
     let at = 1_000u64;
-    // A pid no scripted or real source holds: gone by construction.
-    let departed = 4_000_001u32;
+    // No real process can have this number: gone by construction.
+    let departed = crate::discovery::engine::loader::FAKE_PID;
     let batch = DiscoveryBatch::scripted(domain, vec![exec_record(41, departed, at, 8, 99)], at);
     coordinator.binder.absorb_lifecycle(&batch);
     coordinator.exec_stash.exec_exe.insert(

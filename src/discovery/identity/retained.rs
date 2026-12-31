@@ -589,6 +589,11 @@ impl RetainedInventoryTarget {
         self.entry.pre_copy_up = true;
     }
 
+    /// The kernel's own file behind the target, where it was told.
+    pub(crate) fn kernel_file(&self) -> Option<KernelFile> {
+        self.entry.kernel_file()
+    }
+
     /// The same for the file of `id`. An object that is not pinned says nothing.
     pub(crate) fn sameness_in(&self, pins: &PinnedObjects, id: PinnedObjectId) -> Sameness {
         let other = pins.by_id.get(&id);

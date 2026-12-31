@@ -401,6 +401,7 @@ fn applied_pass_groups_co_mappers_of_one_object_together() {
     let mut coordinator = skip_coordinator();
     let mut catalog = catalog_with_digests([(11, (Some(110), 1))].into_iter().collect());
     catalog.objects = vec![CatalogObject {
+        kernel: None,
         path: "/admitted.so".into(),
         key: ObjectKey {
             device: Device { major: 8, minor: 1 },
@@ -498,6 +499,7 @@ fn only_admitted_object_mappers_join_the_never_skip_set() {
         inode,
     };
     let object = |path: &str, inode: u64, admission: AdmissionRecord| CatalogObject {
+        kernel: None,
         path: path.into(),
         key: key(inode),
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
@@ -571,6 +573,7 @@ fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
         inode,
     };
     let object = |path: &str, inode: u64, admission: AdmissionRecord| CatalogObject {
+        kernel: None,
         path: path.into(),
         key: key(inode),
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(
@@ -741,6 +744,7 @@ fn an_unchanged_unread_process_keeps_what_its_scan_earned() {
 fn provider_object() -> crate::inspect_system::CatalogObject {
     use scopekit_procfs::maps::{Device, ObjectKey};
     crate::inspect_system::CatalogObject {
+        kernel: None,
         path: "/provider.so".into(),
         key: ObjectKey {
             device: Device { major: 8, minor: 1 },

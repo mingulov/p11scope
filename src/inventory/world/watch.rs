@@ -569,6 +569,7 @@ fn object<'a>(
         evidence: ObservationEvidence::DeepScan,
     });
     CatalogObject {
+        kernel: pins.kernel_file(pinned.id),
         path: path.to_string(),
         key: pinned.key,
         identity: Some(pinned.identity()),

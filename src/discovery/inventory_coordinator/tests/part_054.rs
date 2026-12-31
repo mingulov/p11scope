@@ -323,3 +323,66 @@ fn the_hooks_of_a_library_are_counted_when_the_capture_has_ended() {
         assert_eq!(coordinator.unclaimed_hooks_waiting_at_stop(), 0);
     }
 }
+
+/// A program that this pass did not scan keeps its library, also when another
+/// container shows a written copy with the same numbers. After a change in place
+/// the old content is in no program any more.
+#[test]
+fn a_copy_that_was_read_says_nothing_about_its_original() {
+    use crate::discovery::identity::kernel_key::KernelFile;
+    use crate::discovery::identity::test_fixture::files_named_by_their_own_numbers;
+    use crate::discovery::inventory_attach_set::tests as fx;
+    use crate::discovery::scan_pass::{MappedFiles, MemberOutcome};
+    use crate::inspect_system::{MemberGeneration, MemberStatus};
+    let pid = std::process::id();
+    let dir = tempfile::tempdir().unwrap();
+    let a = fx::provider(&dir, "a.so", "provider-a");
+    let _names = files_named_by_their_own_numbers();
+    let pins = fx::pass_pins(&[(&a, "sha-a")]);
+    let own = pins.kernel_file(pins.pinned().next().unwrap().id);
+    assert!(own.is_some(), "the kernel named the library");
+    let copy = p11scope_ebpf_common::MemberFileKey { dev: 1, ino: 1 };
+    let copy = Some(KernelFile::new(copy, 0xef53));
+    for (what, sha256, kernel, stays) in [
+        ("the library", "sha-a", own, false),
+        ("a copy", "sha-b", copy, true),
+        ("a change in place", "sha-b", own, false),
+        ("nobody can tell", "sha-b", None, false),
+    ] {
+        let mut coordinator = coordinator();
+        let policy = crate::plan::AdmissionPolicy::Inventory(coordinator.attach_set.budget());
+        let modules = [fx::module(&pins, &a, &fx::offsets(3))];
+        let absorbed =
+            (coordinator.attach_set).absorb(&fx::lower_named(&modules, &pins, policy), &pins);
+        let caller = (coordinator.adapter)
+            .admit(pid, ImageAuthority::ScanPinned, 100)
+            .unwrap();
+        let record = coordinator.adapter.record(caller).unwrap();
+        let generation = Some(MemberGeneration {
+            start_time: record.start_time,
+            exe: record.exe.clone(),
+        });
+        let mut catalog = capture_catalog(&pins, &[&a], pid, generation);
+        catalog.seen.files = BTreeMap::from([(pid, MappedFiles::Files(1))]);
+        coordinator.project_catalog(&catalog, &absorbed.verdicts, 60);
+        coordinator.registry.publish();
+        let looked = ((pid, None), MemberOutcome::Decoded, 0);
+        coordinator.note_looked_members(&catalog, &[looked], None);
+        let mapping = |coordinator: &InventoryCoordinator<_>| {
+            let edges = coordinator.registry.edges_of(caller);
+            edges.map(|edge| edge.mapping).collect::<Vec<_>>()
+        };
+        assert_eq!(mapping(&coordinator), [MappingState::Mapped], "{what}");
+
+        coordinator.set_cgroup_scope_for_test();
+        catalog.objects[0].sha256 = Some(sha256.into());
+        catalog.objects[0].kernel = kernel;
+        catalog.objects[0].observations.clear();
+        catalog.processes[0].objects.clear();
+        catalog.processes[0].status = MemberStatus::MapsMatched;
+        coordinator.project_catalog(&catalog, &absorbed.verdicts, 70);
+        coordinator.registry.publish();
+        let stayed = mapping(&coordinator) == [MappingState::Mapped];
+        assert_eq!(stayed, stays, "{what}: {:?}", mapping(&coordinator));
+    }
+}

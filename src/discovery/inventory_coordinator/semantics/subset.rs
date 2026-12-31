@@ -3,7 +3,7 @@
 //! split-from: src/discovery/inventory_coordinator/semantics.rs
 
 use super::*;
-use crate::discovery::identity::{DisplacedPins, FileAnswer, PinnedContentKey};
+use crate::discovery::identity::{DisplacedPins, FileAnswer, PinnedContentKey, PinnedSummary};
 
 /// The modules of one scan and the pins of their files.
 pub(crate) type ScanSources = (Vec<ReconciledModule>, PinnedObjects);

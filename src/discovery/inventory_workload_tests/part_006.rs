@@ -60,6 +60,7 @@ mod c1b {
             .filter(|pid| !drop.contains(pid))
             .collect();
         let object = CatalogObject {
+            kernel: None,
             path: "/usr/lib/softhsm/libsofthsm2.so".into(),
             key: ObjectKey {
                 device: Device { major: 8, minor: 1 },

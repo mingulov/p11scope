@@ -3,8 +3,10 @@
 //!
 //! The report rows that say something was not looked at yet, and when they go.
 
+use super::catalog::catalog_module_key;
 use super::*;
 use crate::discovery::caller_registry::GapClass;
+use crate::discovery::identity::kernel_key::are_apart;
 use crate::discovery::scan::MAPPINGS_KEPT_CHANGING_REASON;
 use crate::discovery::scan_pass::{
     Libraries, LookedMembers, MappedFiles, MemberOutcome, MemberTask,
@@ -143,6 +145,28 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 Some(MappedFiles::Files(_))
             )
             && self.looked_at(catalog, process.pid)
+    }
+
+    /// Whether a scan of this pass read the file of a module. The same file with
+    /// other bytes is one that was changed in place, or a written copy with the same
+    /// numbers, which says nothing about its original: the kernel tells them apart.
+    pub(super) fn was_read(
+        &self,
+        catalog: &crate::inspect_system::Catalog,
+        module: &ModuleKey,
+    ) -> bool {
+        let held = match module {
+            ModuleKey::Known {
+                identity,
+                sha256: Some(sha256),
+            } => (self.attach_set.stored_module_key(*identity, sha256))
+                .and_then(|key| self.attach_set.kernel_file(&key)),
+            _ => None,
+        };
+        catalog.objects.iter().any(|object| {
+            let read = catalog_module_key(object);
+            read == *module || read.same_file(module) && !are_apart(object.kernel, held)
+        })
     }
 
     /// Files a row for each program that this pass and the one before both read

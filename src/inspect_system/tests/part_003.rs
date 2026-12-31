@@ -685,6 +685,7 @@ fn object(
     admission: AdmissionRecord,
 ) -> CatalogObject {
     CatalogObject {
+        kernel: None,
         path: path.into(),
         key: key(inode),
         identity: Some(crate::discovery::identity::KernelFileIdentity::scripted(

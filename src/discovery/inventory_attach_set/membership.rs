@@ -3,6 +3,7 @@
 //! split-from: src/discovery/inventory_attach_set.rs
 
 use super::*;
+use crate::discovery::identity::kernel_key::KernelFile;
 
 /// Checked identity of the attachment membership view; exhaustion is terminal.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -224,6 +225,12 @@ impl InventoryAttachSet {
             sha256: sha256.to_string(),
         };
         self.modules.contains_key(&key).then_some(key)
+    }
+
+    /// The kernel's own file behind a held module, where the kernel told it.
+    pub(crate) fn kernel_file(&self, module: &AttachModuleKey) -> Option<KernelFile> {
+        let mut held = self.by_file.get(module)?.iter();
+        held.find_map(|object| self.target(*object)?.kernel_file())
     }
 
     /// Whether the stored module was reported by a scan yet (see

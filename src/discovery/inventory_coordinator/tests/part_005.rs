@@ -24,6 +24,7 @@ fn native_and_catalog_projections_take_admission_only_from_the_attach_set() {
     let path = a.to_str().unwrap();
     let key = ModuleKey::known(crate::discovery::identity::KernelFileIdentity::scripted(module.scanned.key.device.major, module.scanned.key.device.minor, module.scanned.key.inode), Some("sha-a".into()));
     let object = crate::inspect_system::CatalogObject {
+        kernel: None,
         path: path.into(),
         key: module.scanned.key,
         identity: Some(
@@ -100,6 +101,7 @@ fn native_and_catalog_projections_take_admission_only_from_the_attach_set() {
     );
     // A catalog refusal the attach set did not judge stays a refusal.
     let refused_object = crate::inspect_system::CatalogObject {
+        kernel: None,
         admission: crate::inspect_system::AdmissionRecord::Refused {
             class: "closure-array",
             reason: "closure arrays are not attached".into(),
@@ -128,6 +130,7 @@ pub(super) fn capture_catalog(
                 .find(|summary| summary.path == path.to_str().unwrap())
                 .unwrap();
             crate::inspect_system::CatalogObject {
+                kernel: None,
                 path: summary.path.to_string(),
                 key: summary.key,
                 identity: Some(summary.identity()),

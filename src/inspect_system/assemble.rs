@@ -152,6 +152,8 @@ pub(crate) struct CatalogObject {
     /// The owner's identity for a pinned object; `None` for a scanned
     /// finding that earned no pin, which no identity can name.
     pub identity: Option<crate::discovery::identity::KernelFileIdentity>,
+    /// The kernel's own file, where it was told. Never rendered.
+    pub kernel: Option<crate::discovery::identity::kernel_key::KernelFile>,
     pub sha256: Option<String>,
     pub build_id: Option<String>,
     pub identity_source: Option<&'static str>,
@@ -520,15 +522,15 @@ pub(super) fn assemble(
             plan::classify_scanned_object(&group).0
         };
         let Some(pin) = aggregate.summary(object) else {
-            // Unreachable: every reconciled object resolves in the
-            // aggregate it was bound against. Degrade to unresolved
-            // records rather than panic if that ever stops holding.
+            // Unreachable: every object resolves in the aggregate it was
+            // bound against. Unresolved records rather than a panic.
             for &index in members {
                 let (pid, view) = owners[index];
                 objects.push(CatalogObject {
                     path: inputs[index].scanned.path.clone(),
                     key: inputs[index].scanned.key,
                     identity: None,
+                    kernel: None,
                     sha256: None,
                     build_id: None,
                     identity_source: None,
@@ -570,8 +572,7 @@ pub(super) fn assemble(
                 class,
                 endpoints: *endpoints,
             },
-            // Unreachable: the merge decides every group. Degrade rather
-            // than panic, as above.
+            // Unreachable: the merge decides every group.
             (None, None) => AdmissionRecord::Unresolved {
                 reasons: vec!["object reached no admission verdict".to_string()],
             },
@@ -595,6 +596,7 @@ pub(super) fn assemble(
             path: pin.path.to_string(),
             key: pin.key,
             identity: Some(pin.identity()),
+            kernel: aggregate.kernel_file(object),
             sha256: Some(pin.sha256.to_string()),
             build_id: pin.build_id.map(str::to_string),
             identity_source: Some(pin.identity_source),
@@ -613,6 +615,7 @@ pub(super) fn assemble(
             path: scanned.path.clone(),
             key: scanned.key,
             identity: None,
+            kernel: None,
             sha256: None,
             build_id: None,
             identity_source: None,

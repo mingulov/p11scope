@@ -102,7 +102,7 @@ pub(super) fn native_module_info(
     }
 }
 
-fn catalog_module_key(object: &crate::inspect_system::CatalogObject) -> ModuleKey {
+pub(super) fn catalog_module_key(object: &crate::inspect_system::CatalogObject) -> ModuleKey {
     object.identity.map_or(
         ModuleKey::Unidentified {
             path: object.path.clone(),
@@ -450,9 +450,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|gap| UnprovenFile::told_by(&gap.reason) == Some(UnprovenFile::NoAnswer))
             .filter_map(|gap| Some((gap.pid?, gap.subject.as_str())))
             .collect();
-        let read = |key: &ModuleKey| {
-            (catalog.objects.iter()).any(|object| catalog_module_key(object).same_file(key))
-        };
+        let read = |key: &ModuleKey| self.was_read(catalog, key);
         for process in &catalog.processes {
             let Some(caller) = self.adapter.live_id(process.pid) else {
                 // Never admitted, but carrying a loss: a refused member

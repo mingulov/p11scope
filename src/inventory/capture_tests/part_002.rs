@@ -538,6 +538,7 @@ impl Scene {
             )
         };
         let object = crate::inspect_system::CatalogObject {
+            kernel: None,
             path: path.clone(),
             key,
             identity: Some(identity),

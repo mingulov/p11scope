@@ -34,6 +34,19 @@ fn provider() -> PathBuf {
     path
 }
 
+/// The walk a complete table of this legacy version reports: full for an
+/// exact layout, otherwise the known prefix.
+fn legacy_walk(major: u8, minor: u8) -> WalkOutcome {
+    match p11scope_manifest::validate::inventory_tables(
+        pkcs11_module::Surface::LegacyFunctionList {
+            version: cryptoki_sys::CK_VERSION { major, minor },
+        },
+    ) {
+        pkcs11_module::TableSet::Walk(_) => WalkOutcome::Full,
+        _ => WalkOutcome::KnownPrefix,
+    }
+}
+
 fn build_from_sources(manifest: Manifest, pins: &PinnedObjects) -> AttachPlan {
     build_from_sources_for_policy_scoped(
         &[],
@@ -142,7 +155,7 @@ fn historical_canonical_full_prefixes_remain_useful_without_claiming_a_complete_
 fn assert_header_recovery(interface: usize) {
     let provider = provider();
     let unreadable = WalkOutcome::Unreadable {
-        detail: "the version header cannot be read".into(),
+        detail: "version header unreadable: metadata unavailable".into(),
     };
     let mut manifest = metadata_manifest(&provider, None, unreadable, 68);
     if interface == 1 {
@@ -166,7 +179,7 @@ fn assert_header_recovery(interface: usize) {
             acquisition: Acquisition::Ok,
             version: None,
             walk: WalkOutcome::Unreadable {
-                detail: "the version header cannot be read".into(),
+                detail: "version header unreadable: metadata unavailable".into(),
             },
             functions: metadata_manifest(&provider, None, WalkOutcome::Full, 68)
                 .surfaces
@@ -227,7 +240,7 @@ fn reported_zero_version_stays_distinct_from_the_public_unknown_placeholder() {
     let manifest = metadata_manifest(
         &provider,
         Some(Version { major: 0, minor: 0 }),
-        WalkOutcome::Full,
+        legacy_walk(0, 0),
         68,
     );
     assert_eq!(

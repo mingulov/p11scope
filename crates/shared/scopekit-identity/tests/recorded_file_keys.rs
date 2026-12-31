@@ -38,10 +38,15 @@ fn stat_from_stat_matches_the_metadata_shape() {
     let from_stat = StatFileId::from_stat(&stat);
     let from_metadata = StatFileId::from_metadata(&file.metadata().unwrap());
     // The `MapFilesDir::identity` construction reads the same two
-    // fields as the metadata constructor.
-    assert_eq!(from_stat, from_metadata);
+    // fields as the metadata constructor; the `stat` buffer carries
+    // no birth, so only the bare numbers meet.
+    assert_eq!(from_stat.bare_numbers(), from_metadata.bare_numbers());
     assert_eq!(from_stat.dev.word(), stat.st_dev);
     assert_eq!(from_stat.ino, stat.st_ino);
+    assert_eq!(
+        from_stat,
+        StatFileId::from_word(stat.st_dev, stat.st_ino, None)
+    );
     std::fs::remove_file(&path).ok();
 }
 

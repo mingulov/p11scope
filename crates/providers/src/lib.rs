@@ -5,6 +5,8 @@
 //! Both collect what they hold, ask here, and carry out the answer. What is
 //! known about two files comes in through [`SeenFile`].
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod changed;
 mod choice;
 pub mod guard;

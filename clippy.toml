@@ -39,6 +39,7 @@ disallowed-methods = [
     { path = "libc::pipe", reason = "a pipe closes on exec: std::io::pipe (tests: test_support::cloexec_pipe)" },
     { path = "libc::uname", reason = "behaviour is probed, never read from the kernel version (6.11.0-17 has the uretprobe fault, 6.11.0-29 does not)" },
     { path = "libc::makedev", reason = "owner: crates/shared/scopekit-identity (StatDev::of_pair)" },
+    { path = "std::fs::Metadata::created", reason = "owner: crates/shared/scopekit-identity (file::reading): Metadata::created answers nothing on the musl build" },
     { path = "std::env::var", reason = "owner: src/env_switches.rs (env_switches::var)" },
     { path = "std::env::var_os", reason = "owner: src/env_switches.rs (env_switches::var_os)" },
     { path = "std::env::vars", reason = "owner: src/env_switches.rs" },

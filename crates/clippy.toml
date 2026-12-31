@@ -7,4 +7,5 @@
 
 disallowed-methods = [
     { path = "libc::makedev", reason = "owner: crates/shared/scopekit-identity (StatDev::of_pair)" },
+    { path = "std::fs::Metadata::created", reason = "owner: crates/shared/scopekit-identity (file::reading): Metadata::created answers nothing on the musl build" },
 ]

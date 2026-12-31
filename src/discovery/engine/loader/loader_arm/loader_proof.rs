@@ -44,6 +44,10 @@ pub(in crate::discovery::engine) fn scanned_module_keeps_its_hooks(
     pinned: &PinnedObjects,
     module: &ScannedModule,
 ) -> bool {
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program at two times: its own numbers are compared"
+    )]
     let own = (module.key, module.path.as_str());
     let entries = module
         .tables

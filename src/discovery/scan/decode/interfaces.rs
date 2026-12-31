@@ -364,6 +364,10 @@ impl<'a> ScanDependencies<'a> {
         if module.tables.is_empty() {
             let data = |entry: &&MapEntry| entry.permissions[0] == b'r';
             let before = self.inventory.iter().copied().filter(data);
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "one program: its own mappings are compared"
+            )]
             let after = groups_b
                 .get(&module.key)
                 .into_iter()

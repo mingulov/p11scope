@@ -63,6 +63,10 @@ pub(in crate::discovery::engine) fn build_current_plan(
     Ok(plan)
 }
 
+#[expect(
+    clippy::disallowed_fields,
+    reason = "one scan: the rows of a program are found by its own numbers"
+)]
 pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
     discovered.publish.forget_loader_plan();
     let aggregate_start = crate::attach::monotonic_ns();
@@ -163,6 +167,10 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             .find(|object| object.path == manifest.module_path)
             .is_some_and(|object| stale_ids.contains(&object.id));
         if stale_module {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "one scan: the rows of a program are found by its own numbers"
+            )]
             let matched: Vec<_> = scan_modules
                 .iter()
                 .filter(|module| {
@@ -424,6 +432,10 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     }
 
     let mut replacements = BTreeSet::new();
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one scan: the rows of a program are found by its own numbers"
+    )]
     for pending in pending_fallbacks {
         let Some((replacement, proof)) = bind_fallback_proof(&pending.candidate, &modules) else {
             bail!(
@@ -572,6 +584,10 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
         // Also those of a table that a process showed: the plan has them from
         // there.
         let file = pinned.kernel_file(module.object);
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one scan: the rows of a program are found by its own numbers"
+        )]
         let tables =
             (discovered.learn).tables_read_from_file(&discovered.inputs, module.scanned.key, file);
         for entry in tables.flat_map(|table| &table.entries) {

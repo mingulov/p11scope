@@ -42,7 +42,7 @@ impl Engine {
             raw_modules
                 .iter()
                 .filter(|module| module.view == Self::CARRIED_VIEW_ID)
-                .filter_map(|module| pinned.id_for_scanned(module, module.key, &module.path)),
+                .filter_map(|module| pinned.id_of_scanned(module)),
         );
         let merge_head_start = crate::attach::monotonic_ns();
         self.retire
@@ -83,6 +83,10 @@ impl Engine {
         // prover refreshes them, so a rejected entry dependency drops
         // the stale row wholesale and its carrier-only pin reclaims.
         raw_modules.retain(|module| {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the pins refuse files by the numbers of the scan"
+            )]
             if pinned.rejects(module.key) {
                 return false;
             }
@@ -456,13 +460,17 @@ impl Engine {
             if pinned.summary(module.object).is_some() {
                 continue;
             }
-            if !omitted_key_has_live_owner(
-                self.view_table.views(),
-                &pinned,
-                &exited_views,
-                &module.key,
-            ) || (pinned.raw_owner_views(&module.key).is_empty()
-                && self.last_users_proven_gone(module, &exited_views))
+            // The container that showed the first number can be gone.
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the numbers are kept with the row, and all others of the file are asked for"
+            )]
+            let keys = (self.publish.pinned()).known_keys(module.object, module.key);
+            if !omitted_key_has_live_owner(self.view_table.views(), &pinned, &exited_views, &keys)
+                || (keys
+                    .iter()
+                    .all(|key| pinned.raw_owner_views(key).is_empty())
+                    && self.last_users_proven_gone(module, &exited_views))
             {
                 continue;
             }
@@ -473,6 +481,10 @@ impl Engine {
                     crate::render::escape_controls(&module.path),
                 ),
             };
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the numbers are kept with the row, and all others of the file are asked for"
+            )]
             let provenance = PinGapProvenance {
                 module_id: module.id,
                 object: module.object,
@@ -594,7 +606,7 @@ impl Engine {
         let pre_carriers: BTreeSet<PinnedObjectId> = raw_modules
             .iter()
             .filter(|module| module.view == Self::CARRIED_VIEW_ID)
-            .filter_map(|module| pinned.id_for_scanned(module, module.key, &module.path))
+            .filter_map(|module| pinned.id_of_scanned(module))
             .collect();
         let overflow = normalize_carried_modules(
             &mut raw_modules,

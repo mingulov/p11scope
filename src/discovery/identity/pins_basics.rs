@@ -337,7 +337,7 @@ impl PinnedObjects {
     ) -> bool {
         let mut raws = Vec::new();
         for module in modules {
-            let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) else {
+            let Some(own) = RawObjectInstance::of_module(module) else {
                 return false;
             };
             raws.push(own);
@@ -385,7 +385,7 @@ impl PinnedObjects {
         module: &ScannedModule,
     ) -> bool {
         let mut raws = Vec::new();
-        let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) else {
+        let Some(own) = RawObjectInstance::of_module(module) else {
             return true;
         };
         raws.push(own);

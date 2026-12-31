@@ -226,6 +226,10 @@ impl TableSource for FileTables<'_> {
     type Place = FilePlace;
     type Kept = ScannedTable;
 
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program: its own mappings are compared"
+    )]
     fn field(&mut self, table: u64, number: usize, value: u64) -> Field<FilePlace> {
         let at = table + ((number + 1) * self.layout.word_bytes()) as u64;
         match self.filled_by(at) {

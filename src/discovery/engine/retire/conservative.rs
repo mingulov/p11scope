@@ -47,14 +47,20 @@ impl ConsumeCursor {
 }
 
 /// Whether the plan attaches `key`'s provider file: a module of that file
-/// with a table, or a slot in its object. An exited process whose every
+/// with a table, or a slot in its object. The program that had the file under
+/// `key` can be of any container. An exited process whose every
 /// listed provider file passes left nothing unscanned.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "only the first of the numbers that are looked at"
+)]
 pub(in crate::discovery::engine) fn plan_covers_file(
     plan: &plan::AttachPlan,
+    pinned: &PinnedObjects,
     key: &ObjectKey,
 ) -> bool {
     plan.modules.iter().any(|module| {
-        module.key == *key
+        pinned.known_keys(module.object, module.key).contains(key)
             && (!module.tables.is_empty()
                 || plan.slots.iter().any(|slot| slot.object == module.object))
     })

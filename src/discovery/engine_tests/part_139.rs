@@ -223,15 +223,20 @@ fn a_waiting_table_gap_is_named_unless_the_file_was_read_again() {
 /// later, or not all tables of the file are known, calls may be missing.
 #[test]
 fn a_waiting_table_gap_goes_only_when_the_file_was_hooked_before() {
+    use crate::discovery::identity::test_fixture::real_scan_pin;
     let open = half_loaded_children::module_without_tables("/opt/p.so");
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let pins = real_scan_pin(file.path(), Some(open.key), 1, "sha-p");
+    let object = pins.pinned().next().unwrap().id;
     for (before, whole) in [(true, true), (false, true), (true, false)] {
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
         let mut known = half_loaded_children::module_with_a_table("/opt/p.so");
         known.view = ProcessViewId::for_test(3);
         known.tables_scan_finished = whole;
         let hook = |engine: &mut Engine| {
+            engine.publish.pinned = pins.clone();
             engine.publish.modules = vec![ReconciledModule {
-                object: PinnedObjectId(1),
+                object,
                 exports: Default::default(),
                 getter_present: false,
                 witness_fault: false,

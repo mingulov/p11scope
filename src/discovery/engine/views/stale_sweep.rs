@@ -147,9 +147,11 @@ pub(in crate::discovery::engine) fn omitted_key_has_live_owner(
     views: &[ProcessView],
     pinned: &PinnedObjects,
     exited_views: &BTreeSet<ProcessViewId>,
-    key: &ObjectKey,
+    keys: &[ObjectKey],
 ) -> bool {
-    let owners = pinned.raw_owner_views(key);
+    let owners: Vec<_> = (keys.iter())
+        .flat_map(|key| pinned.raw_owner_views(key))
+        .collect();
     if owners.is_empty() {
         return views.iter().any(|view| !exited_views.contains(&view.id()));
     }

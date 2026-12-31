@@ -421,6 +421,7 @@ fn render_module(out: &mut String, module: &ScannedModule, pinned: &PinnedObject
     let pin = pin_for_module(module, pinned);
     let sha256 = pin.map_or("-", |p| p.sha256);
     let build_id = pin.and_then(|p| p.build_id).unwrap_or("-");
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let _ = writeln!(
         out,
         "  identity   sha256 {sha256}  build-id {build_id}  dev {}:{}  ino {}",
@@ -567,6 +568,7 @@ fn module_json(module: &ScannedModule, pinned: &PinnedObjects) -> serde_json::Va
             })
         })
         .collect();
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let mut row = serde_json::json!({
         "path": module.path,
         "device": { "major": module.key.device.major, "minor": module.key.device.minor },

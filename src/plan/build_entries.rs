@@ -151,6 +151,10 @@ pub(super) fn semantic_source_claims_with(
             // The same witness `lower_scanned` publishes by, so semantic
             // completeness and the reported walk never disagree about one
             // table.
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the numbers of a scan, for the rows of that scan"
+            )]
             let exports = ObjectExports {
                 object: module.scanned.key,
                 symbols: &module.exports,

@@ -227,7 +227,7 @@ impl Engine {
                 .exports
                 .iter()
                 .any(|name| name == "C_GetFunctionList");
-            let Some(object) = pinned.id_for_scanned(module, module.key, &module.path) else {
+            let Some(object) = pinned.id_of_scanned(module) else {
                 if requires_seed {
                     collected.required_seed_complete = false;
                     self.mark_partial(

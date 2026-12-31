@@ -842,12 +842,20 @@ pub(super) fn resolve_heap_table_owner(
     }
     let holders: Vec<&&ScannedModule> = exporters
         .iter()
-        .filter(|module| entries.iter().any(|entry| entry.object == module.key))
+        .filter(|module| entries.iter().any(|entry| module.has_in_own_file(entry)))
         .collect();
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program at two times: its own numbers are compared"
+    )]
     if holders.len() == 1 {
         let winner = holders[0];
         return Some((winner.key, winner.path.clone()));
     }
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program at two times: its own numbers are compared"
+    )]
     if holders.is_empty() && exporters.len() == 1 {
         let winner = exporters[0];
         return Some((winner.key, winner.path.clone()));

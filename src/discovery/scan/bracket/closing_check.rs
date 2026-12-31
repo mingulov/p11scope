@@ -26,6 +26,10 @@ pub(super) fn close_bracket(
         let groups_b = candidate_groups(&maps_b);
         let mut accepted = Vec::with_capacity(modules.len());
         for (index, module) in modules.iter().enumerate() {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "one program: its own mappings are compared"
+            )]
             let verdict = dependencies[&module.key]
                 .validate(module, &index_b, &groups_b, budget)
                 .map_err(str::to_owned)?;
@@ -44,6 +48,10 @@ pub(super) fn close_bracket(
                 .into_iter()
                 .zip(accepted)
                 .filter_map(|(module, accepted)| {
+                    #[expect(
+                        clippy::disallowed_fields,
+                        reason = "one program: its own mappings are compared"
+                    )]
                     if accepted {
                         // Validated: the staged frontier and rows record.
                         record_pending_cursor(budget, pending_cursors, &module.key);
@@ -116,6 +124,10 @@ pub(super) fn close_bracket(
                 // see cannot poison the resume.
                 let mut kept = Vec::with_capacity(modules.len());
                 for (mut module, verdict) in modules.into_iter().zip(bracket_verdicts) {
+                    #[expect(
+                        clippy::disallowed_fields,
+                        reason = "one program: its own mappings are compared"
+                    )]
                     if verdict == Some(false) {
                         skipped.push(scan_skip(&module.path, MAPPING_CHANGED_REASON.into()));
                         budget.drop_stale_decode_cursors(pid, module.key.device, module.key.inode);
@@ -152,6 +164,10 @@ pub(super) fn close_bracket(
                         .is_none_or(|reason| bracket_budget_exhaustion(reason));
                 if budget_starved && closing.verdict(|admit| view.life_metered(admit)) == Life::Runs
                 {
+                    #[expect(
+                        clippy::disallowed_fields,
+                        reason = "one program: its own mappings are compared"
+                    )]
                     for (index, module) in modules.iter().enumerate() {
                         let verdict = bracket_verdicts.get(index).copied().flatten();
                         record_pending_cursor_uncompleted(

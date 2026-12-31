@@ -243,6 +243,7 @@ pub(super) fn object_json(object: &CatalogObject) -> serde_json::Value {
         }),
     };
     admission["state"] = serde_json::Value::String(object.admission.state().to_string());
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let mut row = serde_json::json!({
         "path": object.path,
         "device": {

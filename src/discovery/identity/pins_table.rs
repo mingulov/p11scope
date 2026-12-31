@@ -29,6 +29,19 @@ pub(crate) struct RawObjectInstance {
 }
 
 impl RawObjectInstance {
+    /// The module's own file, by the numbers that the scan of its program has.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers of a scan, for that scan's own list"
+    )]
+    pub(super) fn of_module(module: &ScannedModule) -> Option<Self> {
+        Self::scanned(module, module.key, &module.path)
+    }
+
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers of a scan, looked up among those of that scan"
+    )]
     pub(super) fn scanned(module: &ScannedModule, key: ObjectKey, path: &str) -> Option<Self> {
         if module.is_read_from_file() {
             return Self::prearm(key, path.into());

@@ -207,6 +207,10 @@ impl Engine {
     /// of the snapshot: decode progress across passes is not an image
     /// change, and the scan flow's own gates already observe new loads.
     fn snapshot_resume_modules(&self, view: ProcessViewId) -> Vec<ResumeModuleSnapshot> {
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one program at two times: its own numbers are compared"
+        )]
         let mut modules: Vec<ResumeModuleSnapshot> = self
             .publish
             .modules()

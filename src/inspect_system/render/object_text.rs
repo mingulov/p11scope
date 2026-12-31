@@ -33,6 +33,7 @@ pub(in crate::inspect_system) fn render_object(
         );
     }
     if verbose {
+        #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
         let _ = writeln!(
             out,
             "  identity   sha256 {}  build-id {}  dev {}:{}  ino {}",

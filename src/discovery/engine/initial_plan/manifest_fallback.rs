@@ -39,6 +39,10 @@ pub(in crate::discovery::engine) struct ScanOutcomeLocator {
 }
 
 impl ScanOutcomeLocator {
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one scan: the rows of a program are found by its own numbers"
+    )]
     pub(in crate::discovery::engine) fn module(module: &ScannedModule) -> Self {
         Self {
             view: module.view,
@@ -286,6 +290,10 @@ pub(in crate::discovery::engine) fn scanned_replacement(
     let (recorded_key, provenance_path) = manifest_object_key(manifest, stale.object)?;
     let is_module = object.path == manifest.module_path;
     let requirements = fallback_requirements(manifest, stale.object, is_module)?;
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one scan: the rows of a program are found by its own numbers"
+    )]
     let module_owners: BTreeSet<_> = if is_module {
         BTreeSet::new()
     } else {
@@ -300,10 +308,18 @@ pub(in crate::discovery::engine) fn scanned_replacement(
     };
     let mut selected: Option<CandidateFallbackProof> = None;
     for module in modules {
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one scan: the rows of a program are found by its own numbers"
+        )]
         if !is_module && !module_owners.contains(&(module.view, module.key)) {
             continue;
         }
-        let module_id = pinned.id_for_scanned(module, module.key, &module.path);
+        let module_id = pinned.id_of_scanned(module);
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one scan: the rows of a program are found by its own numbers"
+        )]
         let locator = CandidateFallbackProof {
             module_view: module.view,
             module_key: module.key,
@@ -376,6 +392,10 @@ pub(in crate::discovery::engine) fn bind_fallback_proof(
     candidate: &CandidateFallbackProof,
     modules: &[ReconciledModule],
 ) -> Option<(PinnedObjectId, BoundFallbackProof)> {
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one scan: the rows of a program are found by its own numbers"
+    )]
     let mut matching = modules.iter().filter(|module| {
         module.scanned.view == candidate.module_view
             && module.scanned.key == candidate.module_key

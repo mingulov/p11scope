@@ -470,6 +470,14 @@ impl PinnedObjects {
         self.by_id.get(&id).is_some_and(|it| it.is_named_by(&keys))
     }
 
+    /// The numbers that programs have shown for the object, `key` among them.
+    pub(crate) fn known_keys(&self, id: PinnedObjectId, key: ObjectKey) -> Vec<ObjectKey> {
+        let names = self.by_id.get(&id).map(|it| it.names.maps_keys());
+        let mut keys = names.unwrap_or_default();
+        keys.push(key);
+        keys
+    }
+
     /// Whether a program that has `key` mapped has this object: one of its names has
     /// that number and still leads to it.
     pub(crate) fn is_shown_under(&self, id: PinnedObjectId, key: ObjectKey) -> bool {

@@ -245,6 +245,7 @@ impl AttachPlan {
     /// entered the snapshot, so they are not re-admit candidates.
     pub(super) fn whole_refused_in_admission_order(&self, pristine: &Self) -> Vec<PinnedObjectId> {
         let mut order: BTreeMap<PinnedObjectId, (u8, ObjectKey, usize)> = BTreeMap::new();
+        #[expect(clippy::disallowed_fields, reason = "the numbers give an order only")]
         for (index, module) in pristine.modules.iter().enumerate() {
             order.entry(module.object).or_insert((
                 Self::fallback_class_rank(module.admission_class),
@@ -295,6 +296,7 @@ impl AttachPlan {
     /// within-class demand order merge admits by is not retained on the
     /// plan, so key order breaks those ties; equal demands always order by
     /// key.
+    #[expect(clippy::disallowed_fields, reason = "the numbers give an order only")]
     pub(super) fn overflow_victim(
         &self,
         rebuilt: &Self,

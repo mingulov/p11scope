@@ -40,6 +40,10 @@ impl ScannedModuleCopy {
     /// Copies one leaf unit of `source` into `rows`, appending the
     /// destination shell row on the first step. Returns true when the
     /// module is fully copied, resetting for the next module.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program at two times: its own numbers are compared"
+    )]
     pub(in crate::discovery::engine) fn step(
         &mut self,
         source: &ScannedModule,

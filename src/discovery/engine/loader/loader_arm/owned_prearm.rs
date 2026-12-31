@@ -91,9 +91,7 @@ impl Engine {
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
         }
-        let Some(local_loader) =
-            loader_pins.id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
-        else {
+        let Some(local_loader) = loader_pins.id_of_scanned(&loader_module) else {
             self.mark_partial(
                 "owned initial-set discovery",
                 "the exact PT_INTERP could not be pinned through the owned child root",

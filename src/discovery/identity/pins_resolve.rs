@@ -427,6 +427,16 @@ impl PinnedObjects {
         self.id_for_scanned_with_carry(module, key, path, false)
     }
 
+    /// The pinned object of the module's own file, by the numbers that the scan of
+    /// its program has for it.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers of a scan, looked up among those of that scan"
+    )]
+    pub(crate) fn id_of_scanned(&self, module: &ScannedModule) -> Option<PinnedObjectId> {
+        self.id_for_scanned(module, module.key, &module.path)
+    }
+
     /// Raw-identity resolution without the per-view proof fence: the
     /// pinned object filed for a scanned raw, if any, regardless of
     /// which view proved it. Coverage, reclaim candidacy, harvest

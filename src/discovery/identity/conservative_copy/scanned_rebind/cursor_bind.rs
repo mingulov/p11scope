@@ -153,6 +153,10 @@ impl ScannedRebindCursor {
             return Ok(None);
         };
         let module = self.module.as_ref().ok_or(GraphRefusal::Identity)?;
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "the numbers of a scan, looked up among those of that scan"
+        )]
         let raw = RawObjectInstance {
             mount_namespace: Some(module.mount_namespace),
             key,
@@ -229,6 +233,10 @@ impl ScannedRebindCursor {
                 }
             }
             BindPhase::ProviderResolve => {
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "the numbers of a scan, looked up among those of that scan"
+                )]
                 let key = self.module.as_ref().ok_or(GraphRefusal::Identity)?.key;
                 // A rejected module key never binds, even when its
                 // plain raw still resolves to the witness-kept
@@ -358,6 +366,10 @@ impl ScannedRebindCursor {
             }
             BindPhase::EntryResolve => {
                 let key = self.entry.as_ref().ok_or(GraphRefusal::Identity)?.object;
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "the numbers of a scan, looked up among those of that scan"
+                )]
                 let module_key = self.module.as_ref().ok_or(GraphRefusal::Identity)?.key;
                 // A rejected dependency key never binds, even when
                 // its plain raw still resolves to the witness-kept

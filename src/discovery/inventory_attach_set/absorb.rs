@@ -486,6 +486,10 @@ impl InventoryAttachSet {
                 retained.push((object, target));
             }
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the number only finds candidates, and the owner compares the files"
+        )]
         for (object, target) in retained {
             let id = AttachObjectId(self.objects.len() as u32);
             if let Some(facts) = prepared.as_deref_mut() {

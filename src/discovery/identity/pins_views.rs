@@ -417,7 +417,7 @@ impl PinnedObjects {
         let carried = self.carried_ids();
         let mut live: BTreeSet<RawObjectInstance> = BTreeSet::new();
         for module in surviving {
-            if let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) {
+            if let Some(own) = RawObjectInstance::of_module(module) {
                 live.insert(own);
             }
             for entry in module.tables.iter().flat_map(|table| &table.entries) {

@@ -443,6 +443,10 @@ pub(crate) fn collect_with(
         outcome = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::MembersLeft);
     }
     progress!("p11scope: collector {}", handles.diagnostic_line());
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers only choose who is scanned first"
+    )]
     let libraries = (collection.members.iter())
         .flat_map(|member| {
             let decoded = member

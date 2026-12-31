@@ -324,6 +324,10 @@ pub(super) fn bind_scanned_modules_inner(
         // key failed closed, so no identity under it is comparable.
         // Rebuild and snapshot binds carry no engine pre-filter, so
         // the choke refuses here for every caller.
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "the pins refuse files by the numbers of the scan"
+        )]
         let object = if pinned.rejects(module.key) {
             None
         } else {
@@ -410,7 +414,8 @@ pub(super) fn bind_scanned_modules_inner(
                 // the unproven file's offsets under the kept file's
                 // name. Same-file entries are exempt: a rejected
                 // module key drops the whole module above.
-                let target = if original.object != module.key && pinned.rejects(original.object) {
+                let target = if !module.has_in_own_file(original) && pinned.rejects(original.object)
+                {
                     None
                 } else {
                     *resolved
@@ -439,7 +444,7 @@ pub(super) fn bind_scanned_modules_inner(
                         // standard-layout core exempts only forwards the
                         // binder proved, never a retained entry whose
                         // producer bypassed this check.
-                        let verified_forward = entry.object != module.key
+                        let verified_forward = !module.has_in_own_file(&entry)
                             && forwarded_bootstrap_verified(&entry, &pinned.exports_for(id));
                         // Strict bind only: an uncorroborated table is a
                         // heuristic decode, so every entry — cross-object
@@ -455,7 +460,7 @@ pub(super) fn bind_scanned_modules_inner(
                         // lookups run only when the cheap strictness and
                         // corroboration gates already passed, so the
                         // default bind pays nothing here.
-                        if entry.object != module.key
+                        if !module.has_in_own_file(&entry)
                             && forwardable_getter(entry.name)
                             && !verified_forward
                         {

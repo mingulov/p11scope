@@ -71,6 +71,10 @@ impl LearnState {
 
     /// The tables that were read from the file `key` itself. A changed copy is
     /// another file under the same key: `file` says which of them is meant.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a staged file is known by its number, and are_apart tells a copy from it"
+    )]
     pub(in crate::discovery::engine) fn tables_read_from_file(
         &self,
         inputs: &CaptureInputs,
@@ -97,15 +101,14 @@ pub(in crate::discovery::engine) fn prefer_tables_of_processes(
         if !row.is_read_from_file() || !row.tables.iter().any(|it| it.has_functions_elsewhere()) {
             continue;
         }
-        let object = pins.id_for_scanned(row, row.key, &row.path);
+        let object = pins.id_of_scanned(row);
         let shown: Vec<bool> = (0..row.tables.len())
             .map(|table| {
                 let mut others = rows.iter().filter(|it| !it.is_read_from_file());
                 row.tables[table].has_functions_elsewhere()
                     && object.is_some()
                     && others.any(|other| {
-                        pins.id_for_scanned(other, other.key, &other.path) == object
-                            && says_all_of(other, row, table)
+                        pins.id_of_scanned(other) == object && says_all_of(other, row, table)
                     })
             })
             .collect();
@@ -118,6 +121,10 @@ fn says_all_of(process: &ScannedModule, file: &ScannedModule, table: usize) -> b
     let told = &file.tables[table];
     let mut tables = process.tables.iter().enumerate();
     tables.any(|(index, shown)| {
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "both numbers are of one scan of one program"
+        )]
         let same_function = |a: &ScannedEntry, b: &ScannedEntry| {
             (a.name, a.file_offset, a.object) == (b.name, b.file_offset, process.key)
         };
@@ -156,6 +163,10 @@ impl Engine {
         };
         let mut read = self.learn.run_learned_modules.iter();
         let mut searched = self.learn.file_searches.iter();
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a staged file is known by its number, and are_apart tells a copy from it"
+        )]
         if read.any(|it| it.is_read_from_file() && !it.tables.is_empty() && same(it.key, &it.path))
             || searched.any(|it| same(it.key, &it.path))
         {
@@ -246,6 +257,10 @@ impl Engine {
     /// the plan.
     pub(in crate::discovery::engine) fn table_of_file_is_planned(&self, key: ObjectKey) -> bool {
         let modules = self.learn.run_learned_modules.iter();
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a staged file is known by its number, and are_apart tells a copy from it"
+        )]
         let mut read = modules.filter(|it| it.key == key && it.is_read_from_file());
         read.all(|module| {
             let hooked = self.hooked_places(key, &module.path);

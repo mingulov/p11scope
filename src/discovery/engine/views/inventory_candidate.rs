@@ -443,7 +443,7 @@ impl Engine {
         let pre_carriers: BTreeSet<PinnedObjectId> = raw_modules
             .iter()
             .filter(|module| module.view == Self::CARRIED_VIEW_ID)
-            .filter_map(|module| candidate_pins.id_for_scanned(module, module.key, &module.path))
+            .filter_map(|module| candidate_pins.id_of_scanned(module))
             .collect();
         let overflow = normalize_carried_modules(
             &mut raw_modules,

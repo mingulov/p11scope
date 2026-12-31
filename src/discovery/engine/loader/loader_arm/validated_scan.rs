@@ -444,6 +444,10 @@ impl Engine {
         // keep their slots while the fresh module facts replace the
         // view's modules below; only an incomplete scan unions its
         // partial facts into the retained ones.
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one program at two times: its own numbers are compared"
+        )]
         let mut retained_files: Vec<_> = self
             .publish
             .modules()
@@ -459,6 +463,10 @@ impl Engine {
             })
             .collect();
         retained_files.sort();
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one program at two times: its own numbers are compared"
+        )]
         let mut found_files: Vec<_> = found
             .iter()
             .map(|module| {

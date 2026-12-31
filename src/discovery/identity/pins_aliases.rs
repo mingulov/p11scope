@@ -165,7 +165,7 @@ impl PinnedObjects {
                     .get(raw)
                     .is_some_and(|id| self.by_id.contains_key(id))
         };
-        let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) else {
+        let Some(own) = RawObjectInstance::of_module(module) else {
             return false;
         };
         if !aliased(&own) {
@@ -210,7 +210,7 @@ impl PinnedObjects {
     ) -> usize {
         self.bump_revision();
         let mut raws = Vec::new();
-        if let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) {
+        if let Some(own) = RawObjectInstance::of_module(module) {
             raws.push(own);
         }
         for entry in module.tables.iter().flat_map(|table| &table.entries) {
@@ -267,7 +267,7 @@ impl PinnedObjects {
         module: &ScannedModule,
     ) -> bool {
         let mut raws = Vec::new();
-        if let Some(own) = RawObjectInstance::scanned(module, module.key, &module.path) {
+        if let Some(own) = RawObjectInstance::of_module(module) {
             raws.push(own);
         }
         for entry in module.tables.iter().flat_map(|table| &table.entries) {

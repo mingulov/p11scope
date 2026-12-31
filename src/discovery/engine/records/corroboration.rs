@@ -247,6 +247,10 @@ pub(in crate::discovery::engine) fn resolve_outcome_owner(
 ) -> Option<PinnedObjectId> {
     match owner {
         OutcomeOwner::Scan(locator) => {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "one scan: the rows of a program are found by its own numbers"
+            )]
             let mut matching = modules.iter().filter(|module| {
                 module.scanned.view == locator.view
                     && module.scanned.key == locator.key

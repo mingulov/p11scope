@@ -956,15 +956,14 @@ pub(super) fn build_owned_learn_proofs(
         .iter()
         .filter(|module| !module.tables.is_empty() || !module.interfaces.is_empty())
         .filter_map(|module| {
-            pins.id_for_scanned(module, module.key, &module.path)
-                .map(|object| OwnedLearnProof {
-                    view,
-                    path: module.path.clone(),
-                    object,
-                    loader_exe: None,
-                    loader_unknown_reason: None,
-                    module: module.clone(),
-                })
+            pins.id_of_scanned(module).map(|object| OwnedLearnProof {
+                view,
+                path: module.path.clone(),
+                object,
+                loader_exe: None,
+                loader_unknown_reason: None,
+                module: module.clone(),
+            })
         })
         .collect()
 }

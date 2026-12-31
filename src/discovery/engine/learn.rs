@@ -258,6 +258,10 @@ impl LearnState {
     }
 
     /// The tables that name `key` were read from bytes it no longer has.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a staged file is held open, so its number is its own"
+    )]
     pub(in crate::discovery::engine) fn forget_run_modules_of(&mut self, key: ObjectKey) {
         self.run_learned_modules.retain(|module| {
             let mut entries = module.tables.iter().flat_map(|table| &table.entries);
@@ -364,6 +368,10 @@ pub(super) enum LearnedStageOutcome {
 /// unhashed proofs bypass the staged set in both directions and pay
 /// one duplicate/stat per attempt under the stride instead of ever
 /// false-skipping.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "with the digest: under another number it is looked at once more"
+)]
 pub(super) fn owned_learn_key(
     source: &PinnedObjects,
     proof: &OwnedLearnProof,

@@ -12,6 +12,10 @@ impl Engine {
     /// re-proof brings neither (its missing raw resolves nowhere and
     /// its rejections already merged), so the harvest skips the
     /// whole-store absorb then; a later fuller proof still absorbs.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the pins are asked with the numbers of the scan"
+    )]
     pub(in crate::discovery::engine) fn harvest_absorb_would_serve(
         committed: &PinnedObjects,
         incoming: &PinnedObjects,
@@ -120,6 +124,10 @@ impl Engine {
         // The first harvest of a module has no committed pin to
         // compare with, so run-learned refusal protects re-harvests
         // only; the first sight always applies.
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "the pins are asked with the numbers of the scan"
+        )]
         let generation_changed = source
             .summary(proof.object)
             .map(|summary| summary.sha256)

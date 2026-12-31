@@ -125,8 +125,10 @@ pub(super) fn standard_layout_core(module: &ReconciledModule, index: usize) -> b
             .zip(objects.iter())
             .zip(verified.iter())
             .all(|((entry, object), verified)| {
-                (entry.object == scanned.key && *object == module.object)
-                    || (entry.object != scanned.key && forwardable_getter(entry.name) && *verified)
+                (scanned.has_in_own_file(entry) && *object == module.object)
+                    || (!scanned.has_in_own_file(entry)
+                        && forwardable_getter(entry.name)
+                        && *verified)
             })
 }
 
@@ -255,6 +257,10 @@ fn staged_table_names(module: &ReconciledModule, index: usize) -> bool {
 /// `trace` the exports of the file are enough for its only table, also from
 /// an unfinished scan; the inventory asks for a finished one. Unknown or
 /// vendor-shifted tables stay count-only.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "the numbers of a scan, for the rows of that scan"
+)]
 pub(super) fn lower_scanned_with(
     module: &ReconciledModule,
     scan_authorized: bool,
@@ -262,6 +268,10 @@ pub(super) fn lower_scanned_with(
     let scanned = &module.scanned;
     // The module object's own `.dynsym`: the export-linkage witness for
     // every table this module published.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers of a scan, for the rows of that scan"
+    )]
     let exports = ObjectExports {
         object: scanned.key,
         symbols: &module.exports,

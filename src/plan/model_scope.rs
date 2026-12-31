@@ -101,6 +101,7 @@ pub struct TableSummary {
 
 /// One module that contributed targets to this plan.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::disallowed_fields, reason = "its own derives")]
 pub struct ModuleSummary {
     pub id: ModuleId,
     pub object: PinnedObjectId,

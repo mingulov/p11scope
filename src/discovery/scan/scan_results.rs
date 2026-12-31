@@ -147,6 +147,7 @@ pub struct Skipped {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::disallowed_fields, reason = "its own derives")]
 pub struct ScannedModule {
     /// The kernel `vm_file` identity of the file this scan opened and read
     /// (`self_mapped_file`), when `map_files` was readable:
@@ -258,12 +259,25 @@ impl ScannedModule {
     /// is never one with the plain module of the same key: they are different
     /// files under one maps identity. The decoder ABI does not count (of an
     /// ABI-mismatched twin, binding later drops the one it cannot use).
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program at two times: its own numbers are compared"
+    )]
     pub(crate) fn same_module(&self, other: &Self) -> bool {
         self.view == other.view
             && self.mount_namespace == other.mount_namespace
             && self.key == other.key
             && self.path == other.path
             && self.pre_copy_up == other.pre_copy_up
+    }
+
+    /// Whether the entry's function is in the module's own file.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "both numbers are of one scan of one program"
+    )]
+    pub(crate) fn has_in_own_file(&self, entry: &ScannedEntry) -> bool {
+        entry.object == self.key
     }
 
     /// The program that has the module. What was read from the file itself shows

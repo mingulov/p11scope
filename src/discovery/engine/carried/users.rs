@@ -126,6 +126,7 @@ impl Engine {
         // The inode number only: another container shows the file under a
         // device of its own. One scan too many does no harm.
         let modules = self.publish.modules().iter();
+        #[expect(clippy::disallowed_fields, reason = "one scan too many does no harm")]
         let inodes: BTreeSet<u64> = modules
             .filter(|module| self.carried.users.objects.contains(&module.object))
             .map(|module| module.scanned.key.inode)

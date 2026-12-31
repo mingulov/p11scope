@@ -71,6 +71,10 @@ pub(in crate::inspect_system) fn sweep_proof_prefix(
     bound: &Bound,
     checks: &dyn ObjectChecks,
 ) -> (KnownKeyIndex, BTreeSet<u32>, Vec<RefusedObject>) {
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the kernel proves what a number finds"
+    )]
     let modules = bound
         .reconciled
         .iter()

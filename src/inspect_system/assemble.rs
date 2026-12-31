@@ -144,8 +144,6 @@ pub(crate) struct Observation {
 
 /// One catalog object: every pinned physical object the machine maps —
 /// admitted or refused — plus every scanned module that earned no pin.
-/// The identity block mirrors `ObjectSummary`'s fields; the admission
-/// verdict beside it is the separate record the brief requires.
 pub(crate) struct CatalogObject {
     pub path: String,
     pub key: scopekit_procfs::maps::ObjectKey,
@@ -521,6 +519,7 @@ pub(super) fn assemble(
         } else {
             plan::classify_scanned_object(&group).0
         };
+        #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
         let Some(pin) = aggregate.summary(object) else {
             // Unreachable: every object resolves in the aggregate it was
             // bound against. Unresolved records rather than a panic.
@@ -610,6 +609,7 @@ pub(super) fn assemble(
     // Unpinned modules stay separate records even when they share a path:
     // without a comparable identity there is no proof they are one
     // object, and merging them would be the guess the pin refused.
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     for (pid, view, scanned, reasons) in unresolved {
         objects.push(CatalogObject {
             path: scanned.path.clone(),
@@ -626,22 +626,7 @@ pub(super) fn assemble(
             admission: AdmissionRecord::Unresolved { reasons },
         });
     }
-    objects.sort_by(|left, right| {
-        (
-            &left.path,
-            left.key.device.major,
-            left.key.device.minor,
-            left.key.inode,
-            left.sha256.as_deref().unwrap_or(""),
-        )
-            .cmp(&(
-                &right.path,
-                right.key.device.major,
-                right.key.device.minor,
-                right.key.inode,
-                right.sha256.as_deref().unwrap_or(""),
-            ))
-    });
+    observations::sort_objects(&mut objects);
 
     // Member → object index backlinks for the process table.
     let mut by_pid: BTreeMap<u32, BTreeSet<usize>> = BTreeMap::new();

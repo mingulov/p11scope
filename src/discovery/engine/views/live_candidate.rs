@@ -102,11 +102,15 @@ impl Engine {
             let Some(publisher) = publisher else {
                 continue;
             };
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the numbers are kept with the row, and all others of the file are asked for"
+            )]
             if !omitted_key_has_live_owner(
                 self.view_table.views(),
                 candidate_pins,
                 exited_views,
-                &publisher.key,
+                &(self.publish.pinned()).known_keys(publisher.object, publisher.key),
             ) {
                 continue;
             }

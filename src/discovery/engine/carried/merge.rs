@@ -414,7 +414,7 @@ pub(in crate::discovery::engine) fn normalize_carried_modules(
         .iter()
         .filter(|module| live.contains(&module.view))
     {
-        if let Some(object) = pins.id_for_scanned(module, module.key, &module.path) {
+        if let Some(object) = pins.id_of_scanned(module) {
             live_by_object.entry(object).or_default().push(module);
         }
     }
@@ -423,7 +423,7 @@ pub(in crate::discovery::engine) fn normalize_carried_modules(
         if newly_carried.contains(&CarriedModuleKey::of(carrier)) {
             return true;
         }
-        let Some(object) = pins.id_for_scanned(carrier, carrier.key, &carrier.path) else {
+        let Some(object) = pins.id_of_scanned(carrier) else {
             // Unresolvable through these pins: no pin closes ride
             // this drop, so it paces nothing — keep unless absence
             // rules out every other mapper.
@@ -453,6 +453,10 @@ pub(in crate::discovery::engine) fn normalize_carried_modules(
 }
 
 impl CarriedModuleKey {
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one mount namespace shows one file under a path and a number"
+    )]
     fn of(module: &ScannedModule) -> Self {
         Self {
             mount_namespace: module.mount_namespace,

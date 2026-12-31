@@ -265,6 +265,10 @@ impl Engine {
 
     /// Whether a scanned row survives into the raw copy: its view is not
     /// retired and its key is not rejected by the graph selection.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the pins refuse files by the numbers of the scan"
+    )]
     pub(super) fn graph_module_retained(graph: &CollectedGraph, source: &ScannedModule) -> bool {
         graph.selection.as_ref().is_some_and(|selection| {
             !selection.retired().contains(&source.view)

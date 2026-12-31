@@ -32,6 +32,10 @@ pub(crate) fn repeated_scans(scanned: &[ReconciledModule]) -> Vec<bool> {
 /// Whether two scans of one object say the same about the file. The patterns
 /// name every field, so a new one must be placed: what only tells whose scan
 /// it is and where the file was mapped stays out, all else must be equal.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "the pins are asked with the numbers of the scan"
+)]
 fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
     let ReconciledModule {
         scanned,
@@ -42,6 +46,10 @@ fn repeats(earlier: &ReconciledModule, later: &ReconciledModule) -> bool {
         getter_present,
         witness_fault,
     } = earlier;
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the pins are asked with the numbers of the scan"
+    )]
     let ScannedModule {
         mapped_identity: _,
         key_is_identity: _,

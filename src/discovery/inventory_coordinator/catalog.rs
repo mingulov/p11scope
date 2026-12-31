@@ -189,6 +189,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let verdicts = self.absorb_lowering(catalog.lowering.take());
         // Mapper counts size uprobe-multi links (C5.11 review M1), from a
         // whole-system view only (review R4).
+        #[expect(clippy::disallowed_fields, reason = "it only sizes the links")]
         self.attach_set.note_mappers(
             self.engine.sees_whole_system(),
             catalog
@@ -450,7 +451,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .filter(|gap| UnprovenFile::told_by(&gap.reason) == Some(UnprovenFile::NoAnswer))
             .filter_map(|gap| Some((gap.pid?, gap.subject.as_str())))
             .collect();
-        let read = |key: &ModuleKey| self.was_read(catalog, key);
         for process in &catalog.processes {
             let Some(caller) = self.adapter.live_id(process.pid) else {
                 // Never admitted, but carrying a loss: a refused member
@@ -622,7 +622,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let shown = self.registry.module(module).is_some_and(|record| {
                     shown.contains(&record.key)
                             // Still mapped, in a file that no scan of this pass read.
-                            || unchanged && mapping == MappingState::Mapped && !read(&record.key)
+                            || unchanged && mapping == MappingState::Mapped && !self.was_read(catalog, &record.key)
                 });
                 if !shown {
                     self.note_absent_mapping(

@@ -204,6 +204,10 @@ impl AttachPlan {
             if stable_by_source.contains_key(&module.id) {
                 continue;
             }
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "a path that shows new content goes on as the module that it was"
+            )]
             let mut stable = self
                 .retired_module_id(module, &reserved, &new_identities)
                 .or_else(|| {

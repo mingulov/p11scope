@@ -840,3 +840,20 @@ fn system_catalog_reports_excluded_files_and_unmatched_inputs() {
     assert!(render_json(&bare).get("excluded_modules").is_none());
     assert!(render_json(&bare).get("unmatched_excludes").is_none());
 }
+
+/// The numbers of a container that ended go to the next one: two files with the same
+/// bytes. One file goes on under the numbers of another container.
+#[test]
+fn one_path_with_two_files_is_told_by_their_identity() {
+    let numbers = |inode| crate::discovery::identity::KernelFileIdentity::scripted(8, 1, inode);
+    for (identities, inode, expected) in [([51, 52], 51, 1), ([51, 51], 52, 0)] {
+        let mut two = [100, 200].map(|pid| {
+            let admission = AdmissionRecord::Unresolved { reasons: Vec::new() };
+            object("/opt/same.so", 51, Some("cc"), pid, admission)
+        });
+        two[0].identity = Some(numbers(identities[0]));
+        two[1].identity = Some(numbers(identities[1]));
+        two[1].key.inode = inode;
+        assert_eq!(build_relationships(&two).len(), expected, "{identities:?}");
+    }
+}

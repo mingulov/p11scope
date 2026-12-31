@@ -67,11 +67,12 @@ impl Engine {
     ) -> Result<(LiveCandidate, Option<PinnedObjectId>)> {
         let mut candidate_pins = self.publish.pinned().clone();
         skipped.extend(candidate_pins.absorb(loader_pins.clone()));
-        let had_exact_loader = candidate_pins
-            .id_for_scanned(loader_module, loader_module.key, &loader_module.path)
-            .is_some_and(|candidate_loader| {
-                loader_pins.exactly_matches(local_loader, &candidate_pins, candidate_loader)
-            });
+        let had_exact_loader =
+            candidate_pins
+                .id_of_scanned(loader_module)
+                .is_some_and(|candidate_loader| {
+                    loader_pins.exactly_matches(local_loader, &candidate_pins, candidate_loader)
+                });
         // Canonicalize the candidate pins directly instead of a probe
         // clone. With no folds the canonicalizer is the identity (empty
         // remaps mutate nothing), so the stationary path below commits
@@ -83,7 +84,7 @@ impl Engine {
             let clean = folds == 0 && lost.is_empty();
             skipped.extend(lost);
             candidate_pins
-                .id_for_scanned(loader_module, loader_module.key, &loader_module.path)
+                .id_of_scanned(loader_module)
                 .is_some_and(|loader| {
                     clean
                         && self.loader_inputs_are_stationary(
@@ -186,7 +187,7 @@ impl Engine {
         candidate.views.insert(view);
         let loader = candidate
             .pinned
-            .id_for_scanned(loader_module, loader_module.key, &loader_module.path)
+            .id_of_scanned(loader_module)
             .filter(|candidate_loader| {
                 loader_pins.exactly_matches(local_loader, &candidate.pinned, *candidate_loader)
             });
@@ -195,15 +196,24 @@ impl Engine {
             if !restored_skips.is_empty() {
                 bail!("loader identity restoration produced an unexpected skip");
             }
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the pins refuse files by the numbers of the scan"
+            )]
             if candidate.pinned.rejects(loader_module.key) {
                 bail!("loader identity restoration rejected its object key");
             }
-            let restored = candidate
-                .pinned
-                .id_for_scanned(loader_module, loader_module.key, &loader_module.path)
-                .filter(|candidate_loader| {
-                    loader_pins.exactly_matches(local_loader, &candidate.pinned, *candidate_loader)
-                });
+            let restored =
+                candidate
+                    .pinned
+                    .id_of_scanned(loader_module)
+                    .filter(|candidate_loader| {
+                        loader_pins.exactly_matches(
+                            local_loader,
+                            &candidate.pinned,
+                            *candidate_loader,
+                        )
+                    });
             let Some(restored) = restored else {
                 bail!("loader identity restoration could not resolve an exact pin");
             };

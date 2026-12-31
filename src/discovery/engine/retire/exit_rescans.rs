@@ -26,13 +26,16 @@ impl Engine {
             })
             .collect();
         let witnesses_complete = self.publish.counters().ring_loss == 0;
-        let plan = self.publish.plan();
+        let (plan, pinned) = (self.publish.plan(), self.publish.pinned());
         let ledger = self.budget.exit_rescans_mut();
         for (pid, hook_ts_ns) in parked {
             ledger.note_loader_witness(pid, hook_ts_ns);
         }
         ledger.note_tallies(tallies);
-        ledger.settle_coverage(|key| plan_covers_file(plan, key), witnesses_complete);
+        ledger.settle_coverage(
+            |key| plan_covers_file(plan, pinned, key),
+            witnesses_complete,
+        );
     }
 
     /// A process held for its failed memory re-scan is decided when its

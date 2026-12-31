@@ -142,6 +142,7 @@ pub(super) fn discovery_evidence(
             split_notes.entry(target).or_insert_with(|| note.clone());
         }
     }
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let modules = plan
         .modules
         .iter()
@@ -177,6 +178,7 @@ pub(super) fn discovery_evidence(
                 // objects loop. Each dropped slot carries its own slot
                 // index, object, path and live-pin baseline: module
                 // healing alone never settles a slot-object skip.
+                #[expect(clippy::disallowed_fields, reason = "the numbers are kept with the row, and all others of the file are asked for")]
                 let module_provenance = PinGapProvenance {
                     module_id: m.id,
                     object: m.object,

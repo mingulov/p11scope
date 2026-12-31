@@ -897,6 +897,10 @@ pub(super) fn scan_view_examined_mode(
     // a later bracket drops (or clears) stay listed: they were mapped.
     if unavailable == Some("gone") {
         let complete = !first_read_lost && !budget.scan_stopped();
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "the pins are asked with the numbers later"
+        )]
         budget.exit_rescans_mut().stash_first_read(
             pid,
             complete.then(|| modules.iter().map(|module| module.key).collect()),

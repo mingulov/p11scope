@@ -113,7 +113,7 @@ impl Engine {
         if !self.inputs.module_hints().is_empty() {
             for (input, changed) in self.view_table.scan_inputs().values().zip(scans.values()) {
                 for module in &input.modules {
-                    let id = input.pins.id_for_scanned(module, module.key, &module.path);
+                    let id = input.pins.id_of_scanned(module);
                     named.push((&*module.path, id.is_some_and(|id| changed.contains(&id))));
                 }
             }

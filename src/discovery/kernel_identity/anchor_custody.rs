@@ -21,6 +21,10 @@ impl KernelAnchorExclusions {
         targets: impl IntoIterator<Item = &'a RetainedInventoryTarget>,
     ) -> Self {
         let mut result = Self::default();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a number too many only makes the work slower"
+        )]
         for target in targets {
             result.keys.insert(target.object_key());
             let file = target.retirement_lease();

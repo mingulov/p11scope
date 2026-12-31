@@ -108,6 +108,10 @@ pub(in crate::discovery::engine) fn broad_fixed_pool_module(
         Ok(opened) => opened,
         Err(_) => return,
     };
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program: its own mappings are compared"
+    )]
     if key != module.key {
         broad_note(
             counters,
@@ -143,6 +147,10 @@ pub(in crate::discovery::engine) fn broad_fixed_pool_module(
                 return;
             }
         };
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program: its own mappings are compared"
+    )]
     let bias = match index
         .entries()
         .iter()
@@ -169,6 +177,10 @@ pub(in crate::discovery::engine) fn broad_fixed_pool_module(
         );
         return;
     };
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one program: its own mappings are compared"
+    )]
     let owned = index.containing(pool).is_some_and(|mapping| {
         mapping.device == module.key.device && mapping.inode == module.key.inode
     });

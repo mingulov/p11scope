@@ -94,6 +94,10 @@ impl Engine {
                 if !not_found(module) {
                     return true;
                 }
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "one program: its own mappings are compared"
+                )]
                 let rows: Vec<_> = maps
                     .iter()
                     .filter(|row| ObjectKey::of(row) == module.key)

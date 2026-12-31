@@ -130,7 +130,7 @@ pub(super) fn pin_scanned_view_objects_with(
         if module.view != view.id() || module.mount_namespace != view.mount_namespace() {
             return Err("scan result belongs to a different process view".into());
         }
-        match RawObjectInstance::scanned(module, module.key, &module.path) {
+        match RawObjectInstance::of_module(module) {
             Some(raw) => {
                 if let Some(identity) = module.mapped_identity {
                     scanned_files.insert(raw.clone(), identity);

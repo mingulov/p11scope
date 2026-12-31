@@ -82,6 +82,7 @@ mod plan_validate;
 mod reclaim_visits;
 mod refusal_admission;
 mod refusal_kinds;
+mod target_object;
 #[cfg(test)]
 mod test_builds;
 
@@ -99,6 +100,7 @@ pub use self::model_slots::*;
 pub use self::plan_state::*;
 pub(crate) use self::refusal_admission::*;
 pub(crate) use self::refusal_kinds::*;
+pub use self::target_object::TargetObject;
 #[cfg(test)]
 pub(crate) use self::test_builds::*;
 

@@ -132,6 +132,10 @@ impl InventoryAttachSet {
         };
         let mut all = Vec::new();
         for object in self.by_raw.get(&key).cloned().unwrap_or_default() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the number only finds candidates, and the owner compares the files"
+            )]
             let has_the_key = self.objects[object.0 as usize].object_key() == key;
             let one = if has_the_key {
                 held(self, object, FoundBy::Number)
@@ -224,6 +228,10 @@ impl InventoryAttachSet {
         if objects.is_empty() {
             self.by_raw.remove(key);
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the number only finds candidates, and the owner compares the files"
+        )]
         if self.objects[object.0 as usize].object_key() != *key {
             self.aliases = self.aliases.saturating_sub(1);
         }

@@ -25,6 +25,10 @@ pub(in crate::inspect_system) fn judged_observation(
     module: &ReconciledModule,
 ) -> Observation {
     let scanned = &module.scanned;
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the numbers of the scan, for its own rows"
+    )]
     let exports = crate::discovery::scan::ObjectExports {
         object: scanned.key,
         symbols: &module.exports,
@@ -143,8 +147,8 @@ pub(in crate::inspect_system) fn build_relationships(
     let mut relationships = Vec::new();
     // Same path, distinct objects: group by observation path (an object
     // observed under two spellings shares each of them), keep groups with
-    // more than one distinct identity, where identity is the full physical
-    // key plus the digest. An unpinned record carries its index as well:
+    // more than one distinct file, by its identity and its digest: the
+    // numbers of a container that ended go to the next one. An unpinned record carries its index as well:
     // no digest was proven, so each is distinct from everything,
     // including a second unpinned observation — unproven, never merged.
     let mut by_path: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -168,9 +172,7 @@ pub(in crate::inspect_system) fn build_relationships(
         for &index in members {
             let object = &objects[index];
             identities.insert((
-                object.key.device.major,
-                object.key.device.minor,
-                object.key.inode,
+                object.identity,
                 object.sha256.clone(),
                 object.sha256.is_none().then_some(index),
             ));
@@ -297,4 +299,25 @@ pub(in crate::inspect_system) fn empty_explanation(
             .to_string(),
     );
     format!("No PKCS#11 modules discovered: {}", parts.join("; "))
+}
+
+/// The order of the objects in the catalog.
+pub(in crate::inspect_system) fn sort_objects(objects: &mut [CatalogObject]) {
+    #[expect(clippy::disallowed_fields, reason = "an order of the rows")]
+    objects.sort_by(|left, right| {
+        (
+            &left.path,
+            left.key.device.major,
+            left.key.device.minor,
+            left.key.inode,
+            left.sha256.as_deref().unwrap_or(""),
+        )
+            .cmp(&(
+                &right.path,
+                right.key.device.major,
+                right.key.device.minor,
+                right.key.inode,
+                right.sha256.as_deref().unwrap_or(""),
+            ))
+    });
 }

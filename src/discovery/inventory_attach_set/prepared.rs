@@ -17,6 +17,10 @@ pub(super) struct LeftOut {
 type PreparedInput = Result<RetainedInventoryTarget, LeftOut>;
 
 /// The keys under which an input, kept or left out, can be a retained object.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the number only finds candidates, and the owner compares the files"
+)]
 fn keys_of(input: &PreparedInput) -> (ObjectKey, Option<AttachModuleKey>) {
     match input {
         Ok(target) => (target.object_key(), Some(AttachModuleKey::of(target))),
@@ -227,6 +231,10 @@ impl InventoryAttachSet {
                 continue;
             };
             let mut candidates = BTreeSet::new();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the number only finds candidates, and the owner compares the files"
+            )]
             for input in (same_key.get(&target.object_key()).into_iter())
                 .chain(same_file.get(&AttachModuleKey::of(target)))
                 .flatten()

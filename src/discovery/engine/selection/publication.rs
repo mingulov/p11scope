@@ -532,7 +532,7 @@ impl Engine {
         {
             // Known code called again: only the time of the call is news.
             let observed = candidate_pins
-                .id_for_scanned(&observed_module, observed_module.key, &observed_module.path)
+                .id_of_scanned(&observed_module)
                 .and_then(|object| candidate_pins.owned_timing_key(object))
                 .into_iter()
                 .collect();

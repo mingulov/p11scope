@@ -66,6 +66,7 @@ disallowed-methods = [
     { path = "aya::maps::ProgramArray::pin", reason = "a BPF map is reached through its owner (src/bpf_maps)" },
     { path = "p11scope::discovery::identity::pins_table::PinnedObjects::reported_key", reason = "compare identity() and sha256; the key is one of several that the file has" },
     { path = "p11scope::discovery::identity::pins_table::PinnedObjects::object_matches_key", reason = "it finds a file by what a program has mapped, and another file can have the same numbers; compare identity() and sha256" },
+    { path = "p11scope::discovery::identity::retained::RetainedInventoryTarget::object_key", reason = "compare identity() and sha256; the key is one of several that the file has" },
     { path = "p11scope::semantics_objects::credit::Credit::slice", reason = "recovery spends the credit its caller passed in: only the journal cuts a slice from a service budget" },
 ]
 
@@ -83,8 +84,13 @@ disallowed-macros = [
 # identity with the digest (src/discovery/identity).
 disallowed-fields = [
     { path = "p11scope::discovery::identity::retained::PinnedSummary::key", reason = "compare identity() and sha256; the key is one of several that the file has" },
-    { path = "p11scope::plan::model_slots::TargetObject::dev", reason = "compare the whole TargetObject; the numbers are for the output" },
-    { path = "p11scope::plan::model_slots::TargetObject::ino", reason = "compare the whole TargetObject; the numbers are for the output" },
-    { path = "p11scope::render::discovery::DiscoveredModule::dev", reason = "compare the module id; the numbers are for the output" },
-    { path = "p11scope::render::discovery::DiscoveredModule::ino", reason = "compare the module id; the numbers are for the output" },
+    { path = "p11scope::plan::target_object::TargetObject::dev", reason = "compare the whole TargetObject; the numbers are for the output" },
+    { path = "p11scope::plan::target_object::TargetObject::ino", reason = "compare the whole TargetObject; the numbers are for the output" },
+    { path = "p11scope::render::discovery::rows::DiscoveredModule::dev", reason = "compare the module id; the numbers are for the output" },
+    { path = "p11scope::render::discovery::rows::DiscoveredModule::ino", reason = "compare the module id; the numbers are for the output" },
+    { path = "p11scope::render::discovery::rows::ObjectSummary::dev", reason = "compare identity and sha256; the numbers are for the output" },
+    { path = "p11scope::render::discovery::rows::ObjectSummary::ino", reason = "compare identity and sha256; the numbers are for the output" },
+    { path = "p11scope::inspect_system::assemble::CatalogObject::key", reason = "compare identity and sha256; the numbers are for the output" },
+    { path = "p11scope::discovery::scan::scan_results::ScannedModule::key", reason = "ask the pins which file it is; the key is what one program shows for it" },
+    { path = "p11scope::plan::model_scope::ModuleSummary::key", reason = "compare the module id; the key is one of several that the file has" },
 ]

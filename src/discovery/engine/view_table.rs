@@ -207,7 +207,7 @@ impl ViewTable {
                 counters,
             } = input;
             modules.retain(|module| {
-                let id = pins.id_for_scanned(module, module.key, &module.path);
+                let id = pins.id_of_scanned(module);
                 let kept = id.is_none_or(|id| !changed.contains(&id));
                 if !kept {
                     let row = changed_file_row(&module.path);

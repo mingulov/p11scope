@@ -261,6 +261,10 @@ impl RewrittenFiles {
 }
 
 /// Whether the row is of this file or has a function in it.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "a staged file is known by its number, and are_apart tells a copy from it"
+)]
 pub(super) fn has_file(row: &ScannedModule, key: ObjectKey) -> bool {
     let mut entries = row.tables.iter().flat_map(|table| &table.entries);
     row.key == key || entries.any(|entry| entry.object == key)

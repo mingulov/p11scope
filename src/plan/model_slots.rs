@@ -2,11 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/plan.rs
 
-#![expect(
-    clippy::disallowed_fields,
-    reason = "what serde derives here reads the fields that others may only show"
-)]
-
 use super::*;
 use p11scope_file_functions::standard_name_of;
 
@@ -86,27 +81,6 @@ pub struct SlotOrdinal {
     /// of which every walkable layout is a prefix).
     pub ordinal: u16,
 }
-
-/// The pinned object a slot attaches into, identified exactly as
-/// `discovery[].objects[]` identifies it. File facts only. The device and inode
-/// are for the output: a file goes on under other numbers when a container ends,
-/// so two of these are equal by identity and digest.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct TargetObject {
-    pub dev: (u64, u64),
-    pub ino: u64,
-    pub sha256: Option<String>,
-    #[serde(skip)]
-    pub identity: crate::discovery::identity::KernelFileIdentity,
-}
-
-impl PartialEq for TargetObject {
-    fn eq(&self, other: &Self) -> bool {
-        self.identity == other.identity && self.sha256 == other.sha256
-    }
-}
-
-impl Eq for TargetObject {}
 
 /// The one display label for a slot: its names, or — for a slot no
 /// authorized source named — `function #<ordinal> (unnamed)` per

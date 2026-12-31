@@ -293,6 +293,10 @@ impl Engine {
         // Not `same_module`: the pre-copy-up mark is left out on purpose, so
         // that a second file under one path leaves the hit unresolved rather
         // than passing as no change.
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "one program at two times: its own numbers are compared"
+        )]
         let double_load_transition = found.iter().any(|module| {
             retained_before
                 .iter()
@@ -350,6 +354,10 @@ impl Engine {
         retained: &[ReconciledModule],
     ) {
         for module in found.iter_mut() {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "one program at two times: its own numbers are compared"
+            )]
             let Some(current) = retained.iter().find(|current| {
                 current.scanned.view == module.view
                     && current.scanned.mount_namespace == module.mount_namespace

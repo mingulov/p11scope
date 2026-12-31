@@ -43,7 +43,7 @@ pub(in crate::discovery::engine) fn scan_view<'a>(
     let exact: Vec<&ScannedModule> = modules
         .iter()
         .filter(|module| {
-            let Some(scan) = scan_pins.id_for_scanned(module, module.key, &module.path) else {
+            let Some(scan) = scan_pins.id_of_scanned(module) else {
                 return false;
             };
             let Some(own) = own else { return false };
@@ -59,12 +59,7 @@ pub(in crate::discovery::engine) fn scan_view<'a>(
     }
     let path_matches: Vec<&ScannedModule> = modules
         .iter()
-        .filter(|module| {
-            module.path == m.module_path
-                && scan_pins
-                    .id_for_scanned(module, module.key, &module.path)
-                    .is_some()
-        })
+        .filter(|module| module.path == m.module_path && scan_pins.id_of_scanned(module).is_some())
         .collect();
     // A module the scan saw but could not pin has no hash to disagree with: that is
     // "nothing corroborated it", never "the manifest is wrong".
@@ -430,6 +425,10 @@ pub(crate) fn credited_scan_shape(
     if !complete || own_shape.is_empty() {
         return None;
     }
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "one scan: the rows of a program are found by its own numbers"
+    )]
     let proved: BTreeSet<ObjectKey> = modules
         .iter()
         .filter(|module| module.key_is_identity)

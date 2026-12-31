@@ -226,6 +226,10 @@ impl CaptureFacts {
                     table.entries.len() + table.null_entries.len() + table.unpinned.len();
                 // The same witness `plan::lower_scanned` scores by, so the
                 // published linkage and the plan's naming never disagree.
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "the numbers of a scan, for the rows of that scan"
+                )]
                 let exports = ObjectExports {
                     object: module.scanned.key,
                     symbols: &module.exports,

@@ -207,6 +207,10 @@ impl CaptureFacts {
                     window.loss_moved = true;
                 }
                 window.last_seen_entries_skipped = entries_now;
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "another number only keeps the row"
+                )]
                 if window.provenance.key.is_some_and(|key| module.key != key) {
                     window.key_stable = false;
                 }

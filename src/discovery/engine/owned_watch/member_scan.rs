@@ -126,6 +126,7 @@ impl Engine {
                 proofs.len(),
             );
             let mut filed = false;
+            #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
             for module in &modules {
                 if module.tables.is_empty() && module.interfaces.is_empty() {
                     continue;
@@ -140,9 +141,7 @@ impl Engine {
                         );
                     }
                 }
-                let resolved = pins
-                    .id_for_scanned(module, module.key, &module.path)
-                    .is_some();
+                let resolved = pins.id_of_scanned(module).is_some();
                 eprintln!(
                     "p11scope: watch proof resolution for {}: key={}:{}:{} path={} \
                      mountns={}:{} resolved={}",
@@ -296,7 +295,11 @@ impl Engine {
 
     /// Whether the tables of the file at `path`, which this scan of `view` has
     /// seen, are known whole from another process.
-    fn hooked_from_elsewhere(
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the pins say whether the number leads to the known file"
+    )]
+    pub(in crate::discovery::engine) fn hooked_from_elsewhere(
         &self,
         view: ProcessViewId,
         modules: &[ScannedModule],
@@ -305,7 +308,7 @@ impl Engine {
         modules.iter().filter(|seen| seen.path == path).any(|seen| {
             self.publish.modules().iter().any(|known| {
                 known.scanned.view != view
-                    && known.scanned.key == seen.key
+                    && self.publish.pinned().is_shown_under(known.object, seen.key)
                     && known.scanned.path == seen.path
                     && known.scanned.tables_scan_finished
                     && !known.scanned.tables.is_empty()

@@ -99,9 +99,7 @@ impl Engine {
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
         }
-        let Some(local_loader_id) =
-            loader_pins.id_for_scanned(&loader_module, loader_module.key, &loader_module.path)
-        else {
+        let Some(local_loader_id) = loader_pins.id_of_scanned(&loader_module) else {
             return self.loader_arm_gap(view_id, "the exact loader mapping could not be pinned");
         };
         let (loader_facts, fresh_loader_facts) = loader_elf_facts(

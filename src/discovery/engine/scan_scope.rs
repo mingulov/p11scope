@@ -154,6 +154,10 @@ pub(crate) fn retarget_to_pins(
 ) {
     // Only exact opened objects named by the matched scan views. Digest equality
     // cannot choose among two ordinary byte-identical files.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "the pins are asked with the numbers of the scan"
+    )]
     let seen: BTreeSet<PinnedObjectId> = scanned
         .iter()
         .flat_map(|module| {

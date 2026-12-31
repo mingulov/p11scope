@@ -83,11 +83,7 @@ pub(super) fn candidate_timing_keys(
 ) -> BTreeSet<PinnedTimingKey> {
     scanned
         .iter()
-        .filter_map(|module| {
-            candidate
-                .pinned
-                .id_for_scanned(module, module.key, &module.path)
-        })
+        .filter_map(|module| candidate.pinned.id_of_scanned(module))
         .filter_map(|object| candidate.pinned.owned_timing_key(object))
         .collect()
 }

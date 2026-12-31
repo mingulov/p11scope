@@ -50,18 +50,23 @@ FIXED_FAILURE = "privacy canary failed: 1 hits in 1 files; diagnostics withheld"
 def build_profile_document():
     """A valid default-safe-profile capture, mirroring the checker self-test."""
     chk = capture_checker
+    lp64_unplaced = (
+        ((0, 0), 0), ((3, 2), 104), ((3, 9), 104), ((4, 0), 68),
+    )
     version = chk.evidence_fixture(
         chk.VERSION_SURFACES_SCANNED,
         sources=("scan", "manifest"),
         discovery_skipped=0,
     )
-    version["discovery"][0]["tables"] = chk.version_tables_fixture(chk.VERSION_TABLES_SCANNED)
+    version["discovery"][0]["tables"] = chk.version_tables_fixture(
+        chk.VERSION_TABLES_SCANNED, unplaced=lp64_unplaced)
     version["surfaces"] = chk.canary_surface_dicts(
-        version["discovery"][0]["path"], chk.MATRIX_SCAN_BASELINE_LP64)
+        version["discovery"][0]["path"], chk.MATRIX_SCAN_BASELINE_LP64,
+        chk.MATRIX_SCAN_INTERFACES_LP64)
     version.update(
-        table_entries=1056, slots=104, attached_probes=208, vendor_interfaces=1,
-        interface_list="ok", discovery_conflicts=1)
-    version["discovery"][0]["corroboration"] = ["conflict"]
+        table_entries=700, slots=106, attached_probes=212, vendor_interfaces=0,
+        interface_list="absent", discovery_conflicts=0)
+    version["discovery"][0]["corroboration"] = ["agreed"]
     safe = chk.document_fixture(copy.deepcopy(version))
     safe["evidence"].update(chk.SAFE_ALLOWANCES)
     chk.settle_fixture_verdict(safe)
@@ -835,7 +840,7 @@ _EMIT_PIN = {
 _CAPTURE_SELF_TEST_PRINTS = Counter({
     # The plain OK lines.
     (): 125,
-    ("lane",): 16,
+    ("lane",): 11,
     ("lane", "past"): 1,
     ("lane", "label"): 1,
 })

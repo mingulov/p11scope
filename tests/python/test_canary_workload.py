@@ -18,7 +18,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKLOAD_SOURCE = ROOT / "scripts" / "fixtures" / "canary_workload.c"
-PROVIDER_SOURCE = ROOT / "crates" / "discover" / "tests" / "fixture" / "version_matrix.c"
+PROVIDER_SOURCE = ROOT / "tests" / "fixtures" / "canary-version-matrix.c"
 
 RECORDER_SOURCE = r"""
 #include <stddef.h>
@@ -413,7 +413,9 @@ class CanaryWorkloadTests(unittest.TestCase):
                                     env=env)
                 self.wait_ready(child, ready)
                 go.touch()
-                deadline = time.monotonic() + 2
+                # The gated workload paces two seconds past the gate so a
+                # live observer can follow the tables; the stop lands after.
+                deadline = time.monotonic() + 6
                 while time.monotonic() < deadline:
                     state = Path(f"/proc/{child.pid}/status").read_text().split(
                         "State:", 1)[1].lstrip()[0]
@@ -452,7 +454,9 @@ class CanaryWorkloadTests(unittest.TestCase):
                                 stdout=full)
             self.wait_ready(child, ready)
             go.touch()
-            deadline = time.monotonic() + 2
+            # The gated workload paces two seconds past the gate so a
+            # live observer can follow the tables; the stop lands after.
+            deadline = time.monotonic() + 6
             while time.monotonic() < deadline:
                 state = Path(f"/proc/{child.pid}/status").read_text().split(
                     "State:", 1)[1].lstrip()[0]

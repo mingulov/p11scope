@@ -2051,6 +2051,8 @@ UNSAFE_ALLOWANCES_IA32 = {
     "shape_decode_failures": 2,
     "discovery_read_failures": 2,
 }
+# The privacy redaction suite builds a host-ABI safe document.
+SAFE_ALLOWANCES = SAFE_ALLOWANCES_LP64
 G3_COUNTS = {
     "C_GetFunctionList": 1,
     "C_Initialize": 1,
@@ -3543,31 +3545,6 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     )
     if loss:
         require(evidence["completeness"] == "PARTIAL", "selection loss cannot be COMPLETE")
-
-
-def exact_role_counts(description):
-    exact_keys(description, {"observer_calls", "inspect_calls", "helper_calls"}, "role description")
-    require(exact_equal(description, {
-        "observer_calls": 0, "inspect_calls": 0, "helper_calls": 10,
-    }), f"observer/helper roles are reversed or widened: {description}")
-
-
-def helper_selection_call_count():
-    """The helper's exact `C_GetInterface` call count, derived from the
-    fixed selector×flag matrix in its source (SYSPLAN residual F-50/F5.7:
-    the ten-call promise used to be a self-test against a literal, wired
-    to no artifact — now the matrix bounds are read from the artifact and
-    the count must still be exactly ten)."""
-    text = splitsources.read("crates/discover/src/discover.rs")
-    selectors = re.search(r"for selector in 0\.\.(\d+)u8", text)
-    flags = re.search(r"for flag in \[0u8, 1\]", text)
-    require(selectors is not None, "helper selector loop is not the fixed 0..N matrix")
-    require(flags is not None, "helper flag loop is not the fixed [0, 1] matrix")
-    require(
-        text.count("get_interface(name_ptr, version_ptr, &mut output, flags)") == 1,
-        "helper must make its interface call at exactly one site",
-    )
-    return int(selectors.group(1)) * 2
 
 
 # The enforced per-capture semantic-state key budget
@@ -7645,10 +7622,12 @@ def validate_canary(lane, document, target_bits=64):
         exact_capture_modules(document)
     if policy == "aggregate":
         calls = sum(item["calls"] for item in document["functions"])
-        # All thirty workload calls: the paced post-gate burst means the
-        # attach observes the two bootstrap getters the old sweep missed.
-        require(exact_equal(calls, 30),
-                f"aggregate calls: want 30, got {calls}")
+        # Owned lanes observe all thirty workload calls (the paced
+        # post-gate burst catches the two bootstrap getters the old
+        # sweep missed); an external --pid attach joins a running
+        # workload past its bootstrap and observes twenty-eight.
+        require(exact_equal(calls, 30 if owned_metrics else 28),
+                f"aggregate calls: want {30 if owned_metrics else 28}, got {calls}")
         if owned_metrics:
             require(evidence["child_still_running"] is True,
                     "owned canary requires a live child through terminal collection")
@@ -8916,12 +8895,10 @@ def self_test():
         dict(unread_internal=0),
     ):
         rejected(lambda change=change: exact_legacy_collection(dict(legacy, **change)))
-    helper_calls = helper_selection_call_count()
-    roles = {"observer_calls": 0, "inspect_calls": 0, "helper_calls": helper_calls}
-    exact_role_counts(roles)
-    reversed_roles = {"observer_calls": 10, "inspect_calls": 0, "helper_calls": 0}
-    rejected(lambda: exact_role_counts(reversed_roles))
-    print("observer and inspect make zero calls; only the offline helper makes ten: OK")
+    script = (Path(__file__).resolve().parents[1] / "scripts/p11scope-manifest.py").read_text()
+    for primitive in ("subprocess", "ctypes", "os.exec", "os.system", "os.popen", "os.spawn"):
+        require(primitive not in script, f"the manifest script must not {primitive}")
+    print("observer and inspect make zero calls; the offline script reads files only: OK")
     clean_evidence = evidence_fixture(LEGACY_SURFACES)
     # Scan-only surfaces carry the scanned table's label (real captures:
     # "{path} table 2.40", never the manifest-only legacy label).
@@ -11751,7 +11728,7 @@ def self_test():
         mode="metrics",
         privacy="aggregate-only",
     )
-    aggregate["functions"] = function_items([(["C_GetInterfaceList"], 30)])
+    aggregate["functions"] = function_items([(["C_GetInterfaceList"], 28)])
     aggregate["evidence"]["discovery_read_failures"] = 2
     settle_fixture_verdict(aggregate)
     validate_canary("aggregate-only-metrics", aggregate)

@@ -13,6 +13,7 @@ include!("tests/part_001.rs");
 mod manifest_fixtures;
 include!("tests/part_002.rs");
 include!("tests/part_024.rs");
+include!("tests/part_025.rs");
 include!("tests/part_003.rs");
 include!("tests/part_004.rs");
 include!("tests/part_005.rs");

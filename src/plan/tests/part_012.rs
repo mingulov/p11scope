@@ -133,6 +133,9 @@ fn whole_module_demand_excludes_scan_targets_without_a_valid_table() {
     // Heuristic: class orders the corroborated crowder first at any
     // width, so the demand union is what the refusal reports.
     let refused = provider_with_tables(222, "/opt/refused.so", 2, 3, false);
+    // A target without a table is an export place (decision 154): it is
+    // built, so it is part of the demand. One naming a table the scan does
+    // not have is never built and never asked for.
     let mut lowered = lower_scanned(&refused);
     for (table, offset) in [(None, 0x9000), (Some(2), 0xa000)] {
         let mut stray = lower_scanned(&refused).targets.remove(0);
@@ -166,7 +169,7 @@ fn whole_module_demand_excludes_scan_targets_without_a_valid_table() {
 
     let refusal = refusal_of(&plan, "/opt/refused.so").unwrap();
     assert!(
-        refusal.reason.starts_with("module needs 6 more;"),
+        refusal.reason.starts_with("module needs 7 more;"),
         "{refusal:?}"
     );
     assert_eq!(plan.slots.len(), MAX_SLOTS as usize - 2);

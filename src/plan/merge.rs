@@ -5,8 +5,10 @@
 use super::*;
 
 mod admission;
+mod places;
 mod shared_shapes;
 use self::admission::admit_group;
+use self::places::{Place, place_of};
 use self::shared_shapes::shared_unstable_targets;
 
 #[allow(clippy::too_many_arguments)]
@@ -583,23 +585,6 @@ pub(super) fn merge(
             refused_module_objects.push((object, partial.clone(), RefusalKind::ProviderPartial));
             modules_skipped.push(partial);
         }
-        // Per scan piece, per table index: admitted above. Manifest pieces
-        // carry `None` and admit every target.
-        let admitted_instance: Vec<Option<Vec<bool>>> = group
-            .iter()
-            .enumerate()
-            .map(|(piece, module)| {
-                module.scan_evidence.as_ref().map(|evidence| {
-                    evidence
-                        .tables
-                        .iter()
-                        .enumerate()
-                        .map(|(index, table)| admitted.contains(&table_key(piece, index, table)))
-                        .collect()
-                })
-            })
-            .collect();
-
         // One object is one module however many sources described it. A manifest
         // corroborating a scanned module must not read as two rivals claiming the same
         // target: that would make every corroborated slot COUNT_ONLY (§4.7) and turn
@@ -632,19 +617,13 @@ pub(super) fn merge(
                 module.targets.len() + module.skipped.len()
             );
             for target in &module.targets {
-                if let Some(admit) = admitted_instance.get(piece).and_then(|slot| slot.as_ref()) {
-                    // Spilled heuristic tables are evidence, never slots. A
-                    // scan target naming no admitted table fails closed. A
-                    // scan target naming no table at all is an export place
-                    // (decision 154): a proven definition, not table
-                    // evidence, so it is admitted like a manifest target.
-                    let admitted_table = target
-                        .table
-                        .map(|index| admit.get(index).copied().unwrap_or(false))
-                        .unwrap_or(true);
-                    if !admitted_table {
-                        continue;
-                    }
+                // Spilled heuristic tables are evidence, never slots. An
+                // export place is a proven definition (decision 154) and
+                // goes with its module, like a manifest target.
+                match place_of(piece, &module, target) {
+                    Some(Place::Own) => {}
+                    Some(Place::Entry(table)) if admitted.contains(&table) => {}
+                    _ => continue,
                 }
                 if let Some(chosen) = partial_keys.as_ref() {
                     // Function-level partial: only the chosen subset

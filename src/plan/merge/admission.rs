@@ -4,6 +4,7 @@
 //! One provider's admission: the forms tried in order (whole, leading
 //! prefix, published tables only, function by function) until one fits the
 //! slot budget or the provider is refused.
+use super::places::Places;
 use super::*;
 use p11scope_file_functions::MOST_FIELDS;
 
@@ -102,6 +103,7 @@ pub(super) fn admit_group(
     // published tables: no capacity check failed, so the refusal states
     // no demand and leaves a named capture free to start.
     let mut awaiting_publication;
+    let places = Places::of(group);
     let outcome = 'admission: loop {
         awaiting_publication = false;
         let published_only = closure_published_only_first || use_published_fallback;
@@ -135,29 +137,29 @@ pub(super) fn admit_group(
         };
         let admissible = |key: &AttachKey| !kept_only || kept.contains(key);
         let refused: BTreeSet<AttachKey> = 'refused: {
-            // Manifest targets are operator-authoritative: admitted whole, and the
-            // module is refused whole when even they exceed the remaining budget
-            // (a module with endpoints to keep keeps them instead, above).
-            let manifest_wanted: BTreeSet<AttachKey> = group
+            // A manifest's targets and the export places are asked whole:
+            // no table decides them, and the module is refused whole when
+            // even they exceed the remaining budget (a module with endpoints
+            // to keep keeps them instead, above).
+            // Reclaim tickets ride free: the shared predicate already
+            // matched each to one retired position (same target, or new
+            // pin of the same file with a positive identity match).
+            let is_fresh = |key: &AttachKey| {
+                !claimed.contains(key)
+                    && !existing_slots.contains_key(key)
+                    && !tickets.contains_key(key)
+            };
+            let own_wanted: BTreeSet<AttachKey> = places
+                .own
                 .iter()
-                .filter(|module| module.scan_evidence.is_none())
-                .flat_map(|module| &module.targets)
-                .map(|target| AttachKey {
-                    object: target.object,
-                    file_offset: target.file_offset,
-                })
-                .filter(|target| {
-                    admissible(target)
-                        && !claimed.contains(target)
-                        && !existing_slots.contains_key(target)
-                        && !tickets.contains_key(target)
-                })
+                .filter(|key| admissible(key) && is_fresh(key))
+                .copied()
                 .collect();
             if budget
-                .checked_required(allocated_slots, manifest_wanted.len())
+                .checked_required(allocated_slots, own_wanted.len())
                 .is_err()
             {
-                break 'refused manifest_wanted;
+                break 'refused own_wanted;
             }
             // Scan tables admit in publication-evidence order. Corroborated tables
             // (interface-linked, manifest/live-return supported) bypass the
@@ -222,35 +224,25 @@ pub(super) fn admit_group(
             });
             // Every scan target of this group, by distinct table, for marginal
             // budget accounting across views of one object.
-            let mut keys_of: BTreeMap<TableKey, BTreeSet<AttachKey>> = BTreeMap::new();
-            for (piece, module) in group.iter().enumerate() {
-                let Some(evidence) = &module.scan_evidence else {
-                    continue;
-                };
-                for target in &module.targets {
-                    let Some(index) = target.table else { continue };
-                    let Some(table) = evidence.tables.get(index) else {
-                        continue;
-                    };
-                    let key = AttachKey {
-                        object: target.object,
-                        file_offset: target.file_offset,
-                    };
-                    if admissible(&key) {
-                        keys_of
-                            .entry(table_key(piece, index, table))
-                            .or_default()
-                            .insert(key);
-                    }
-                }
-            }
-            // Reclaim tickets ride free: the shared predicate already
-            // matched each to one retired position (same target, or new
-            // pin of the same file with a positive identity match).
-            let is_fresh = |key: &AttachKey| {
-                !claimed.contains(key)
-                    && !existing_slots.contains_key(key)
-                    && !tickets.contains_key(key)
+            let keys_of: BTreeMap<TableKey, BTreeSet<AttachKey>> = places
+                .tables
+                .iter()
+                .map(|(table, keys)| {
+                    let keys: BTreeSet<AttachKey> =
+                        keys.iter().filter(|key| admissible(key)).copied().collect();
+                    (*table, keys)
+                })
+                .filter(|(_, keys)| !keys.is_empty())
+                .collect();
+            // Every fresh place of this module, for a refusal's demand.
+            let full_union = || -> BTreeSet<AttachKey> {
+                let mut union = own_wanted.clone();
+                union.extend(
+                    keys_of
+                        .values()
+                        .flat_map(|keys| keys.iter().filter(|key| is_fresh(key)).copied()),
+                );
+                union
             };
             // A table the module already has attached must never spill:
             // its kept endpoints would vanish from the snapshot and
@@ -280,10 +272,10 @@ pub(super) fn admit_group(
                 && !use_provider_partial_fallback
                 && let Some((top, _, _, _)) = ordered.first()
             {
-                let top_fresh: BTreeSet<AttachKey> = keys_of
-                    .get(top)
-                    .map(|keys| keys.iter().filter(|key| is_fresh(key)).copied().collect())
-                    .unwrap_or_default();
+                let mut top_fresh = own_wanted.clone();
+                if let Some(keys) = keys_of.get(top) {
+                    top_fresh.extend(keys.iter().filter(|key| is_fresh(key)).copied());
+                }
                 if budget
                     .checked_required(allocated_slots, top_fresh.len())
                     .is_err()
@@ -297,7 +289,7 @@ pub(super) fn admit_group(
             // else the whole module is refused. A published spill would be neither
             // an honest refusal nor an honest uncorroborated count, so it never
             // spills — it refuses.
-            let mut fresh: BTreeSet<AttachKey> = manifest_wanted;
+            let mut fresh: BTreeSet<AttachKey> = own_wanted.clone();
             let mut admitted: BTreeSet<TableKey> = BTreeSet::new();
             let published: Vec<TableKey> = ordered
                 .iter()
@@ -405,11 +397,14 @@ pub(super) fn admit_group(
                 let tier0_cost: usize = key_info
                     .iter()
                     .filter(|(key, (pos, rank, _, _))| {
-                        *pos == 0 && *rank == Importance::Lifecycle && is_fresh(key)
+                        *pos == 0
+                            && *rank == Importance::Lifecycle
+                            && is_fresh(key)
+                            && !fresh.contains(key)
                     })
                     .count();
                 if budget
-                    .checked_required(allocated_slots, tier0_cost)
+                    .checked_required(allocated_slots, fresh.len() + tier0_cost)
                     .is_err()
                 {
                     break 'refused needed_set;
@@ -450,9 +445,12 @@ pub(super) fn admit_group(
                     .collect();
                 family_order.sort();
                 let mut chosen: BTreeSet<AttachKey> = BTreeSet::new();
-                let mut spent_fresh = 0usize;
+                // The own places are in already; a table entry at one
+                // of their addresses costs nothing more.
+                let mut spent_fresh = fresh.len();
+                let costs = |key: &AttachKey| usize::from(is_fresh(key) && !fresh.contains(key));
                 for (_, _, key) in &tier0 {
-                    let cost = usize::from(is_fresh(key));
+                    let cost = costs(key);
                     if fits(spent_fresh, cost) {
                         chosen.insert(*key);
                         spent_fresh += cost;
@@ -460,7 +458,7 @@ pub(super) fn admit_group(
                 }
                 for (_, _, family) in &family_order {
                     let members = &families[family];
-                    let cost: usize = members.iter().filter(|(_, _, key)| is_fresh(key)).count();
+                    let cost: usize = members.iter().map(|(_, _, key)| costs(key)).sum();
                     if fits(spent_fresh, cost) {
                         for (_, _, key) in members {
                             chosen.insert(*key);
@@ -469,7 +467,7 @@ pub(super) fn admit_group(
                     }
                 }
                 for (_, _, key) in singletons.iter().chain(tier2.iter()) {
-                    let cost = usize::from(is_fresh(key));
+                    let cost = costs(key);
                     if fits(spent_fresh, cost) {
                         chosen.insert(*key);
                         spent_fresh += cost;
@@ -484,6 +482,7 @@ pub(super) fn admit_group(
                         admitted.insert(*tkey);
                     }
                 }
+                chosen.extend(places.own.iter().filter(|key| admissible(key)));
                 partial_pick = Some((chosen, fresh.len(), needed_set.len()));
             } else if whole {
                 let mut scan_union = fresh.clone();
@@ -497,7 +496,8 @@ pub(super) fn admit_group(
                 // one standard function list; anything bigger is
                 // refused here and retried published-only below, so a
                 // forwarding layer can never crowd out a provider.
-                if closure_bounded_whole && scan_union.len() > MOST_FIELDS {
+                if closure_bounded_whole && scan_union.difference(&own_wanted).count() > MOST_FIELDS
+                {
                     break 'refused scan_union;
                 }
                 if budget
@@ -610,11 +610,7 @@ pub(super) fn admit_group(
                 // table, published and heuristic alike.
                 if use_prefix_fallback && !published_only {
                     if admitted.is_empty() {
-                        let full_union: BTreeSet<AttachKey> = keys_of
-                            .values()
-                            .flat_map(|keys| keys.iter().filter(|key| is_fresh(key)).copied())
-                            .collect();
-                        break 'refused full_union;
+                        break 'refused full_union();
                     }
                     closure_prefix = Some((admitted.len(), ordered.len()));
                 }
@@ -639,12 +635,8 @@ pub(super) fn admit_group(
                 // table did not fit — never a "0 of N" partial. Tables
                 // vary in size, so the record counts endpoints.
                 if use_provider_prefix_fallback {
-                    if fresh.is_empty() {
-                        let full_union: BTreeSet<AttachKey> = keys_of
-                            .values()
-                            .flat_map(|keys| keys.iter().filter(|key| is_fresh(key)).copied())
-                            .collect();
-                        break 'refused full_union;
+                    if fresh.is_subset(&own_wanted) {
+                        break 'refused full_union();
                     }
                     let mut needed = fresh.clone();
                     for keys in keys_of.values() {
@@ -665,11 +657,7 @@ pub(super) fn admit_group(
                     // its refusal.
                     awaiting_publication =
                         (closure_published_only_first || closure_bounded_whole) && !closure_named;
-                    let full_union: BTreeSet<AttachKey> = keys_of
-                        .values()
-                        .flat_map(|keys| keys.iter().filter(|key| is_fresh(key)).copied())
-                        .collect();
-                    break 'refused full_union;
+                    break 'refused full_union();
                 }
             }
             // Revivable keys this pass admits: they reoccupy retired
@@ -696,17 +684,7 @@ pub(super) fn admit_group(
                         );
                     }
                 }
-                for module in group.iter().filter(|module| module.scan_evidence.is_none()) {
-                    for target in &module.targets {
-                        let key = AttachKey {
-                            object: target.object,
-                            file_offset: target.file_offset,
-                        };
-                        if tickets.contains_key(&key) {
-                            revived.insert(key);
-                        }
-                    }
-                }
+                revived.extend(places.own.iter().filter(|key| tickets.contains_key(key)));
                 revived
             };
             break 'admission Ok((
@@ -729,26 +707,14 @@ pub(super) fn admit_group(
         // A provider-prefix pass that refuses falls through to the whole
         // refusal below, so it reports the same complete demand.
         let refused = if whole || use_provider_prefix_fallback {
-            group
-                .iter()
-                .flat_map(|module| {
-                    module.targets.iter().filter(move |target| {
-                        module.scan_evidence.as_ref().is_none_or(|evidence| {
-                            target
-                                .table
-                                .is_some_and(|index| evidence.tables.get(index).is_some())
-                        })
-                    })
-                })
-                .map(|target| AttachKey {
-                    object: target.object,
-                    file_offset: target.file_offset,
-                })
+            places
+                .all()
                 .filter(|key| {
                     !claimed.contains(key)
                         && !existing_slots.contains_key(key)
                         && !tickets.contains_key(key)
                 })
+                .copied()
                 .collect()
         } else {
             refused

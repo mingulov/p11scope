@@ -509,6 +509,14 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
             identity_mismatches,
             manifest_fallbacks,
         );
+    } else {
+        // Staged for a `--module` name that a scan matched elsewhere.
+        let answered = plan.modules.iter().filter(|module| {
+            module.source == "prearm"
+                && !module.corroborated
+                && discovered.is_answered_module_name(std::path::Path::new(&module.path))
+        });
+        counters.uncorroborated -= answered.count() as u64;
     }
     let binding_losses = discovered
         .publish

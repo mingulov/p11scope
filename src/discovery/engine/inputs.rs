@@ -44,6 +44,8 @@ owned_state! {
         /// `--prearm-module` plus absolute `--module`): what every pass
         /// asks again while it has no hooks (R19, R24).
         staged_requested: Vec<PathBuf>,
+        /// Those of them that a plain `--module` alone asked for.
+        hint_staged: Vec<PathBuf>,
         /// The pin gaps of staged files that could not be hooked, once
         /// each; withdrawn when a later pass hooks them.
         staged_skips: Vec<Skipped>,
@@ -78,6 +80,15 @@ impl CaptureInputs {
     /// The `--module-only` files; empty means ordinary scanning.
     pub(in crate::discovery::engine) fn module_only(&self) -> &[PathBuf] {
         &self.module_only
+    }
+
+    /// The staged files that only a plain `--module` asked for.
+    pub(in crate::discovery::engine) fn hint_staged(&self) -> &[PathBuf] {
+        &self.hint_staged
+    }
+
+    pub(in crate::discovery::engine) fn set_hint_staged(&mut self, files: Vec<PathBuf>) {
+        self.hint_staged = files;
     }
 
     /// The staged files every pass asks again while they have no hooks.
@@ -453,6 +464,7 @@ impl CaptureInputs {
             module_hints: Vec::new(),
             module_only: Vec::new(),
             staged_requested: Vec::new(),
+            hint_staged: Vec::new(),
             staged_skips: Vec::new(),
             released: BTreeSet::new(),
             named_paths_seen: None,

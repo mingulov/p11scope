@@ -14,6 +14,30 @@ use crate::discovery::identity::target_paths_equal;
 impl Engine {
     /// The staged files with no pin yet: what the next pass asks again.
     /// Empty when nothing is staged or everything staged is pinned.
+    /// Whether `path` was staged for a plain `--module` whose name a scan has
+    /// matched: the file the user meant is found, so what the host's own file
+    /// of that name lacks is no gap, and it needs no confirming.
+    pub(in crate::discovery::engine) fn is_answered_module_name(&self, path: &Path) -> bool {
+        let used = self.budget.module_sightings();
+        self.inputs.hint_staged().iter().any(|hint| {
+            used.was_used(hint)
+                && (hint == path
+                    || target_paths_equal(&hint.to_string_lossy(), &path.to_string_lossy()))
+        })
+    }
+
+    /// Takes back the pin gaps of the names that are answered.
+    pub(in crate::discovery::engine) fn withdraw_answered_module_gaps(&mut self) {
+        for hint in self.inputs.hint_staged().to_vec() {
+            if !self.is_answered_module_name(&hint) {
+                continue;
+            }
+            for row in self.inputs.take_staged_skips_for(&hint.to_string_lossy()) {
+                self.withdraw_gap(&row);
+            }
+        }
+    }
+
     pub(in crate::discovery::engine) fn unhooked_staged_files(&self) -> Vec<PathBuf> {
         if self.inputs.staged_requested().is_empty() {
             return Vec::new();
@@ -21,6 +45,7 @@ impl Engine {
         self.inputs
             .staged_requested()
             .iter()
+            .filter(|path| !self.is_answered_module_name(path))
             .filter(|path| {
                 // A pin records the path without `..` and `//`.
                 !self.inputs.named_inputs().iter().any(|input| {
@@ -43,6 +68,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<bool> {
+        self.withdraw_answered_module_gaps();
         if !*additions_allowed
             || self.retire.barrier_pending()
             || self.owned_run.is_paused_batch()

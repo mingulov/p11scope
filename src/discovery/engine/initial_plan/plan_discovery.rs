@@ -94,11 +94,14 @@ pub(in crate::discovery::engine) fn discover_plan(
     // staged here like `--prearm-module`, so their tables are read before
     // the first call. Anything else stays a scan-time hint.
     let mut staged: Vec<PathBuf> = a.prearm_modules.clone();
+    let mut hint_staged = Vec::new();
     for hint in &a.modules {
         if hint.is_absolute() && !staged.contains(hint) {
             staged.push(hint.clone());
+            hint_staged.push(hint.clone());
         }
     }
+    discovered.inputs.set_hint_staged(hint_staged);
     let (pids, unlisted) = scope_pids(scope);
     attribution::note_all(&unlisted);
     for skip in unlisted {
@@ -715,58 +718,69 @@ pub(in crate::discovery::engine) fn discover_plan(
         });
     }
 
-    // Staged inputs pin once at startup, after the manifests, through the
-    // shared worker and budget (R2-D1-1/2/3). Per-path failures become
-    // gaps naming the bad path; good pins continue. No staged input
-    // populates `module_hints` or manufactures manifest claims.
     if !staged.is_empty() {
-        let named_pid = match scope {
-            Scope::Pid(pid) => Some(*pid),
-            Scope::Cgroup { .. } | Scope::System => None,
-        };
-        let (prior_objects, prior_bytes) = discovered.inputs.pinned_totals();
-        let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
-            &staged,
-            discovered.view_table.views(),
-            named_pid,
-            prior_objects,
-            prior_bytes,
-            &mut discovered.budget,
-            Filing::Acquire(discovered.handles.filer(), DeferredReason::Trusted),
-        )
-        .map_err(|error| {
-            for problem in error.problems() {
-                eprintln!("p11scope: {problem}");
-            }
-            anyhow!("--prearm-module inputs are not usable trusted inputs; refusing to attach")
-        })?;
-        // Never-stop: per-path failures become gaps naming the bad path;
-        // good pins continue and the capture reads PARTIAL.
-        for skip in &pinning.skipped {
-            eprintln!(
-                "p11scope: discovery skipped {} - {}",
-                crate::render::escape_controls(&skip.subject),
-                crate::render::escape_controls(&skip.reason)
-            );
-            attribution::note(skip);
-        }
-        discovered.cgroup.note_base_skips(pinning.skipped.clone());
-        discovered.inputs.set_staged_requested(&staged);
-        for skip in &pinning.skipped {
-            discovered.inputs.note_staged_skip(skip.clone());
-        }
-        eprintln!(
-            "p11scope: pre-armed {} provider file(s) before any mapping",
-            pinning.inputs.len()
-        );
-        discovered.inputs.set_prearm(PrearmInput {
-            pins: pinning.pins,
-            inputs: pinning.inputs,
-        });
-        discovered.read_tables_of_named_files();
+        pin_staged(&mut discovered, scope, &staged)?;
     }
     discovered.handles.release_trusted(trusted_reserved);
 
     super::module_only::finish_discovered_plan(&mut discovered)?;
     Ok(discovered)
+}
+
+/// Staged inputs pin once at startup, after the manifests, through the
+/// shared worker and budget (R2-D1-1/2/3). Per-path failures become
+/// gaps naming the bad path; good pins continue. No staged input
+/// populates `module_hints` or manufactures manifest claims.
+pub(in crate::discovery::engine) fn pin_staged(
+    discovered: &mut Engine,
+    scope: &Scope,
+    staged: &[PathBuf],
+) -> Result<()> {
+    let named_pid = match scope {
+        Scope::Pid(pid) => Some(*pid),
+        Scope::Cgroup { .. } | Scope::System => None,
+    };
+    let (prior_objects, prior_bytes) = discovered.inputs.pinned_totals();
+    let pinning = pin_prearm_objects_in_views_with_budget_and_filing(
+        staged,
+        discovered.view_table.views(),
+        named_pid,
+        prior_objects,
+        prior_bytes,
+        &mut discovered.budget,
+        Filing::Acquire(discovered.handles.filer(), DeferredReason::Trusted),
+    )
+    .map_err(|error| {
+        for problem in error.problems() {
+            eprintln!("p11scope: {problem}");
+        }
+        anyhow!("--prearm-module inputs are not usable trusted inputs; refusing to attach")
+    })?;
+    // Never-stop: per-path failures become gaps naming the bad path;
+    // good pins continue and the capture reads PARTIAL.
+    for skip in &pinning.skipped {
+        eprintln!(
+            "p11scope: discovery skipped {} - {}",
+            crate::render::escape_controls(&skip.subject),
+            crate::render::escape_controls(&skip.reason)
+        );
+        attribution::note(skip);
+    }
+    discovered.cgroup.note_base_skips(pinning.skipped.clone());
+    discovered.inputs.set_staged_requested(staged);
+    for skip in &pinning.skipped {
+        discovered.inputs.note_staged_skip(skip.clone());
+    }
+    // The scans ran before this: a name they matched has no gap here.
+    discovered.withdraw_answered_module_gaps();
+    eprintln!(
+        "p11scope: pre-armed {} provider file(s) before any mapping",
+        pinning.inputs.len()
+    );
+    discovered.inputs.set_prearm(PrearmInput {
+        pins: pinning.pins,
+        inputs: pinning.inputs,
+    });
+    discovered.read_tables_of_named_files();
+    Ok(())
 }

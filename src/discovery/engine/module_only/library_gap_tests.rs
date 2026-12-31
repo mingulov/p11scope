@@ -776,4 +776,32 @@ fn another_spelling_of_a_function_is_no_second_name() {
     assert!(!getter.aliased && !getter.semantic_ambiguous, "{getter:?}");
 }
 
+/// A plain `--module` names a file that a process of a container has under
+/// that path, and the host does not, or has another build of: once a scan has
+/// matched the name, the host's file makes no gap and no doubt.
+#[test]
+fn a_module_name_that_a_scan_matched_leaves_no_gap_for_the_host_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let hints = vec![tabled_library(dir.path()), dir.path().join("absent.so")];
+    let mut engine = Engine::empty();
+    engine.inputs.set_inventory_selection(
+        Scope::System,
+        crate::discovery::hooks::HookRegistry::builtin(),
+        hints.clone(),
+    );
+    for hint in &hints {
+        engine.budget.module_sightings().used(hint);
+    }
+    engine.inputs.set_hint_staged(hints.clone());
+    crate::discovery::engine::initial_plan::pin_staged(&mut engine, &Scope::System, &hints)
+        .expect("the host's files are staged");
+    super::finish_discovered_plan(&mut engine).expect("a plan");
+    let about_absent: Vec<_> = (engine.publish.counters.object_skips.iter())
+        .filter(|skip| skip.subject.ends_with("absent.so"))
+        .collect();
+    assert!(about_absent.is_empty(), "{about_absent:?}");
+    assert_eq!(engine.publish.counters.uncorroborated, 0);
+    assert_eq!(engine.unhooked_staged_files(), Vec::<PathBuf>::new());
+}
+
 mod rewritten;

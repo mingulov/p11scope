@@ -439,7 +439,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     // Pending + a freed library handle → the round is owed, and the
     // take clears the flag.
     let mut engine = Engine::empty();
-    engine.handles.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(FAKE_PID, Some(7));
     for id in [1001u32, 1002] {
         let pins = crate::discovery::identity::test_fixture::real_scan_pin(
             std::path::Path::new("/dev/null"),
@@ -473,7 +473,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     );
     // Pending + a freed view (its pidfd, no pins) → owed as well.
     let mut engine = Engine::empty();
-    engine.handles.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(FAKE_PID, Some(7));
     let view = ProcessView::open(ProcessViewId::for_test(0), std::process::id()).unwrap();
     engine.view_table.views.push(view);
     assert!(engine.view_table.views.pop().is_some(), "the view held, then freed");
@@ -509,7 +509,7 @@ fn tick_handle_release_owes_an_immediate_round() {
     );
     // Pending but nothing freed → no owed round (no futile spin).
     let mut engine = Engine::empty();
-    engine.handles.handles_deferred.insert(4242, Some(7));
+    engine.handles.handles_deferred.insert(FAKE_PID, Some(7));
     let pins = crate::discovery::identity::test_fixture::real_scan_pin(
         std::path::Path::new("/dev/null"),
         None,
@@ -828,34 +828,34 @@ fn cold_and_warm_discovery_agree_on_catalog_attach_sets_and_call_counts() {
 fn newcomer_arrival_to_admission_samples_queue_ages() {
     let mut engine = Engine::empty();
     // Diff-first order: arrival mark, then admission 5ms later.
-    engine.mark_newcomer_arrival(4242, Some(1_000_000_000));
+    engine.mark_newcomer_arrival(FAKE_PID, Some(1_000_000_000));
     // Refresh-first order: the queued refresh predates the diff mark.
-    engine.request_refresh(4343, Some(2_000_000_000));
-    engine.mark_newcomer_arrival(4343, Some(2_010_000_000));
+    engine.request_refresh(FAKE_PID_2, Some(2_000_000_000));
+    engine.mark_newcomer_arrival(FAKE_PID_2, Some(2_010_000_000));
     // Clock-unknown: no mark at all (arrival clock unreadable).
-    engine.mark_newcomer_arrival(4444, None);
+    engine.mark_newcomer_arrival(FAKE_PID_3, None);
     // Still waiting: marked, never admitted.
-    engine.mark_newcomer_arrival(4545, Some(3_000_000_000));
-    engine.request_refresh(4545, Some(3_000_000_000));
+    engine.mark_newcomer_arrival(FAKE_PID_4, Some(3_000_000_000));
+    engine.request_refresh(FAKE_PID_4, Some(3_000_000_000));
 
     let waiting = engine.newcomer_stats(Some(3_010_000_000));
     assert_eq!(waiting.admitted, 0);
-    // 4242, 4343, 4444, 4545 — the double-queued pid counts once.
+    // FAKE_PID, FAKE_PID_2, FAKE_PID_3, FAKE_PID_4 — the double-queued pid counts once.
     assert_eq!(waiting.pending, 4);
     assert_eq!(waiting.oldest_pending_age_ms, Some(2010));
 
-    engine.sample_newcomer_admission(4242, Some(1_005_000_000));
-    engine.unseen.read(4242, 1_005_000_000, None);
-    engine.sample_newcomer_admission(4343, Some(2_004_000_000));
-    engine.unseen.read(4343, 2_004_000_000, None);
-    engine.sample_newcomer_admission(4444, Some(2_004_000_000));
-    engine.unseen.read(4444, 2_004_000_000, None);
+    engine.sample_newcomer_admission(FAKE_PID, Some(1_005_000_000));
+    engine.unseen.read(FAKE_PID, 1_005_000_000, None);
+    engine.sample_newcomer_admission(FAKE_PID_2, Some(2_004_000_000));
+    engine.unseen.read(FAKE_PID_2, 2_004_000_000, None);
+    engine.sample_newcomer_admission(FAKE_PID_3, Some(2_004_000_000));
+    engine.unseen.read(FAKE_PID_3, 2_004_000_000, None);
     let stats = engine.newcomer_stats(Some(3_010_000_000));
     assert_eq!(stats.admitted, 2);
     assert_eq!(stats.admitted_unknown, 1);
     assert_eq!(stats.max_admitted_age_ms, Some(5));
     assert_eq!(stats.mean_admitted_age_ms(), Some(4));
-    // 4545 (both queues, counted once) plus 4343's refresh request, which
+    // FAKE_PID_4 (both queues, counted once) plus FAKE_PID_2's refresh request, which
     // the admission sampler does not consume — the refresh pass owns that
     // queue and drains it when the refresh is serviced.
     assert_eq!(stats.pending, 2);

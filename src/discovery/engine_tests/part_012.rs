@@ -483,9 +483,9 @@ fn cgroup_exit_between_walk_and_mark_counts_one_gap() {
     // an exit in between is the same generation, never a second one.
     let mut engine = cgroup_generation_engine();
     walk_scope(&mut engine, &[], 100);
-    walk_scope(&mut engine, &[4242], 200);
-    engine.mark_newcomer_arrival(4242, Some(210));
-    drain_newcomer_exit(&mut engine, 4242, 207);
+    walk_scope(&mut engine, &[FAKE_PID], 200);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(210));
+    drain_newcomer_exit(&mut engine, FAKE_PID, 207);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     walk_scope(&mut engine, &[], 300);
     assert_eq!(
@@ -496,9 +496,9 @@ fn cgroup_exit_between_walk_and_mark_counts_one_gap() {
     // Same race, with the exit drained before the mark is taken.
     let mut engine = cgroup_generation_engine();
     walk_scope(&mut engine, &[], 100);
-    walk_scope(&mut engine, &[4242], 200);
-    drain_newcomer_exit(&mut engine, 4242, 207);
-    engine.mark_newcomer_arrival(4242, Some(210));
+    walk_scope(&mut engine, &[FAKE_PID], 200);
+    drain_newcomer_exit(&mut engine, FAKE_PID, 207);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(210));
     walk_scope(&mut engine, &[], 300);
     assert_eq!(
         engine.pid_descendant_gaps(),
@@ -514,14 +514,14 @@ fn system_zombie_listed_after_its_drained_exit_counts_one_gap() {
     // never gaps a second time when it is finally reaped.
     let mut engine = system_generation_engine();
     walk_scope(&mut engine, &[], 100);
-    walk_scope(&mut engine, &[4242], 200);
-    engine.mark_newcomer_arrival(4242, Some(210));
-    drain_newcomer_exit(&mut engine, 4242, 220);
+    walk_scope(&mut engine, &[FAKE_PID], 200);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(210));
+    drain_newcomer_exit(&mut engine, FAKE_PID, 220);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    walk_scope(&mut engine, &[4242], 300);
-    engine.mark_newcomer_arrival(4242, Some(310));
-    walk_scope(&mut engine, &[4242], 400);
-    engine.mark_newcomer_arrival(4242, Some(410));
+    walk_scope(&mut engine, &[FAKE_PID], 300);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(310));
+    walk_scope(&mut engine, &[FAKE_PID], 400);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(410));
     walk_scope(&mut engine, &[], 500);
     assert_eq!(
         engine.pid_descendant_gaps(),
@@ -536,11 +536,11 @@ fn cgroup_exit_before_the_walk_bound_counts_its_own_gap() {
     // older generation: the newly listed birth gaps on its own.
     let mut engine = cgroup_generation_engine();
     walk_scope(&mut engine, &[], 100);
-    drain_newcomer_exit(&mut engine, 4242, 150);
+    drain_newcomer_exit(&mut engine, FAKE_PID, 150);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     walk_scope(&mut engine, &[], 200);
-    walk_scope(&mut engine, &[4242], 300);
-    engine.mark_newcomer_arrival(4242, Some(310));
+    walk_scope(&mut engine, &[FAKE_PID], 300);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(310));
     walk_scope(&mut engine, &[], 400);
     assert_eq!(
         engine.pid_descendant_gaps(),
@@ -555,19 +555,19 @@ fn cgroup_reused_pid_after_a_pruned_birth_counts_two_gaps() {
     // reused pid is a new generation, and its own exit gaps it. The first
     // generation's late exit stays single-counted.
     let mut engine = cgroup_generation_engine();
-    walk_scope(&mut engine, &[4242], 100);
-    engine.mark_newcomer_arrival(4242, Some(110));
+    walk_scope(&mut engine, &[FAKE_PID], 100);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(110));
     walk_scope(&mut engine, &[], 200);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    walk_scope(&mut engine, &[4242], 300);
-    engine.mark_newcomer_arrival(4242, Some(310));
-    drain_newcomer_exit(&mut engine, 4242, 350);
+    walk_scope(&mut engine, &[FAKE_PID], 300);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(310));
+    drain_newcomer_exit(&mut engine, FAKE_PID, 350);
     assert_eq!(
         engine.pid_descendant_gaps(),
         2,
         "the reused pid's exit is its own generation"
     );
-    drain_newcomer_exit(&mut engine, 4242, 150);
+    drain_newcomer_exit(&mut engine, FAKE_PID, 150);
     walk_scope(&mut engine, &[], 400);
     assert_eq!(
         engine.pid_descendant_gaps(),
@@ -583,17 +583,17 @@ fn cgroup_overlap_exit_counts_only_its_own_generation_in_both_drain_orders() {
     // one generation: the reused birth still gaps on its own.
     for exit_before_mark in [true, false] {
         let mut engine = cgroup_generation_engine();
-        walk_scope(&mut engine, &[4242], 100);
-        engine.mark_newcomer_arrival(4242, Some(110));
+        walk_scope(&mut engine, &[FAKE_PID], 100);
+        engine.mark_newcomer_arrival(FAKE_PID, Some(110));
         walk_scope(&mut engine, &[], 200);
         assert_eq!(engine.pid_descendant_gaps(), 1);
-        walk_scope(&mut engine, &[4242], 300);
+        walk_scope(&mut engine, &[FAKE_PID], 300);
         if exit_before_mark {
-            drain_newcomer_exit(&mut engine, 4242, 203);
-            engine.mark_newcomer_arrival(4242, Some(310));
+            drain_newcomer_exit(&mut engine, FAKE_PID, 203);
+            engine.mark_newcomer_arrival(FAKE_PID, Some(310));
         } else {
-            engine.mark_newcomer_arrival(4242, Some(310));
-            drain_newcomer_exit(&mut engine, 4242, 203);
+            engine.mark_newcomer_arrival(FAKE_PID, Some(310));
+            drain_newcomer_exit(&mut engine, FAKE_PID, 203);
         }
         walk_scope(&mut engine, &[], 400);
         assert_eq!(
@@ -609,12 +609,12 @@ fn cgroup_finish_sweep_adds_nothing_for_admitted_or_exit_matched_newcomers() {
     // Healthy twin of the finish sweep: an admitted newcomer and one
     // whose exit already counted its gap add nothing at finish.
     let mut engine = cgroup_generation_engine();
-    walk_scope(&mut engine, &[4242, 4343], 100);
-    engine.mark_newcomer_arrival(4242, Some(110));
-    engine.mark_newcomer_arrival(4343, Some(110));
-    engine.sample_newcomer_admission(4242, Some(120));
-    engine.unseen.read(4242, 120, None);
-    drain_newcomer_exit(&mut engine, 4343, 130);
+    walk_scope(&mut engine, &[FAKE_PID, FAKE_PID_2], 100);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(110));
+    engine.mark_newcomer_arrival(FAKE_PID_2, Some(110));
+    engine.sample_newcomer_admission(FAKE_PID, Some(120));
+    engine.unseen.read(FAKE_PID, 120, None);
+    drain_newcomer_exit(&mut engine, FAKE_PID_2, 130);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(
@@ -633,24 +633,24 @@ fn system_finish_sweep_counts_each_pending_generation_once() {
     // admitted newcomer adds nothing.
     let mut engine = system_generation_engine();
     walk_scope(&mut engine, &[], 100);
-    walk_scope(&mut engine, &[4242, 4343, 4444], 200);
-    for pid in [4242, 4343, 4444] {
+    walk_scope(&mut engine, &[FAKE_PID, FAKE_PID_2, FAKE_PID_3], 200);
+    for pid in [FAKE_PID, FAKE_PID_2, FAKE_PID_3] {
         engine.mark_newcomer_arrival(pid, Some(210));
     }
-    engine.sample_newcomer_admission(4444, Some(215));
-    engine.unseen.read(4444, 215, None);
-    drain_newcomer_exit(&mut engine, 4343, 220);
+    engine.sample_newcomer_admission(FAKE_PID_3, Some(215));
+    engine.unseen.read(FAKE_PID_3, 215, None);
+    drain_newcomer_exit(&mut engine, FAKE_PID_2, 220);
     assert_eq!(engine.pid_descendant_gaps(), 1);
-    walk_scope(&mut engine, &[4242, 4343], 300);
-    engine.mark_newcomer_arrival(4242, Some(310));
-    engine.mark_newcomer_arrival(4343, Some(310));
-    engine.unseen.finish(&[4242, 4343], |_| Some(None));
+    walk_scope(&mut engine, &[FAKE_PID, FAKE_PID_2], 300);
+    engine.mark_newcomer_arrival(FAKE_PID, Some(310));
+    engine.mark_newcomer_arrival(FAKE_PID_2, Some(310));
+    engine.unseen.finish(&[FAKE_PID, FAKE_PID_2], |_| Some(None));
     assert_eq!(
         engine.pid_descendant_gaps(),
         2,
         "one finish gap for the pending birth, none for the drained zombie"
     );
-    engine.unseen.finish(&[4242, 4343], |_| Some(None));
+    engine.unseen.finish(&[FAKE_PID, FAKE_PID_2], |_| Some(None));
     assert_eq!(engine.pid_descendant_gaps(), 2, "the sweep is idempotent");
 }
 

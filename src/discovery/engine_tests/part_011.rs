@@ -107,7 +107,7 @@ fn exit_tap_captures_leader_exit_before_view_routing() {
     // lifecycle kinds never tap. Fails while dispatch taps nothing.
     let mut engine = Engine::empty();
     let mut pending_views = PendingViewRetirements::new();
-    let mut exit = exit_record_for(4242, 200);
+    let mut exit = exit_record_for(FAKE_PID, 200);
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending_views);
     assert_eq!(engine.exit_taps_for_test(), (1, 0));
     exit.kind = DISCOVERY_KIND_LEADER_EXIT_MAPPINGS;
@@ -230,10 +230,10 @@ fn disarmed_engine_ignores_leader_exits() {
     // queue. Fails while intake ignores the switch: the queue fills.
     let mut engine = Engine::empty();
     engine.disable_exit_taps();
-    engine.note_exit_tap(4242, 200);
+    engine.note_exit_tap(FAKE_PID, 200);
     assert_eq!(engine.exit_taps_for_test(), (0, 0));
     let mut pending_views = PendingViewRetirements::new();
-    let exit = exit_record_for(4242, 200);
+    let exit = exit_record_for(FAKE_PID, 200);
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending_views);
     assert_eq!(
         engine.exit_taps_for_test(),
@@ -292,9 +292,9 @@ fn cgroup_pruned_unadmitted_newcomer_counts_a_descendant_gap() {
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.mark_newcomer_arrival(4242, Some(100));
+    engine.mark_newcomer_arrival(FAKE_PID, Some(100));
     assert_eq!(engine.pid_descendant_gaps(), 0);
-    // 4242 is gone from the live enumeration without ever being admitted.
+    // FAKE_PID is gone from the live enumeration without ever being admitted.
     engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 1);
     // A second sweep never double-counts the same birth.
@@ -312,7 +312,7 @@ fn cgroup_pruned_newcomer_skips_an_exit_matched_birth() {
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.mark_newcomer_arrival(4242, Some(100));
+    engine.mark_newcomer_arrival(FAKE_PID, Some(100));
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
     exit.pid_tgid = u64::from(4242u32) << 32;
@@ -334,7 +334,7 @@ fn cgroup_finish_sweep_counts_a_never_admitted_never_exited_newcomer() {
         path: PathBuf::from("/sys/fs/cgroup/test"),
         dir: Arc::new(File::open("/dev/null").unwrap()),
     };
-    engine.mark_newcomer_arrival(4242, Some(100));
+    engine.mark_newcomer_arrival(FAKE_PID, Some(100));
     assert_eq!(engine.pid_descendant_gaps(), 0);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
@@ -382,7 +382,7 @@ fn descendant_gap_admissions_split_from_never_observed() {
     assert_eq!(engine.pid_descendant_gaps(), 2);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);
     // A pruned newcomer gaps the total alone: never observed.
-    engine.mark_newcomer_arrival(4242, Some(100));
+    engine.mark_newcomer_arrival(FAKE_PID, Some(100));
     engine.note_scope_walk(&BTreeSet::new(), None, None, true);
     assert_eq!(engine.pid_descendant_gaps(), 3);
     assert_eq!(engine.pid_descendant_gaps_admitted(), 1);

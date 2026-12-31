@@ -854,6 +854,18 @@ impl Engine {
 #[cfg(test)]
 pub(crate) const FAKE_PID_FLOOR: u32 = 5_000_000;
 
+/// Made-up programs of the tests that need a few. A number that a real process
+/// can hold makes a test depend on what else runs: the code under test reads
+/// `/proc`.
+#[cfg(test)]
+pub(crate) const FAKE_PID: u32 = FAKE_PID_FLOOR + 1;
+#[cfg(test)]
+pub(crate) const FAKE_PID_2: u32 = FAKE_PID_FLOOR + 2;
+#[cfg(test)]
+pub(crate) const FAKE_PID_3: u32 = FAKE_PID_FLOOR + 3;
+#[cfg(test)]
+pub(crate) const FAKE_PID_4: u32 = FAKE_PID_FLOOR + 4;
+
 #[cfg(test)]
 pub(super) fn exact_executable_mapping<'a>(
     maps: &MapIndex<'a>,

@@ -22,7 +22,7 @@ impl PlainFileFixture {
         // The key in the maps names the file on most filesystems. Where it
         // does not, these tests run on btrfs.
         let named = MappedFile {
-            identity: Self::identity(&fixture.mapped.metadata().unwrap()),
+            identity: Self::identity(&fixture.mapped),
             fs_magic: Some(fixture.fs_magic),
         };
         if !named.key_is_identity(fixture.key()) {
@@ -42,9 +42,10 @@ impl PlainFileFixture {
         .unwrap()
     }
 
-    fn identity(file: &std::fs::Metadata) -> scopekit_identity::file::keys::StatFileId {
-        use std::os::unix::fs::MetadataExt as _;
-        scopekit_identity::file::keys::StatFileId::from_word(file.dev(), file.ino(), None)
+    fn identity(file: &File) -> scopekit_identity::file::keys::StatFileId {
+        scopekit_identity::file::reading::read_open_file(file)
+            .unwrap()
+            .identity()
     }
 
     fn behind(&self, start: u64) -> &File {
@@ -94,10 +95,9 @@ impl PlainFileFixture {
         let before = self.opens;
         let (outcome, examined, _, _) =
             bracket::scan_view_examined_mode(&request, &view, budget, self, true, None).unwrap();
-        let file = self.mapped.metadata().unwrap();
         let named = examined
             .iter()
-            .any(|object| object.identity == Self::identity(&file));
+            .any(|object| object.identity == Self::identity(&self.mapped));
         let what = match (named, outcome.modules().is_empty()) {
             (true, true) => "plain",
             (false, false) => "provider",
@@ -144,7 +144,7 @@ impl ScanIo for PlainFileFixture {
     }
     fn held_identity(&mut self, file: &File) -> Option<MappedFile> {
         Some(MappedFile {
-            identity: Self::identity(&file.metadata().unwrap()),
+            identity: Self::identity(file),
             fs_magic: Some(self.fs_magic),
         })
     }
@@ -156,7 +156,10 @@ impl ScanIo for PlainFileFixture {
         _: &mut CaptureWorkBudget,
     ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         let file = self.behind(start);
-        Ok(file.metadata().map(|file| Self::identity(&file)))
+        Ok(
+            scopekit_identity::file::reading::read_open_file(file)
+                .map(|reading| reading.identity()),
+        )
     }
     fn mapped_files(
         &mut self,
@@ -164,13 +167,17 @@ impl ScanIo for PlainFileFixture {
         ranges: &[(u64, u64)],
         _: &mut CaptureWorkBudget,
     ) -> Vec<Option<RangeFile>> {
-        use std::os::unix::fs::MetadataExt as _;
         ranges
             .iter()
             .map(|(start, _)| {
-                let file = self.behind(*start).metadata().unwrap();
-                let pin = scopekit_identity::file::change::pin_from_metadata(&file);
-                Some((Self::identity(&file), pin, file.dev()))
+                let reading =
+                    scopekit_identity::file::reading::read_open_file(self.behind(*start))
+                        .unwrap();
+                Some((
+                    reading.identity(),
+                    reading.pin(),
+                    reading.identity().dev.word(),
+                ))
             })
             .collect()
     }

@@ -37,6 +37,10 @@ pub(super) fn endpoint_noun(count: usize) -> &'static str {
 
 impl InventoryAttachSet {
     /// What the plan object `id` is to the retained ones.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a file is found by what a program has mapped"
+    )]
     pub(super) fn resolve(
         &mut self,
         pins: &PinnedObjects,
@@ -154,6 +158,10 @@ impl InventoryAttachSet {
 
     /// A pass can prove which retained file lies below a copy. Every file of the
     /// pass is compared with that knowledge. False when `work` ran out.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a file is found by what a program has mapped"
+    )]
     pub(super) fn note_files_below(
         &mut self,
         pins: &PinnedObjects,

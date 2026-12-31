@@ -73,6 +73,10 @@ pub(in crate::discovery::engine) fn relation_matches(
             || target_paths_equal(path, &proof.provenance_path))
 }
 
+#[expect(
+    clippy::disallowed_fields,
+    reason = "a manifest names a file by the numbers that it had when it was written"
+)]
 pub(in crate::discovery::engine) fn raw_table_claims(
     module: &ScannedModule,
     table: &ScannedTable,

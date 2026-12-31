@@ -192,6 +192,10 @@ pub(in crate::discovery::engine) fn corroboration_label(outcome: Corroboration) 
     }
 }
 
+#[expect(
+    clippy::disallowed_fields,
+    reason = "a manifest names a file by the numbers that it had when it was written"
+)]
 pub(in crate::discovery::engine) fn manifest_outcome_locator(
     manifest: &Manifest,
     pins: &PinnedObjects,
@@ -311,14 +315,17 @@ pub(in crate::discovery::engine) fn scanned_replacement(
             replacement: PinnedObjectId(u32::MAX),
             tables: Vec::new(),
         };
-        if is_module
-            && !module_id.is_some_and(|id| {
-                relation_matches(&locator, module.key, &module.path)
-                    && pinned
-                        .summary(id)
-                        .is_some_and(|summary| summary.key == recorded_key)
-            })
-        {
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a manifest names a file by the numbers that it had when it was written"
+        )]
+        let is_recorded = module_id.is_some_and(|id| {
+            relation_matches(&locator, module.key, &module.path)
+                && pinned
+                    .summary(id)
+                    .is_some_and(|summary| summary.key == recorded_key)
+        });
+        if is_module && !is_recorded {
             continue;
         }
         let claims: Vec<_> = module

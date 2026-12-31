@@ -355,6 +355,10 @@ pub(crate) fn table_walk_words(walk: &str, count: usize) -> String {
 /// whose own side is unpinned reads unknown — never the opposite
 /// layer's digest. Single-pin keys keep resolving through the exact
 /// side match, since a lone pin and its row agree on the side.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "a scanned library has the numbers that the program shows"
+)]
 fn pin_for_module<'a>(
     module: &ScannedModule,
     pinned: &'a PinnedObjects,

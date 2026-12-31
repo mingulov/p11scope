@@ -221,6 +221,10 @@ impl Engine {
 /// matching pinned object (in `objects` order) as a custody candidate.
 /// Executable ranges are included: getter tables can sit in an RX
 /// segment, and the prefault bytes are discarded unread.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a file is found by what a program has mapped"
+)]
 pub(crate) fn prefault_getter_ranges(
     maps: &[MapEntry],
     objects: &[PinnedObjectId],

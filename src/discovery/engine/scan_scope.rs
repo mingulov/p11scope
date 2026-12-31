@@ -174,6 +174,10 @@ pub(crate) fn retarget_to_pins(
     // file. `plan::provenance_of` then says which provenance record the plan will read
     // that object's identity from — the same relation, so the record rewritten here is
     // always the record read there.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a manifest names a file by its numbers"
+    )]
     let updates: Vec<(usize, ObjectKey)> = m
         .objects
         .iter()

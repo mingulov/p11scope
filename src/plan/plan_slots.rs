@@ -339,15 +339,8 @@ impl AttachPlan {
             .collect();
         for id in objects {
             if let Some(summary) = pinned.summary(id) {
-                self.object_identities.insert(
-                    id,
-                    TargetObject {
-                        dev: (summary.key.device.major, summary.key.device.minor),
-                        ino: summary.key.inode,
-                        sha256: (!summary.sha256.is_empty()).then(|| summary.sha256.to_string()),
-                        identity: summary.identity(),
-                    },
-                );
+                self.object_identities
+                    .insert(id, super::plan_state::target_object_from_summary(&summary));
             }
         }
     }

@@ -414,6 +414,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     });
                 }
             }
+            #[expect(clippy::disallowed_methods, reason = "the numbers are for the output")]
             let summary = object.and_then(|id| {
                 let pin = prearm.pins.summary(id)?;
                 Some((prearm.pins.reported_key(id)?, pin.sha256.to_string()))
@@ -572,6 +573,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// attach set's own vocabulary: same subject, same sentence. The facade
     /// refuses to (re-)extend a changed object through its per-entry
     /// unchanged checks, so the sentence holds here too.
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     pub(super) fn changed_prearm_gap_reason(
         pins: &crate::discovery::identity::PinnedObjects,
         id: crate::discovery::identity::PinnedObjectId,

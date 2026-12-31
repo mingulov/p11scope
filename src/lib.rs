@@ -2,7 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! p11scope — non-interposing PKCS#11 observer (eBPF uprobes).
 
-#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_macros))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::disallowed_fields,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
 
 /// Crate-wide, non-panicking `eprintln!`/`eprint!` (HIGH-4). The Rust
 /// runtime ignores SIGPIPE, so std's macros panic on EPIPE, and stderr is

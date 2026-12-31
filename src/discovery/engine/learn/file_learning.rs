@@ -116,6 +116,10 @@ impl Engine {
         if self.learn.learned_notes.is_empty() {
             return;
         }
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a loader note has the key that the file had then"
+        )]
         let planned: BTreeSet<ObjectKey> = self
             .publish
             .plan()
@@ -192,13 +196,16 @@ impl Engine {
             // A row already carrying this file's note ends the matter
             // (its note came from this same map); this also covers a
             // stale rendering the id-based fold below would miss.
-            if of_two
-                || self.publish.discovery().modules.iter().any(|module| {
-                    module.dev == (key.device.major, key.device.minor)
-                        && module.ino == key.inode
-                        && module.first_loaded_by.is_some()
-                })
-            {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "a loader note has the key that the file had then"
+            )]
+            let has_its_note = self.publish.discovery().modules.iter().any(|module| {
+                module.dev == (key.device.major, key.device.minor)
+                    && module.ino == key.inode
+                    && module.first_loaded_by.is_some()
+            });
+            if of_two || has_its_note {
                 continue;
             }
             // Fallback: identity-owner representation without
@@ -234,6 +241,7 @@ impl Engine {
             let id = plan::ModuleId(next_id);
             next_id = next_id.saturating_add(1);
             let row = render::DiscoveredModule {
+                identity: None,
                 early_use: if self.publish.was_used_early(*key) {
                     crate::render::EarlyUse::BeforeHooks
                 } else {

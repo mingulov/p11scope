@@ -6,6 +6,9 @@ fn provider(id: u32, class: &'static str, path: &str) -> DiscoveredModule {
     module.admission_class = Some(class);
     module.dev = (8, 1);
     module.ino = u64::from(id) * 10 + 1;
+    module.identity = Some(crate::discovery::identity::KernelFileIdentity::scripted(
+        8, 1, module.ino,
+    ));
     module.path = path.into();
     module
 }
@@ -238,7 +241,7 @@ fn an_unowned_row_counts_for_the_provider_of_its_file() {
         dev: (8, 1),
         ino: 81,
         identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 81),
-        sha256: None,
+        sha256: discovered_fixture().sha256,
     });
     assert_total_is_the_sum(&[provider_row(7, 744, 0, 0), stray.clone()], &ev, true);
     assert_total_is_the_sum(&[provider_row(8, 744, 0, 0), stray], &ev, false);

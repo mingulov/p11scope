@@ -221,6 +221,7 @@ pub(super) fn initialization_out(
 /// sourcing in both renderers). `modules` is the current compact
 /// `evidence.discovery[]` snapshot, so stable `ModuleId`s are matched rather
 /// than treated as vector offsets.
+#[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
 pub(super) fn functions_out(
     reports: &[SlotReport],
     modules: &[DiscoveredModule],
@@ -280,6 +281,7 @@ pub(super) fn functions_out(
 /// `capture.modules[]`: the identity of every currently discovered module. A
 /// projection of `evidence.discovery[]` rather than a second list, so the two
 /// can never disagree about what this capture observed.
+#[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
 pub(super) fn capture_modules(ev: &Evidence) -> Vec<serde_json::Value> {
     ev.discovery
         .modules

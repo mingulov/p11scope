@@ -605,6 +605,7 @@ pub(crate) const PROBED_MAPS_UNPROVEN_NOTE: &str =
 
 /// What a pinned object is, for the `discovery[]` report.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::disallowed_fields, reason = "its own derives")]
 pub struct PinnedSummary<'a> {
     pub id: PinnedObjectId,
     pub(super) entry: &'a Entry,

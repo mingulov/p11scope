@@ -279,6 +279,7 @@ fn module(id: u32, object: u32) -> ModuleSummary {
 
 fn record(id: u32, sources: Vec<&'static str>) -> crate::render::DiscoveredModule {
     crate::render::DiscoveredModule {
+        identity: None,
         early_use: Default::default(),
         replaced: false,
         id: ModuleId(id),

@@ -360,9 +360,10 @@ fn metrics_short_lived_scope_row_names_itself_in_the_coverage_line() {
         "the named row is not a skipped function: {line}"
     );
 }
-fn discovered_fixture() -> DiscoveredModule {
+pub(crate) fn discovered_fixture() -> DiscoveredModule {
     let sha = "11".repeat(32);
     DiscoveredModule {
+ identity: None,
         early_use: Default::default(),
         replaced: false,
         id: ModuleId(0),

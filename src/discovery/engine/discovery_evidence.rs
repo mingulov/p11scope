@@ -86,6 +86,7 @@ pub(super) fn discovery_evidence(
             dropped_slot: false,
         }
     }
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let summary_of = |id, path: &str| {
         let pin = pinned.summary(id)?;
         Some(render::ObjectSummary {
@@ -114,6 +115,10 @@ pub(super) fn discovery_evidence(
     // resolution wins per object (BTreeMap order): two notes resolving
     // to one object both name it, and the row carries one loader note.
     let planned_ids: Vec<PinnedObjectId> = plan.modules.iter().map(|m| m.object).collect();
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a loader note has the key that the file had then"
+    )]
     let exact_keys: BTreeSet<ObjectKey> = plan
         .modules
         .iter()
@@ -210,6 +215,7 @@ pub(super) fn discovery_evidence(
                 is_copy.then_some(render::ModuleLayer::ChangedCopy)
             };
             Some(render::DiscoveredModule {
+                identity: pinned.identity(m.object),
                 early_use: Default::default(),
                 replaced: false,
                 id: m.id,
@@ -248,6 +254,7 @@ pub(super) fn discovery_evidence(
             })
         })
         .collect();
+    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
     let manifest_object_fallbacks = counters
         .manifest_fallbacks
         .iter()

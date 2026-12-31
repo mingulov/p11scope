@@ -57,6 +57,10 @@ impl Engine {
             .collect();
         let mut again = BTreeSet::new();
         for id in &changed {
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "the file is looked up by what a program has mapped"
+            )]
             let Some(key) = candidate.pinned.summary(*id).map(|file| file.key) else {
                 continue;
             };

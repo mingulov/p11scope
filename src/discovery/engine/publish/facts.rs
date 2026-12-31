@@ -66,7 +66,11 @@ impl PublishState {
         // The capture facts own no `--module` inputs, so the unmatched
         // narrowing disclosure is made here, against the projected modules,
         // rather than inside `discovery()`.
-        self.discovery.unmatched_modules = crate::discovery::named_files::unmatched(
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "an operator names a file by its path, and a hard link by its inode"
+        )]
+        let unmatched = crate::discovery::named_files::unmatched(
             inputs.sightings,
             inputs.module_hints,
             (self.discovery.modules.iter()).map(|module| {
@@ -76,6 +80,7 @@ impl PublishState {
                 )
             }),
         );
+        self.discovery.unmatched_modules = unmatched;
         // Nothing is scanned under `--module-only`, so nothing is known there.
         self.discovery.unused_module_notes = if inputs.module_only {
             Vec::new()

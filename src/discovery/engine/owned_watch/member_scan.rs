@@ -132,6 +132,7 @@ impl Engine {
                 }
                 if !filed {
                     filed = true;
+                    #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
                     for pin in pins.pinned() {
                         eprintln!(
                             "p11scope: watch scan filed pin: key={}:{}:{} path={}",

@@ -18,6 +18,7 @@ path = "src/lib.rs"
 # The runtime-owner bans (clippy.toml) are denied by the shipped crate roots
 # only; tests, examples and build.rs may call these directly.
 [lints.clippy]
+disallowed_fields = "allow"
 disallowed_macros = "allow"
 disallowed_methods = "allow"
 

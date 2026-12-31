@@ -2,6 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/plan.rs
 
+#![expect(
+    clippy::disallowed_fields,
+    reason = "what serde derives here reads the fields that others may only show"
+)]
+
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

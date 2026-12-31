@@ -294,6 +294,10 @@ pub(in crate::inspect_system) fn prepare_count_manifests(
                     .iter()
                     .find(|object| object.path == manifest.module_path)
                     .and_then(|object| capture_manifest_object_key(&manifest, object.id));
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "a manifest names a file by the numbers that it had when it was written"
+                )]
                 let still_there = made_from.is_some_and(|(key, _)| {
                     let device = key.device;
                     let pins = &pinning.pins;

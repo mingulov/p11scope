@@ -574,6 +574,7 @@ pub(super) fn reclaim_target_from_slot<'a>(
     }
 }
 
+#[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
 pub(super) fn target_object_from_summary(
     summary: &crate::discovery::identity::PinnedSummary<'_>,
 ) -> TargetObject {

@@ -46,6 +46,10 @@ impl Engine {
             .collect();
         // Both pin domains count: the held fd's key and the kernel's own
         // maps rendering of it (they differ on Btrfs and old overlays).
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a file is found by what a program has mapped"
+        )]
         sites.retain(|(id, _, _)| {
             mapped.iter().any(|key| {
                 self.publish.pinned().object_matches_key(

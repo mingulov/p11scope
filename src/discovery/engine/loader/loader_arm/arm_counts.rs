@@ -50,6 +50,10 @@ impl Engine {
             else {
                 continue;
             };
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "a file is found by what a program has mapped"
+            )]
             let pin_key = self
                 .publish
                 .pinned()

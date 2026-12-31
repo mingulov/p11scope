@@ -591,6 +591,10 @@ fn step_budget() -> CaptureWorkBudget {
 
 /// The places at which a pinned library exports a function, each under the
 /// standard name: empty when the file cannot be read.
+#[expect(
+    clippy::disallowed_fields,
+    reason = "what was read from a file is kept by its numbers and times"
+)]
 pub(crate) fn exported_places(pins: &PinnedObjects, id: PinnedObjectId) -> BTreeSet<(String, u64)> {
     let (Some(file), Some(summary)) = (pins.file_for(id), pins.summary(id)) else {
         return BTreeSet::new();

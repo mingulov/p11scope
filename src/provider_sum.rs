@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use crate::metrics::SlotReport;
-use crate::plan::ModuleId;
+use crate::plan::{ModuleId, TargetObject};
 use crate::render::DiscoveredModule;
 
 /// Stands with a total of calls or entries over more than one provider.
@@ -114,11 +114,15 @@ pub(crate) fn passed_on_sentence(
 pub(crate) fn row_provider(row: &SlotReport, modules: &[DiscoveredModule]) -> Option<ModuleId> {
     row.module.or_else(|| {
         let target = row.target_object.as_ref()?;
-        modules
-            .iter()
-            .find(|module| module.dev == target.dev && module.ino == target.ino)
-            .map(|module| module.id)
+        module_of_file(target, modules)
     })
+}
+
+fn module_of_file(target: &TargetObject, modules: &[DiscoveredModule]) -> Option<ModuleId> {
+    modules
+        .iter()
+        .find(|module| module.identity == Some(target.identity) && module.sha256 == target.sha256)
+        .map(|module| module.id)
 }
 
 #[cfg(test)]
@@ -139,5 +143,38 @@ mod tests {
         sum.add(Some(ModuleId(2)), 0, 0, 1);
         assert_eq!(sum.calls_sentence(), Some(PASSED_ON_CALLS));
         assert_eq!(sum.operations_sentence(), Some(PASSED_ON_OPERATIONS));
+    }
+
+    /// A container wrote its copy of the library, and the copy has the numbers of
+    /// the original. A call that has no sole owner counts for the file it went
+    /// into, and for none when no row is about that file.
+    #[test]
+    fn a_copy_with_the_same_numbers_is_another_provider() {
+        use crate::discovery::identity::KernelFileIdentity;
+        let identity = KernelFileIdentity::scripted(0, 102, 7);
+        let file = |sha256: &str| TargetObject {
+            dev: (0, 102),
+            ino: 7,
+            sha256: Some(sha256.into()),
+            identity,
+        };
+        let row = |id, sha256: &str| {
+            let mut row = crate::render::tests::discovered_fixture();
+            row.id = ModuleId(id);
+            row.identity = Some(identity);
+            row.dev = (0, 102);
+            row.ino = 7;
+            row.sha256 = Some(sha256.into());
+            row
+        };
+        let modules = [row(1, "original"), row(2, "copy")];
+        let provider = |file: &TargetObject| module_of_file(file, &modules);
+        assert_eq!(provider(&file("original")), Some(ModuleId(1)));
+        assert_eq!(provider(&file("copy")), Some(ModuleId(2)));
+        assert_eq!(provider(&file("another")), None);
+        // The original goes on under the numbers of another container.
+        let mut moved = file("original");
+        moved.dev = (0, 104);
+        assert_eq!(provider(&moved), Some(ModuleId(1)));
     }
 }

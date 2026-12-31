@@ -433,6 +433,7 @@ impl PinnedObjects {
     /// real maps rendering: false for pins no scan mapped (a held fd with
     /// nowhere to attach yet). Not an identity — only whether a rendering
     /// exists — so callers learn a bool, never numbers.
+    #[expect(clippy::disallowed_methods, reason = "it asks whether there is one")]
     pub(crate) fn was_reported(&self, id: PinnedObjectId) -> bool {
         self.reported_key(id)
             .is_some_and(|key| key.device.major != 0 || key.device.minor != 0 || key.inode != 0)

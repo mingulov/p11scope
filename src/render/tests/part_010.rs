@@ -8,14 +8,17 @@ fn ownership_gap_lines_count_every_unowned_row() {
     layer.admission_class = Some("closure_array");
     layer.dev = (8, 1);
     layer.ino = 71;
+    let identity = crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 71);
+    layer.identity = Some(identity);
+    let sha256 = layer.sha256.clone();
     layer.path = "/opt/libforward.so".into();
     let unowned = |name: &str, calls: u64| {
         let mut row = report(name, calls, 0, false);
         row.target_object = Some(crate::plan::TargetObject {
             dev: (8, 1),
             ino: 71,
-            identity: crate::discovery::identity::KernelFileIdentity::scripted(8, 1, 71),
-            sha256: None,
+            identity,
+            sha256: sha256.clone(),
         });
         row
     };

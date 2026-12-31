@@ -2,6 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov
 //! split-from: src/render.rs
 
+#![expect(
+    clippy::disallowed_fields,
+    reason = "what serde derives here reads the fields that others may only show"
+)]
+
 use super::*;
 
 mod exit_rescan;
@@ -792,6 +797,10 @@ pub struct DiscoveredModule {
     /// Renderer metadata like `id`.
     #[serde(skip)]
     pub replaced: bool,
+    /// Tells whether a hooked file is this one, together with the digest; the
+    /// numbers below repeat and change. `None` when nothing pinned the module.
+    #[serde(skip)]
+    pub identity: Option<crate::discovery::identity::KernelFileIdentity>,
     pub dev: (u64, u64),
     pub ino: u64,
     /// `None` when nothing pinned the module object itself.

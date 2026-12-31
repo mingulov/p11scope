@@ -20,6 +20,10 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a file is found by what a program has mapped"
+        )]
         let (binding_view, hook_name, binding_object, binding_owner) = self
             .selection
             .selection_bindings
@@ -533,6 +537,10 @@ impl Engine {
                     .pinned()
                     .owned_timing_key(binding.object)
                     .ok_or(())?;
+                #[expect(
+                    clippy::disallowed_fields,
+                    reason = "a file is found by what a program has mapped"
+                )]
                 let provider_key = self
                     .publish
                     .pinned()
@@ -696,6 +704,10 @@ impl Engine {
                     {
                         return Err(());
                     }
+                    #[expect(
+                        clippy::disallowed_fields,
+                        reason = "a file is found by what a program has mapped"
+                    )]
                     let provider = self.publish.pinned().summary(binding.object).ok_or(())?.key;
                     let table_owned = ObjectKey::of(&mapping) == provider
                         && table.entries.iter().all(|entry| entry.object == provider);

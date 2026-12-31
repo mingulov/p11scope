@@ -590,6 +590,7 @@ pub(super) fn assemble(
         }
         mappings.sort();
         mappings.dedup();
+        #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
         objects.push(CatalogObject {
             path: pin.path.to_string(),
             key: pin.key,

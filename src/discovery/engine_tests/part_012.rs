@@ -308,6 +308,7 @@ fn history_memory_lens_moves_with_recorded_sets() {
     history.modules.insert(
         crate::plan::ModuleId(0),
         crate::render::DiscoveredModule {
+ identity: None,
             early_use: Default::default(),
             replaced: false,
             id: crate::plan::ModuleId(0),

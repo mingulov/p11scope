@@ -505,6 +505,7 @@ fn row_is_session_use(report: &SlotReport) -> bool {
 }
 
 /// A path that several files have is told apart by the file's numbers.
+#[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
 fn path_with_file_id(module: &DiscoveredModule) -> String {
     format!(
         "{} [dev {}:{} ino {}]",

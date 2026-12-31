@@ -55,6 +55,7 @@ pub(in crate::render) fn profile_mechanisms_out(
                      partial decode",
                 )
             };
+            #[expect(clippy::disallowed_fields, reason = "the numbers are for the output")]
             let by_module: Vec<ByModuleOut> = m
                 .by_module
                 .iter()

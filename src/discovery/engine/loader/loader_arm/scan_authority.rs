@@ -68,6 +68,10 @@ impl Engine {
         // A loader pin the set no longer holds fails per-process: pins
         // legitimately prune and retire between arm and proof, so absence
         // proves no mismatch and names no observer bug.
+        #[expect(
+            clippy::disallowed_fields,
+            reason = "a file is found by what a program has mapped"
+        )]
         let (Some(pin_key), Some(loader_file)) = (
             self.publish
                 .pinned()

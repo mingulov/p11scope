@@ -22,6 +22,7 @@ fn ki46_native_wire_shape_reaches_the_committed_signature() {
     use p11scope::render::{DiscoveredModule, PrearmWatch, PrearmWatchEnd, PrearmWatchState};
 
     let module = DiscoveredModule {
+        identity: None,
         id: ModuleId(0),
         admission_class: None,
         early_use: Default::default(),

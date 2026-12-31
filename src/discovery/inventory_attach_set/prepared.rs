@@ -58,6 +58,10 @@ impl PreparedProviderFacts {
         }
     }
     /// Whether the preparation saw this very file of this very aggregate.
+    #[expect(
+        clippy::disallowed_fields,
+        reason = "a file is found by what a program has mapped"
+    )]
     fn contains_exact(&self, pins: &PinnedObjects, input: PinnedObjectId) -> bool {
         let Some(prepared) = self.inputs.get(&input) else {
             return false;
@@ -146,6 +150,10 @@ impl InventoryAttachSet {
             #[cfg(test)]
             provider_read_test::retention_returned();
             // One file that cannot be kept does not end the pass for the others.
+            #[expect(
+                clippy::disallowed_fields,
+                reason = "a file is found by what a program has mapped"
+            )]
             let target = match target {
                 Ok(target) => Ok(target),
                 Err(reason) => match pins.file_for(summary.id) {

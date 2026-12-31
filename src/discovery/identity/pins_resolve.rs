@@ -102,6 +102,10 @@ impl PinnedObjects {
     /// ([`is_same_file`](Self::is_same_file), the authority)
     /// takes the note. Mirrors
     /// [`refile_split_prearm_alias`](Self::refile_split_prearm_alias).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a file is found by what a program has mapped; the owner compares it after that"
+    )]
     pub(super) fn split_proof_target(
         &self,
         owner: PinnedObjectId,

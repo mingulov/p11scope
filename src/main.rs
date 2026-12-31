@@ -6,7 +6,14 @@
 //! `profile`, `trace`, and `run` share exactly one profile loop and one trace
 //! loop, and so integration tests can exercise them directly.
 
-#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_macros))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::disallowed_fields,
+        clippy::disallowed_methods,
+        clippy::disallowed_macros
+    )
+)]
 
 use std::io::Write as _;
 

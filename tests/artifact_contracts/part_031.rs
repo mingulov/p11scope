@@ -27,6 +27,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         sources: vec!["scan"],
     };
     let module = DiscoveredModule {
+        identity: None,
         id: ModuleId(0),
         admission_class: None,
         early_use: Default::default(),

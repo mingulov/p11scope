@@ -629,13 +629,10 @@ sys.stdout.write((api / name).read_text())
         self.assertTrue(WORKFLOW.is_file(), "the package-only workflow is missing")
         document = workflow()
         snapshot = document["env"].get("UBUNTU_APT_SNAPSHOT")
-        # The pin is the helper lane's snapshot, single-sourced: the
-        # workflow env and every helper-lane assignment must agree, so a
-        # clang-18 rebuild "with network" resolves the same archive day.
-        helper = (ROOT / "scripts/verify-discover-containers.sh").read_text()
-        pinned = set(re.findall(r"UBUNTU_APT_SNAPSHOT=([0-9]{8}T[0-9]{6}Z)", helper))
-        self.assertTrue(pinned, "the helper lane must pin its snapshot")
-        self.assertEqual(pinned, {snapshot})
+        # The workflow env pins the snapshot alone, so a clang-18
+        # rebuild "with network" resolves the same archive day.
+        self.assertIsNotNone(snapshot, "the workflow must pin its snapshot")
+        self.assertRegex(snapshot, r"^[0-9]{8}T[0-9]{6}Z$")
         # Only the byte-relevant compiler installs from the snapshot: it
         # lands fresh with no preinstalled dependents, so its snapshot
         # closure resolves. The byte-irrelevant set stays floating: a
@@ -819,7 +816,7 @@ else:
         self.prepare_package_children()
         stages = (
             ("builder", "P11SCOPE_RELEASE_STEP_TIMEOUT_BUILD",
-             "build:discover"),
+             "build:static-build"),
             ("source", "P11SCOPE_RELEASE_STEP_TIMEOUT_EXPORT",
              "export-source"),
             ("notices", "P11SCOPE_RELEASE_STEP_TIMEOUT_NOTICES",
@@ -829,7 +826,7 @@ else:
         )
         for short, knob, token in stages:
             with self.subTest(stage=short):
-                record = "build:discover\n" if short == "builder" else None
+                record = "build:static-build\n" if short == "builder" else None
                 result, public = self.assemble(
                     "full", timeouts={knob: "1"},
                     sleep=f"{short}:5", fail_record=record,
@@ -912,8 +909,7 @@ else:
                 "build:privacy-gate",
                 "build:attach-e2e",
                 "build:static-build",
-                "build:discover",
-                "build:helper-smoke",
+                "build:script-smoke",
                 "build:static-smoke",
                 "build:hostile-smoke",
                 "build:dist",
@@ -940,11 +936,11 @@ else:
             "",
             "not a stage\n",
             "build:disc\n",
-            "build:discover\nevil\n",
-            "build:discover",
-            "build:discover\n\n",
+            "build:static-build\nevil\n",
+            "build:static-build",
+            "build:static-build\n\n",
             "build:unknown\n",
-            "  build:discover  \n",
+            "  build:static-build  \n",
             "BUILD:DISCOVER\n",
         )
         for index, record in enumerate(twins):
@@ -1014,14 +1010,14 @@ else:
             "set -eu\n" + step[start:end]
             + 'build_stage_token "$1"\n')
         cases = (
-            ("record", "build:discover\n", "build:discover"),
+            ("record", "build:static-build\n", "build:static-build"),
             ("missing", None, "build:unknown"),
             ("empty", "", "build:unknown"),
             ("garbage", "EVIL\n", "build:unknown"),
             ("partial", "build:disc\n", "build:unknown"),
-            ("multiline", "build:discover\nevil\n", "build:unknown"),
-            ("bare", "build:discover", "build:unknown"),
-            ("doublenl", "build:discover\n\n", "build:unknown"),
+            ("multiline", "build:static-build\nevil\n", "build:unknown"),
+            ("bare", "build:static-build", "build:unknown"),
+            ("doublenl", "build:static-build\n\n", "build:unknown"),
         )
         for name, body, want in cases:
             with self.subTest(name=name):
@@ -1037,7 +1033,7 @@ else:
         abuse = self.base / "reader-abuse"
         (abuse / "receipt").mkdir(parents=True)
         genuine = abuse / "receipt" / "genuine"
-        genuine.write_text("build:discover\n")
+        genuine.write_text("build:static-build\n")
         (abuse / "receipt" / "stage").symlink_to(genuine)
         result = subprocess.run(
             ["sh", str(harness), str(abuse)],
@@ -1054,7 +1050,7 @@ else:
         locked = self.base / "reader-locked"
         (locked / "receipt").mkdir(parents=True)
         stage = locked / "receipt" / "stage"
-        stage.write_text("build:discover\n")
+        stage.write_text("build:static-build\n")
         stage.chmod(0o000)
         try:
             result = subprocess.run(
@@ -1086,9 +1082,9 @@ else:
         self.assertEqual(result.stdout, "build:privacy-gate")
 
     def test_stage_transitions_pair_tokens_with_headers(self):
-        # The writer's 10 call sites in file order (init and finalize
+        # The writer's 9 call sites in file order (init and finalize
         # live in the driver before the body function): headerless
-        # preflight, headerless finalize, then the 8 body transitions
+        # preflight, headerless finalize, then the 7 body transitions
         # with their human headers. Any dropped, added, moved or
         # re-tokened transition breaks this table.
         body = (ROOT / "scripts/build-release.sh").read_text()
@@ -1102,10 +1098,8 @@ else:
              "=== p11scope: dynamic-build attach correctness ==="),
             ("build:static-build",
              "=== p11scope: isolated safe-only official static build ==="),
-            ("build:discover",
-             "=== p11scope-discover: dynamic glibc + dynamic musl builds ==="),
-            ("build:helper-smoke",
-             "=== packaged discovery helper smoke ==="),
+            ("build:script-smoke",
+             "=== packaged manifest script smoke ==="),
             ("build:static-smoke",
              "=== p11scope: smoke run of the packaged STATIC artifact itself ==="),
             ("build:hostile-smoke",
@@ -1155,11 +1149,11 @@ else:
         root.mkdir()
         result = subprocess.run(
             ["sh", str(harness), str(root),
-             "build:discover", "=== human header ==="],
+             "build:static-build", "=== human header ==="],
             text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((root / "stage").read_bytes(),
-                         b"build:discover\n")
+                         b"build:static-build\n")
         self.assertEqual(result.stdout, "=== human header ===\n")
         result = subprocess.run(
             ["sh", str(harness), str(root), "build:finalize"],
@@ -1171,7 +1165,7 @@ else:
         missing = self.base / "helper-missing"
         result = subprocess.run(
             ["sh", str(harness), str(missing),
-             "build:discover", "=== human header ==="],
+             "build:static-build", "=== human header ==="],
             text=True, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "REFUSED:1\n")
@@ -1189,7 +1183,7 @@ else:
         root.mkdir()
         (root / "stdout.log").write_text(
             "=== release privacy gate ===\n"
-            "=== p11scope-discover: dynamic glibc + dynamic musl builds ===\n")
+            "=== p11scope: isolated safe-only official static build ===\n")
         (root / "stderr.log").write_text("docker: error pulling image\n")
         env = {**self.env, "RECEIPT_ROOT": str(root)}
         result = subprocess.run(["sh", str(harness)], env=env, text=True,
@@ -1197,7 +1191,7 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("dump_rc=0", result.stdout)
         self.assertIn("furthest stage and log tails follow", result.stderr)
-        self.assertIn("furthest stage: === p11scope-discover: dynamic glibc + dynamic musl builds ===",
+        self.assertIn("furthest stage: === p11scope: isolated safe-only official static build ===",
                       result.stderr)
         self.assertIn("--- tail: stderr.log ---", result.stderr)
         self.assertIn("docker: error pulling image", result.stderr)
@@ -1335,7 +1329,7 @@ else:
                        "check-count-multiset.py", "softhsm2-util --init-token",
                        "set -- p11scope_*.deb", "set -- p11scope-*.rpm",
                        'test "$#" -eq 1',
-                       "p11scope-discover --version", "apt-get remove",
+                       "p11scope-manifest --help", "apt-get remove",
                        "fedora:44", "dnf install", "dnf remove"):
             self.assertIn(marker, bodies, f"install test must {marker}")
 
@@ -1404,10 +1398,10 @@ else:
         fixture.mkdir()
         observer = "p11scope-0.7.0-x86_64-linux-musl.tar.gz"
         (fixture / observer).write_text("observer")
-        (fixture / "p11scope-discover-0.7.0-x86_64-linux-musl.tar.gz").write_text("discover")
-        # The first selection runs before extraction, when both musl tarballs
-        # the packager emits are present; it must yield exactly the observer
-        # one, or the `test "$#" -eq 1` gate fails the job on every run.
+        # The first selection runs before extraction, when the one musl
+        # tarball the packager emits is present; it must yield exactly the
+        # observer one, or the `test "$#" -eq 1` gate fails the job on every
+        # run.
         selected = sorted(path.name for path in fixture.glob(patterns[0]))
         self.assertEqual(selected, [observer])
 

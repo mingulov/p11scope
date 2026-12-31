@@ -29,7 +29,7 @@ PREPARED = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
 # must cover every non-stdlib import of the staged contract, checked by
 # test_staged_scripts_cover_the_contract_import_closure.
 STAGED_REPO_SCRIPTS = ("product-build.sh", "cargo.sh", "lib.sh", "own-dir.sh", "cleanup-traps.sh",
-                       "release-matrix-contract.py", "runner_inputs.py")
+                       "release-matrix-contract.py", "runner_inputs.py", "p11scope-manifest.py")
 STAGED_CONTRACT_CLOSURE = ("scripts/ci/result_row.py", "scripts/lib/splitsources.py")
 # The one shared fake-sudo decision, rendered as shell for the
 # acquisition shim below: this flow issues hundreds of sudo calls
@@ -226,7 +226,11 @@ class DualBuildCallerTests(unittest.TestCase):
         self.events = self.base / "events.jsonl"
         self.config = self.base / "config.json"
         self.module = self.base / "module.so"
-        self.module.write_bytes(b"fixture")
+        tiny = self.base / "tiny-provider.c"
+        tiny.write_text("void *C_GetFunctionList(void) { return 0; }\n"
+                        "void *C_GetInterfaceList(void) { return 0; }\n")
+        subprocess.run([shutil.which("gcc"), "-shared", "-fPIC", "-o", str(self.module), str(tiny)],
+                       check=True, capture_output=True, timeout=60)
         self.work = self.base / "private work"
         self.environment = os.environ.copy()
         for name in (*PREPARED, "P11SCOPE_PRODUCT_BUILD_MODE"):
@@ -293,9 +297,11 @@ class DualBuildCallerTests(unittest.TestCase):
         if prepared:
             environment["P11SCOPE_PRODUCT_BUILD_MODE"] = "prepared"
             environment.update({name: str(value) for name, value in zip(PREPARED, self.selected)})
+        # The full prebuilt lane runs fourteen cells with real workload
+        # processes; it needs well over ten seconds even faked.
         return subprocess.run(["sh", str(self.repo / "scripts" / child.name), *arguments], cwd=self.base,
                               env=environment, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=10)
+                              stderr=subprocess.PIPE, timeout=120)
 
     def expected(self, child, bits, prepared, diagnose=False, capture_mode="full"):
         prefix = ["build", "--locked", "--offline"] if prepared else [f"+{RELEASE_RUST}", "build", "--locked"]
@@ -317,10 +323,6 @@ class DualBuildCallerTests(unittest.TestCase):
             prefix + ["--release", "--workspace", "--features", diagnostic,
                       "--target-dir", str(self.work / "feature-build")],
         ]
-        if bits == 32:
-            rows.append(prefix + ["--release", "-p", "p11scope-discover", "--target",
-                                   "i686-unknown-linux-gnu", "--target-dir",
-                                   str(self.work / "helper-build")])
         return rows
 
     def assert_builds(self, child, bits, prepared, diagnose=False, capture_mode=None):
@@ -415,7 +417,7 @@ class DualBuildCallerTests(unittest.TestCase):
         inputs.mkdir(exist_ok=True)
         target = (1, 3) if bits == 32 else (2, 62)
         specifications = {
-            "p11scope": (2, 62), "p11scope-discover": target,
+            "p11scope": (2, 62),
             "canary_workload": target, "matrix-provider.so": target,
             "privacy-provider.so": target, "dump-task-storage": (2, 62),
             "dump-task-storage.bpf.o": (2, 247), "default-ebpf": (2, 247),
@@ -430,6 +432,8 @@ class DualBuildCallerTests(unittest.TestCase):
             path = inputs / name
             path.write_bytes(header)
             path.chmod(0o600 if name.endswith((".so", ".bpf.o", "-ebpf")) else 0o700)
+        shutil.copy2(ROOT / "scripts/p11scope-manifest.py", inputs / "p11scope-manifest.py")
+        (inputs / "p11scope-manifest.py").chmod(0o600)
         return inputs
 
     def object_input_build_boundary(self):
@@ -463,13 +467,11 @@ def write(path, content):
 if kind == "cargo":
     target = pathlib.Path(args[args.index("--target-dir") + 1])
     if "--target" in args:
-        assert args[args.index("--target") + 1] == "i686-unknown-linux-gnu"
-        write(target / "i686-unknown-linux-gnu/release/p11scope-discover", elf(32, 3))
+        raise SystemExit(97)
     else:
         mode = b"p0" if "stub-object-attributes" in args else b"full"
         bpf = elf(64, 247, b"controlled detailed BPF " + mode)
         write(target / "release/p11scope", elf(64, 62, b"observer " + bpf))
-        write(target / "release/p11scope-discover", elf(64, 62))
         write(target / "release/build/p11scope/owned/out/p11scope-ebpf", bpf)
 elif kind in ("gcc", "cc", "clang-18"):
     output = pathlib.Path(args[args.index("-o") + 1])
@@ -496,8 +498,9 @@ else:
         self.object_input_build_boundary()
         objects_table = "build_support/kernel_objects.rs"
         objects_digest = hashlib.sha256((ROOT / objects_table).read_bytes()).hexdigest()
-        payloads = {"p11scope", "p11scope-discover", "canary_workload", "matrix-provider.so",
-                    "privacy-provider.so", "dump-task-storage", "dump-task-storage.bpf.o", "default-ebpf"}
+        payloads = {"p11scope", "canary_workload", "matrix-provider.so",
+                    "privacy-provider.so", "dump-task-storage", "dump-task-storage.bpf.o", "default-ebpf",
+                    "p11scope-manifest.py"}
         revision = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
         for mode in ("full", "p0"):
             for bits in (32, 64):
@@ -516,7 +519,7 @@ else:
                         self.assertEqual(facts["build_mode"], "prepared" if prepared else "ordinary")
                         self.assertEqual(set(facts["artifacts"]), payloads)
                         self.assertEqual([step["role"] for step in facts["builds"]],
-                            ["observer", *(["helper"] if bits == 32 else []), "reader", "workload",
+                            ["observer", "reader", "workload",
                              "matrix-provider", "privacy-provider"])
                         for name in payloads:
                             self.assertEqual(facts["artifacts"][name]["sha256"],
@@ -694,7 +697,9 @@ if "--object-pilot" in args:
         for bits in (32, 64):
             inputs = self.prebuilt_canary_inputs(bits, full=True)
             for name in sorted(path.name for path in inputs.iterdir()):
-                for fault in ("missing", "wrong-width"):
+                # The script is not an ELF: only its absence refuses.
+                faults = ("missing",) if name == "p11scope-manifest.py" else ("missing", "wrong-width")
+                for fault in faults:
                     with self.subTest(bits=bits, name=name, fault=fault):
                         self.prebuilt_canary_inputs(bits, full=True)
                         path = inputs / name
@@ -714,7 +719,7 @@ if "--object-pilot" in args:
                 inputs = self.prebuilt_canary_inputs()
                 self.environment.pop("P11SCOPE_PRODUCT_BUILD_MODE", None)
                 self.environment["P11SCOPE_RECEIPT_WORK"] = str(self.work)
-                target = inputs / "p11scope-discover"
+                target = inputs / "canary_workload"
                 if case == "missing":
                     target.unlink()
                 elif case == "short":
@@ -756,8 +761,6 @@ if "--object-pilot" in args:
                   for name, flags in (("matrix-provider.so", []), ("privacy-provider.so", ["-DPRIVACY_BLOCKS=1"]))],
             ):
                 subprocess.run(argv, check=True, capture_output=True, timeout=20)
-            subprocess.run([compiler, f"-m{bits}", "-x", "c", "-", "-o", str(inputs / "p11scope-discover")],
-                           input=b"int main(void) { return 0; }\n", check=True, capture_output=True, timeout=20)
             for name in ("p11scope", "p11scope-diagnostic", "dump-task-storage", "task-storage-canary"):
                 shutil.copyfile("/bin/true", inputs / name)
                 (inputs / name).chmod(0o700)
@@ -800,7 +803,7 @@ if "--object-pilot" in args:
     def test_canary_product_builds_precede_task_storage_helper(self):
         self.object_input_build_boundary()
         self.config.write_text(json.dumps(json.loads(self.config.read_text()) | {"fail_kind": "clang-18"}))
-        for bits, expected_builds in ((32, 3), (64, 2)):
+        for bits, expected_builds in ((32, 2), (64, 2)):
             for prepared in (False, True):
                 with self.subTest(bits=bits, prepared=prepared):
                     result = self.run_child(CHILDREN[1], bits, prepared)
@@ -963,7 +966,11 @@ if "--object-pilot" in args:
                 [([name], calls) for name, calls in counts.items()])
             documents.append(document)
         self.module = self.base / "libsofthsm2.so"
-        self.module.write_bytes(b"fixture mapping")
+        tiny = self.base / "tiny-provider.c"
+        tiny.write_text("void *C_GetFunctionList(void) { return 0; }\n"
+                        "void *C_GetInterfaceList(void) { return 0; }\n")
+        subprocess.run([shutil.which("gcc"), "-shared", "-fPIC", "-o", str(self.module), str(tiny)],
+                       check=True, capture_output=True, timeout=60)
         self.environment["P11SCOPE_PKCS11_MODULE"] = str(self.module)
         self.config.write_text(json.dumps({"events": str(self.events),
                                            "documents": documents, "log_lines": log_lines,
@@ -983,7 +990,7 @@ with Path(config["events"]).open("a") as stream:
 if kind == "cargo":
     release = Path(sys.argv[sys.argv.index("--target-dir") + 1]) / "release"
     release.mkdir(parents=True)
-    for name in ("p11scope", "p11scope-discover"):
+    for name in ("p11scope",):
         shutil.copy2(Path(sys.argv[0]).resolve(), release / name)
 elif kind == "gcc":
     shutil.copy2(Path(sys.argv[0]).resolve(), sys.argv[sys.argv.index("-o") + 1])
@@ -1042,8 +1049,6 @@ elif kind == "p11scope":
         for line in config["log_lines"]:
             print(line)
     raise SystemExit(config["profiler_status"])
-elif kind == "p11scope-discover":
-    Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}")
 elif kind == "sudo":
     arguments = sys.argv[1:]
     while arguments and arguments[0].startswith("-"):
@@ -1083,7 +1088,6 @@ raise SystemExit({checker_status})
         self.assertNotIn("manifest corroborated against the scan", result.stdout)
         self.assertNotIn("ALL OK", result.stdout)
         self.assertEqual(sum(row["kind"] == "p11scope" for row in self.rows()), 1)
-        self.assertFalse(any(row["kind"] == "p11scope-discover" for row in self.rows()))
 
     def test_attach_real_checker_failure_exposes_only_opted_in_attribution(self):
         attribution = 'p11scope: skip-attribution: [0] site.rs:7 x2 :: subject="internal" reason="racing exit"'
@@ -1179,7 +1183,6 @@ raise SystemExit({checker_status})
                 self.assertNotIn("ALL OK", result.stdout)
                 self.assertEqual(sum(row["kind"] == "p11scope" for row in self.rows()), 1)
                 self.assertEqual(sum(row["kind"] == "workload-released" for row in self.rows()), 1)
-                self.assertFalse(any(row["kind"] == "p11scope-discover" for row in self.rows()))
 
     def test_attach_self_test_returns_before_build_or_resources(self):
         self.configure([83])

@@ -186,8 +186,9 @@ SOURCE_FILES = _DECLARED["staged_sources"]()
 CANARY_SOURCE_FILES = _DECLARED["CANARY_SOURCE_FILES"]
 CANARY_RUNTIME_SOURCES = _DECLARED["CANARY_RUNTIME_SOURCES"]
 CANARY_PRODUCER_SOURCES = _DECLARED["CANARY_PRODUCER_SOURCES"]
-CANARY_PAYLOADS = ("p11scope", "p11scope-discover", "canary_workload", "matrix-provider.so",
-    "privacy-provider.so", "dump-task-storage", "dump-task-storage.bpf.o", "default-ebpf")
+CANARY_PAYLOADS = ("p11scope", "canary_workload", "matrix-provider.so",
+    "privacy-provider.so", "dump-task-storage", "dump-task-storage.bpf.o", "default-ebpf",
+    "p11scope-manifest.py")
 CANARY_BUILD_ENV = ("P11SCOPE_SMALL_RING", "P11SCOPE_SMALL_STATE_MAPS", "P11SCOPE_SMALL_DISCOVERY_RING",
     "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
 CANARY_PREPARED_TOOLS = ("P11SCOPE_PREPARED_STABLE_CARGO", "P11SCOPE_PREPARED_STABLE_RUSTC",
@@ -639,7 +640,7 @@ def validate_canary_payloads(selected, bits, full=False, work=None, temporary=No
     elif temporary:
         require(not Path(temporary).resolve().is_relative_to(inputs), "canary temporary directory is inside inputs")
     target = (1, 3) if bits == 32 else (2, 62)
-    specifications = {"p11scope": ((2, 62), True), "p11scope-discover": (target, True),
+    specifications = {"p11scope": ((2, 62), True),
         "canary_workload": (target, True), "matrix-provider.so": (target, False),
         "privacy-provider.so": (target, False), "dump-task-storage": ((2, 62), True),
         "dump-task-storage.bpf.o": ((2, 247), False), "default-ebpf": ((2, 247), False)}
@@ -655,6 +656,14 @@ def validate_canary_payloads(selected, bits, full=False, work=None, temporary=No
                     "wrong canary ELF ABI: " + name)
         finally:
             os.close(fd)
+    # The lane manifests its matrix providers with the script from the
+    # inputs; a prebuilt bundle without it refuses before any build.
+    fd = canary_fd(inputs / "p11scope-manifest.py", False, 1024 * 1024, input_uid)
+    try:
+        header = os.read(fd, 2)
+        require(header.startswith(b"#"), "canary manifest script is not a script")
+    finally:
+        os.close(fd)
     if embedded:
         observer = canary_fd(inputs / "p11scope", True, input_uid=input_uid)
         try:
@@ -683,9 +692,6 @@ def canary_commands(work, mode, bits, build_mode):
     commands = [("observer", ["p11scope_product_build", build_mode, "--release", "--workspace",
         *(["--features", "stub-object-attributes"] if mode == "p0" else []),
         "--target-dir", str(work / "default-build")])]
-    if bits == 32:
-        commands.append(("helper", ["p11scope_product_build", build_mode, "--release", "-p", "p11scope-discover",
-            "--target", "i686-unknown-linux-gnu", "--target-dir", str(work / "helper-build")]))
     commands.extend([
         ("reader", ["scripts/build-task-storage-reader.sh", str(work / "task-storage-reader")]),
         ("workload", ["gcc", f"-m{bits}", "-std=c11", "-O0", "-Wall", "-Wextra", "-o", str(work / "canary_workload"),
@@ -761,12 +767,12 @@ def _validate_canary_inputs(facts, bundle, candidate, input_uid, source):
             and builds == [{"role": role, "argv": argv, "cwd": str(root), "exit": 0} for role, argv in commands],
             "canary build commands/status do not match selected inputs")
     origins = {"p11scope": (observer, "observer"),
-        "p11scope-discover": (work / ("helper-build/i686-unknown-linux-gnu/release/p11scope-discover" if bits == 32 else "default-build/release/p11scope-discover"), "helper" if bits == 32 else "observer"),
         "canary_workload": (work / "canary_workload", "workload"),
         "matrix-provider.so": (work / "matrix-provider.so", "matrix-provider"),
         "privacy-provider.so": (work / "privacy-provider.so", "privacy-provider"),
         "dump-task-storage": (work / "task-storage-reader/dump-task-storage", "reader"),
-        "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader")}
+        "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader"),
+        "p11scope-manifest.py": (ROOT / "scripts/p11scope-manifest.py", "source")}
     obj = Path(artifacts["default-ebpf"]["source"])
     require(obj.parent.name == "out"
             and obj.parent.parent.parent == work / "default-build/release/build/p11scope" and obj.name == "p11scope-ebpf",
@@ -810,12 +816,12 @@ def export_canary_inputs(destination, work, mode, bits, build_mode, revision, tr
     builds = [decode(line) for line in (work / "canary-build.commands.jsonl").read_text().splitlines()]
     obj, = (work / "default-build/release/build").glob("p11scope/*/out/p11scope-ebpf")
     origins = {"p11scope": (work / "default-build/release/p11scope", "observer"),
-        "p11scope-discover": (work / ("helper-build/i686-unknown-linux-gnu/release/p11scope-discover" if bits == 32 else "default-build/release/p11scope-discover"), "helper" if bits == 32 else "observer"),
         "default-ebpf": (obj, "observer"), "canary_workload": (work / "canary_workload", "workload"),
         "matrix-provider.so": (work / "matrix-provider.so", "matrix-provider"),
         "privacy-provider.so": (work / "privacy-provider.so", "privacy-provider"),
         "dump-task-storage": (work / "task-storage-reader/dump-task-storage", "reader"),
-        "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader")}
+        "dump-task-storage.bpf.o": (work / "task-storage-reader/dump-task-storage.bpf.o", "reader"),
+        "p11scope-manifest.py": (ROOT / "scripts/p11scope-manifest.py", "source")}
     for name, (origin, _) in origins.items():
         fd = canary_fd(origin, maximum=64 * 1024 * 1024 if name.endswith((".bpf.o", "-ebpf")) else 512 * 1024 * 1024)
         os.close(fd)
@@ -1042,7 +1048,7 @@ def prepare(args):
     # helper is staged with the candidate binaries; a bin dir without it
     # refuses here instead of failing attested delivery inside the guest.
     sources.update({"artifacts/" + name: args.bin_dir / name for name in
-                    ("p11scope", "p11scope-lib", "p11scope-bpfmulti", "p11scope-discover")})
+                    ("p11scope", "p11scope-lib", "p11scope-bpfmulti")})
     for name in SOURCE_FILES:
         sources["artifacts/source/" + name] = ROOT / name
     canary_facts = {}
@@ -1310,7 +1316,6 @@ def _verify_inputs(stage, contract_path, candidate_validator, canary_validator):
     bindings = contract.get("bindings")
     required = {
         "artifacts/p11scope", "artifacts/p11scope-lib", "artifacts/p11scope-bpfmulti",
-        "artifacts/p11scope-discover",
         "inputs/ignored.txt", "inputs/curation.txt", "inputs/bpfmulti-list.txt",
         "inputs/candidate-build.json"}
     required.update("artifacts/source/" + name for name in SOURCE_FILES)

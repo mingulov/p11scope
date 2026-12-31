@@ -4,7 +4,7 @@
 """cargo tripwire for the canary observer-verbosity probe.
 
 Records the invocation, then materializes the build outputs the harness
-expects (observer/discover binaries plus the BPF object globs) as copies
+expects (observer binary plus the BPF object globs) as copies
 of prebuilt fixtures, so verify-canaries.sh reaches its lanes without a
 real build. Configuration arrives in P11SCOPE_CANARY_ARGV_CONFIG.
 """
@@ -27,12 +27,10 @@ if target is None:
     raise SystemExit("cargo stub: no --target-dir")
 
 elf = Path(config["elf"])
-discover = Path(config["discover"])
 release = target / "release"
 release.mkdir(parents=True, exist_ok=True)
 if target.name == "default-build":
     shutil.copy2(elf, release / "p11scope")
-    shutil.copy2(discover, release / "p11scope-discover")
     channel = release / "build/p11scope/fixture/out"
     channel.mkdir(parents=True, exist_ok=True)
     (channel / "p11scope-ebpf").write_bytes(b"")

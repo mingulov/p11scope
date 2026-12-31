@@ -61,10 +61,7 @@ class DownloadTests(unittest.TestCase):
         self.release = {"schema_version": 1, "version": VERSION, "head": HEAD,
                         "tree": TREE, "build_receipt_status": 0, "rust": RUST,
                         "bpf_rust": "nightly-2026-05-20", "p11scope_features": [],
-                        "artifacts": {"p11scope": digest(self.binary),
-                                      "p11scope-discover": "1" * 64,
-                                      "p11scope-discover-glibc": "2" * 64,
-                                      "p11scope-discover-musl": "3" * 64}}
+                        "artifacts": {"p11scope": digest(self.binary)}}
         repository = {"id": 10, "full_name": REPO}
         self.run = {"id": 12, "run_attempt": 1, "workflow_id": 71, "path": ".github/workflows/ci.yml",
                     "head_sha": HEAD, "event": "workflow_dispatch", "status": "completed",
@@ -148,8 +145,6 @@ sys.stdout.buffer.write((base / name).read_bytes())
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
         assets = {"RELEASE.json": release, f"{prefix}.tar.gz": archive.getvalue(),
-                  f"p11scope-discover-{VERSION}-x86_64-linux-gnu.tar.gz": b"glibc helper archive",
-                  f"p11scope-discover-{VERSION}-x86_64-linux-musl.tar.gz": b"musl helper archive",
                   f"p11scope-{VERSION}-source.tar.gz": b"source export",
                   f"p11scope_{VERSION}_amd64.deb": b"deb system package",
                   f"p11scope-{VERSION}-1.x86_64.rpm": b"rpm system package"}

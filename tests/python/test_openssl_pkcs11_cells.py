@@ -38,6 +38,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -64,15 +65,12 @@ def p11scope_bin() -> Path:
     return binary
 
 
-def discover_bin() -> Path:
-    """p11scope-discover beside P11SCOPE_BIN (for --manifest cells)."""
-    sibling = p11scope_bin().parent / "p11scope-discover"
-    if sibling.exists() and os.access(sibling, os.X_OK):
-        return sibling
-    raw = os.environ.get("P11SCOPE_DISCOVER_BIN")
-    if raw and Path(raw).exists() and os.access(raw, os.X_OK):
-        return Path(raw)
-    raise CellError("p11scope-discover not beside P11SCOPE_BIN (needed for --manifest)")
+def manifest_script() -> Path:
+    """The manifest script, from the checkout (for --manifest cells)."""
+    script = Path(__file__).resolve().parents[2] / "scripts/p11scope-manifest.py"
+    if script.is_file():
+        return script
+    raise CellError("scripts/p11scope-manifest.py is missing (needed for --manifest)")
 
 
 def check_sudo() -> None:
@@ -166,7 +164,7 @@ def gate(*tools, need_provider=False, need_engine=False, need_proxy=False,
                 if need_proxy:
                     probe_module(PROXY_CANDIDATES, "P11SCOPE_TEST_PROXY_SO")
                 if need_manifest:
-                    discover_bin()
+                    manifest_script()
             except CellError as exc:
                 if STRICT:
                     raise AssertionError(f"strict mode requires this cell: {exc}") from exc
@@ -250,11 +248,11 @@ def reown(path: Path) -> None:
 
 
 def make_manifest(module: Path, out: Path) -> Path:
-    proc = subprocess.run([str(discover_bin()), "--module", str(module), "-o", str(out)],
+    proc = subprocess.run([sys.executable, "-I", str(manifest_script()), str(module), "-o", str(out)],
                           capture_output=True, text=True, check=False,
                           stdin=subprocess.DEVNULL, timeout=120)
     if proc.returncode != 0 or not out.exists():
-        raise CellError(f"p11scope-discover failed: {(proc.stderr or '')[-200:]}")
+        raise CellError(f"p11scope-manifest failed: {(proc.stderr or '')[-200:]}")
     return out
 
 

@@ -247,10 +247,8 @@ def public_observer(path, sha, tree, version, rust, bpf_rust):
     observer_prefix = f"p11scope-{version}-x86_64-linux-musl"
     observer_archive = observer_prefix + ".tar.gz"
     payloads = {"RELEASE.json", observer_archive, f"p11scope-{version}-source.tar.gz",
-                f"p11scope-discover-{version}-x86_64-linux-gnu.tar.gz",
-                f"p11scope-discover-{version}-x86_64-linux-musl.tar.gz",
                 f"p11scope_{version}_amd64.deb", f"p11scope-{version}-1.x86_64.rpm"}
-    require(set(files) == payloads | {"SHA256SUMS"}, "exact eight-file public package required")
+    require(set(files) == payloads | {"SHA256SUMS"}, "exact six-file public package required")
     checksums = {}
     for line in files["SHA256SUMS"].decode("ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_.-]+)", line)

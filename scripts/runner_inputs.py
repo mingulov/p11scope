@@ -67,6 +67,8 @@ _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/oracle_common.py",
 # version-matrix provider). One mode: a run may take any of these paths.
 _NATIVE = ("scripts/inventory-native-oracle.py", "scripts/qualify-cgroup-trace.py", "scripts/cgroup-trace-oracle.py",
            "scripts/trace_tail.py",
+           # The native qualifier makes its providers' manifests with the script.
+           "scripts/p11scope-manifest.py",
            _PIN, "tests/fixtures/public-cli/inventory-ledger.c", "tests/fixtures/catalog-driver.c",
            # Shared PKCS#11 types the ledger fixture includes.
            "tests/fixtures/pkcs11-types.h",

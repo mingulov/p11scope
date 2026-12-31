@@ -162,7 +162,7 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
         scripts.mkdir(parents=True)
         for name in ("verify-canaries.sh", "product-build.sh", "cargo.sh",
                      "lib.sh", "cleanup-traps.sh", "release-matrix-contract.py",
-                     "runner_inputs.py", "lane-lib-oracle-1.py"):
+                     "runner_inputs.py", "lane-lib-oracle-1.py", "p11scope-manifest.py"):
             shutil.copy2(ROOT / "scripts" / name, scripts / name)
         shutil.copy2(DUAL_FIXTURES / "record-preparer.py",
                      scripts / "prepare-dependencies.py")
@@ -205,7 +205,6 @@ class CanaryObserverVerbosityTests(unittest.TestCase):
         self.config.write_text(json.dumps({
             "events": str(self.events),
             "elf": str(self.discover),
-            "discover": str(self.discover),
             "work_root": str(self.work),
         }), encoding="utf-8")
         self.environment = os.environ.copy()

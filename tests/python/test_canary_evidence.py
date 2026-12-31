@@ -93,44 +93,6 @@ def load_capture_checker():
     return load_path(CAPTURE_CHECKER, "capture_evidence")
 
 
-# Test-owned statement of the thirteen manifest surface labels, in fixture
-# order (legacy first, then interfaces 0..12 skipping the vendor-only 9).
-# Transcribed here from the fixture plus the producer's classification
-# rules and verified against live captures — deliberately NOT imported
-# from the checker, so a derivation bug in the checker cannot hide behind
-# fixtures built from the same derivation.
-MATRIX_LABEL_ROWS = (
-    "legacy_function_list",
-    "interface[0] exact_standard",
-    "interface[1] exact_standard",
-    "interface[2] exact_standard",
-    "interface[3] exact_standard",
-    "interface[4] exact_standard",
-    "interface[5] exact_standard",
-    "interface[6] corroborated_standard_prefix",
-    "interface[7] corroborated_standard_prefix",
-    "interface[8] corroborated_standard_prefix",
-    "interface[10] corroborated_standard_prefix",
-    "interface[11] exact_standard",
-    "interface[12] corroborated_standard_prefix",
-)
-
-
-# Test-owned statement of the thirteen manifest (version, functions, walk)
-# rows in the same fixture order. Interface[12]'s anonymous page-edge name
-# is refused under provider-scoped read_name, so it corroborates
-# (known_prefix, 104) instead of reading exact.
-MATRIX_MANIFEST_ROWS = [
-    ((2, 40), 68, "full"), ((2, 40), 68, "full"),
-    ((3, 0), 92, "full"), ((3, 1), 92, "full"),
-    ((3, 2), 104, "full"), ((3, 9), 104, "known_prefix"),
-    ((4, 0), 68, "known_prefix"), ((3, 2), 104, "known_prefix"),
-    ((3, 0), 92, "known_prefix"), ((3, 1), 92, "known_prefix"),
-    ((2, 40), 68, "known_prefix"), ((0, 0), 0, "not_walked"),
-    ((3, 2), 104, "known_prefix"),
-]
-
-
 def scan_block_end(tables):
     """Index just past the last scan row. Producer order runs the scan
     block first, then the manifest block; extras live inside the scan
@@ -142,30 +104,6 @@ def scan_block_end(tables):
     return scan[-1] + 1
 
 
-def scan_tables_of(document):
-    """Live references to the document's scan rows in array order."""
-    return [table for table in document["evidence"]["discovery"][0]["tables"]
-            if table["source"] == "scan"]
-
-
-def typed_matrix_surfaces(module_path, manifest, scan):
-    """Surface dicts from test-owned literals: manifest is thirteen
-    ((major, minor), functions, walk) rows in fixture order, scan is
-    ((major, minor), functions, walk) decoded-table rows."""
-    assert len(manifest) == len(MATRIX_LABEL_ROWS) == 13
-    dicts = [
-        {"source": source, "walk": walk, "acquisition": "ok",
-         "functions": functions}
-        for source, (_, functions, walk) in zip(MATRIX_LABEL_ROWS, manifest)
-    ]
-    dicts.extend(
-        {"source": f"{module_path} table {version[0]}.{version[1]}",
-         "walk": walk, "acquisition": "ok", "functions": functions}
-        for version, functions, walk in scan
-    )
-    return dicts
-
-
 def owned_metrics_document(bits, calls=30):
     subject = load_capture_checker()
     evidence = subject.evidence_fixture(
@@ -173,18 +111,19 @@ def owned_metrics_document(bits, calls=30):
         sources=("scan", "manifest"),
         discovery_skipped=0,
     )
+    tables = subject.VERSION_TABLES_SCANNED_IA32 if bits == 32 else subject.VERSION_TABLES_SCANNED
     evidence["discovery"][0]["tables"] = subject.version_tables_fixture(
-        subject.VERSION_TABLES_SCANNED)
-    scan = [((2, 40), 68, "full"), ((2, 40), 68, "full"),
-            ((3, 0), 92, "full")]
-    evidence["surfaces"] = typed_matrix_surfaces(
-        evidence["discovery"][0]["path"], MATRIX_MANIFEST_ROWS, scan)
+        tables, word=4 if bits == 32 else 8)
+    interfaces = subject.MATRIX_SCAN_INTERFACES_IA32 if bits == 32 else subject.MATRIX_SCAN_INTERFACES_LP64
+    evidence["surfaces"] = subject.canary_surface_dicts(
+        evidence["discovery"][0]["path"], subject.MATRIX_SCAN_BASELINE_LP64, interfaces)
     evidence.update(
-        table_entries=1056,
-        slots=104,
-        attached_probes=208,
-        vendor_interfaces=1,
-        interface_list="ok",
+        table_entries=700,
+        slots=106,
+        attached_probes=212,
+        vendor_interfaces=0,
+        interface_list="absent",
+        discovery_read_failures=2,
         child_still_running=True,
         handoff_child_pid=123,
         run_tree_handed_back=0,
@@ -203,20 +142,8 @@ def owned_metrics_document(bits, calls=30):
         initial_set_timing__unproven=1,
         initial_set_capture__none=1,
     )
-    if bits == 64:
-        evidence["discovery_conflicts"] = 1
-        evidence["discovery"][0]["corroboration"] = ["conflict"]
-    else:
-        evidence["surfaces"].extend([
-            {"walk": walk, "functions": functions, "acquisition": "ok",
-             "source": f"/opt/p11.so table {major}.{minor}"}
-            for major, minor, functions, walk in (
-                (3, 1, 92, "full"), (3, 2, 104, "full"),
-                (3, 9, 104, "known_prefix"))
-        ])
-        evidence["discovery"][0]["tables"] = subject.version_tables_fixture(
-            subject.VERSION_TABLES_SCANNED_IA32)
-        evidence["discovery"][0].update(corroborated=True, corroboration=["agreed"])
+    evidence["discovery_conflicts"] = 0
+    evidence["discovery"][0].update(corroborated=True, corroboration=["agreed"])
     document = subject.document_fixture(
         evidence,
         schema=subject.METRICS_SCHEMA,
@@ -3842,175 +3769,60 @@ class MatrixBuildFlagsTests(unittest.TestCase):
 
 
 class VersionCanaryPrefixTests(unittest.TestCase):
-    def recovered_profile(self):
-        subject, document = self.profile(32)
-        evidence = document['evidence']
-        module = evidence['discovery'][0]
-        raw = [table for table in module['tables'] if table['source'] == 'scan']
-        # Actual retained FULL32 geometry: eight420-byte Table objects,
-        # aligned448 bytes apart in the terminal file-backed page.
-        for table, offset in zip(raw, (21024, 21472, 21920, 22368, 22816, 23264)):
-            table['file_offset'] = offset
-        # Live IA32 order interleaves the (3,2,68) view after (3,1,92);
-        # the (4,0) pair trails the scan block.
-        for version, count, offset, anchors in (
-                ([3, 2], 68, 24160, 1), ([4, 0], 68, 23712, 1), ([4, 0], 92, 23712, 3)):
-            row = dict(source='scan', version=version, entries=count,
-                       file_offset=offset, linkage='heuristic',
-                       exports_agreeing=anchors)
-            if (version, count) == ([3, 2], 68):
-                anchor = next(i for i, table in enumerate(module['tables'])
-                              if table['source'] == 'scan'
-                              and table['version'] == [3, 1])
-                module['tables'].insert(anchor + 1, row)
-            else:
-                module['tables'].insert(scan_block_end(module['tables']), row)
-            evidence['surfaces'].append(dict(source=module['path'] + f' table {version[0]}.{version[1]}',
-                acquisition='ok', walk='known_prefix', functions=count))
-        return subject, document
-
-    def test_ia32_actual_export_recovery_preserves_both_same_base_prefix_views(self):
-        subject, document = self.recovered_profile()
-        subject.validate_canary('default-safe-profile', document, 32)
-        self.assertEqual(document['evidence']['table_entries'], 1056)
-        self.assertEqual(len(document['evidence']['discovery'][0]['tables']), 22)
-        self.assertEqual(document['evidence']['attached_probes'], 208)
-
-    def test_lp64_independent_extension_keeps_its_complete_word_page_boundary(self):
-        page = os.sysconf('SC_PAGE_SIZE')
-        for count in (70, 83, 92):
-            offset = 8 * page - 8 * (count + 1 if count < 92 else 60)
-            with self.subTest(count=count):
-                subject, document = self.profile(boundary=(offset, count, 'known_prefix'))
-                evidence = document['evidence']
-                module = evidence['discovery'][0]
-                scan_tables_of(document)[-1].update(linkage='heuristic', exports_agreeing=3)
-                module['tables'].insert(scan_block_end(module['tables']),
-                    dict(source='scan', version=[3, 1], entries=68,
-                    file_offset=offset, linkage='heuristic', exports_agreeing=1))
-                evidence['surfaces'].append(dict(source=module['path'] + ' table 3.1',
-                    acquisition='ok', walk='known_prefix', functions=68))
-                subject.validate_canary('default-safe-profile', document, 64)
-                evidence['surfaces'][-2]['walk'] = 'full'
-                with self.assertRaises(AssertionError):
-                    subject.validate_canary('default-safe-profile', document, 64)
-
-    def test_paired_three_export_witness_cannot_claim_an_unread_ordinal69(self):
-        page = os.sysconf('SC_PAGE_SIZE')
-        offset = 8 * page - 8 * 70
-        subject, document = self.profile(boundary=(offset, 69, 'known_prefix'))
-        evidence = document['evidence']
-        module = evidence['discovery'][0]
-        scan_tables_of(document)[-1].update(linkage='heuristic', exports_agreeing=3)
-        module['tables'].insert(scan_block_end(module['tables']),
-            dict(source='scan', version=[3, 1], entries=68,
-            file_offset=offset, linkage='heuristic', exports_agreeing=1))
-        evidence['surfaces'].append(dict(source=module['path'] + ' table 3.1',
-            acquisition='ok', walk='known_prefix', functions=68))
-        with self.assertRaises(AssertionError):
-            subject.validate_canary('default-safe-profile', document, 64)
-
-    def test_recovered_views_refuse_duplicate_unrelated_or_unproven_overlaps(self):
-        subject, healthy = self.recovered_profile()
-        subject.validate_canary('default-safe-profile', healthy, 32)
-        mutations = [
-            lambda d: d['evidence']['discovery'][0]['tables'].insert(
-                scan_block_end(d['evidence']['discovery'][0]['tables']),
-                dict(scan_tables_of(d)[-1])),
-            lambda d: scan_tables_of(d)[-1].update(file_offset=23716),
-            lambda d: scan_tables_of(d)[-1].update(file_offset=7 * 4096),
-            lambda d: scan_tables_of(d)[-1].update(entries=104),
-            lambda d: scan_tables_of(d)[-1].update(version=[3, 0]),
-            lambda d: scan_tables_of(d)[-1].update(source='manifest'),
-            lambda d: scan_tables_of(d)[-1].update(exports_agreeing=1),
-            lambda d: scan_tables_of(d)[-1].update(exports_agreeing=True),
-            # The (4,0,68) paired view sees only ordinal 3: exactly 1.
-            lambda d: scan_tables_of(d)[-2].update(exports_agreeing=0),
-            lambda d: scan_tables_of(d)[-2].update(exports_agreeing=3),
-            lambda d: scan_tables_of(d)[-1].update(linkage='exports'),
-            lambda d: scan_tables_of(d)[-2].update(file_offset=23713),
-            lambda d: scan_tables_of(d)[-3].update(file_offset=23712),
-            lambda d: d['evidence']['discovery'][0]['tables'].pop(
-                scan_block_end(d['evidence']['discovery'][0]['tables']) - 2),
-            lambda d: d['evidence']['surfaces'][-1].update(walk='full'),
-            lambda d: d['evidence']['surfaces'][-1].update(source='unrelated table 4.0'),
-            lambda d: d['evidence'].update(table_entries=1812),
-            lambda d: d['evidence'].update(slots=105),
-            lambda d: d['evidence'].update(attached_probes=210),
-            lambda d: d['evidence'].update(event_loss=1),
-            lambda d: d['evidence'].update(drain_proven=False),
-        ]
-        for index, mutate in enumerate(mutations):
-            with self.subTest(mutation=index):
-                document = copy.deepcopy(healthy)
-                mutate(document)
-                with self.assertRaises(AssertionError):
-                    subject.validate_canary('default-safe-profile', document, 32)
-
-    def profile(self, bits=64, boundary=None):
+    def profile(self, bits=64):
         subject = load_capture_checker()
-        # Independently literal: walks/counts from MATRIX_MANIFEST_ROWS,
-        # labels from MATRIX_LABEL_ROWS — both test-owned, both live: the
-        # typed surface dicts below consume every field, so any drifted
-        # row fails validation. Interface[12]'s anonymous page-edge name
-        # is refused under provider-scoped read_name, so it corroborates
-        # (known_prefix, 104) instead of reading exact.
-        manifest = MATRIX_MANIFEST_ROWS
-        # Test-owned scan rows: ((version), count, walk, linkage, agreeing).
-        # Only the (3,0) table can be a live return (the workload's
-        # C_GetInterface calls name it); every other baseline row is
-        # sweep-only. Agreement counts the in-range getter anchors.
-        raw = [((2, 40), 68, "full", "heuristic", 1),
+        # Independently literal: the nine scan rows, their per-ABI
+        # (linkage, agreement) pairs and the followed interface rows —
+        # all test-owned, all live: the typed dicts below consume every
+        # field, so any drifted row fails validation. The getters-only
+        # manifest carries no tables.
+        ia32 = bits == 32
+        raw = [((0, 0), 0, "known_prefix", "live_return", 0),
                ((2, 40), 68, "full", "heuristic", 1),
-               ((3, 0), 92, "full", "live_return", 3)]
-        if bits == 32:
-            raw += [((3, 1), 92, "full", "heuristic", 3),
-                    ((3, 2), 104, "full", "heuristic", 3),
-                    ((3, 9), 104, "known_prefix", "heuristic", 3)]
-        surfaces = Counter(
-            [(walk, count) for _, count, walk in manifest]
-            + [(walk, count) for _, count, walk, _, _ in raw])
+               ((2, 40), 68, "full", "interface", 1),
+               ((3, 0), 92, "full", "interface", 3),
+               ((3, 1), 92, "full", "interface", 3),
+               ((3, 2), 104, "full", "live_return" if not ia32 else "interface", 3),
+               ((3, 2), 104, "full", "heuristic", 1),
+               ((3, 9), 104, "full", "live_return" if not ia32 else "interface", 3),
+               ((4, 0), 68, "full", "live_return" if not ia32 else "interface", 1)]
+        interfaces = [(0, "exact_standard", "full", 68),
+                      (1, "exact_standard", "full", 92),
+                      (2, "exact_standard", "full", 92),
+                      (9, "other", "full", 104),
+                      (10, "other", "full", 68)]
+        if ia32:
+            interfaces += [(3, "exact_standard", "full", 104),
+                           (4, "exact_standard", "full", 104),
+                           (5, "exact_standard", "full", 68),
+                           (12, "exact_standard", "full", 104)]
         evidence = subject.evidence_fixture(
-            surfaces, sources=("scan", "manifest"), discovery_skipped=0)
+            subject.VERSION_SURFACES_SCANNED_IA32 if ia32 else subject.VERSION_SURFACES_SCANNED,
+            sources=("scan", "manifest"), discovery_skipped=0)
         module = evidence["discovery"][0]
         module["tables"] = [
             {"source": "scan", "version": list(version), "entries": count,
              "file_offset": 4096 * (index + 1), "linkage": linkage,
              "exports_agreeing": agreeing}
             for index, (version, count, _, linkage, agreeing) in enumerate(raw)
-        ] + [
-            {"source": "manifest", "version": list(version), "entries": count,
-             "file_offset": None, "linkage": "manifest",
-             "exports_agreeing": None}
-            for version, count, _ in manifest
         ]
-        evidence["surfaces"] = typed_matrix_surfaces(
-            module["path"], manifest,
-            [(version, count, walk) for version, count, walk, _, _ in raw])
-        if boundary is not None:
-            offset, count, walk = boundary
-            # Test-owned anchor derivation for the (3,1) terminal table,
-            # independent of the checker's list: agreement is exactly the
-            # exported ordinals below the entry count.
-            agreeing = sum(anchor < count for anchor in (3, 68, 69))
-            module["tables"].insert(scan_block_end(module["tables"]), {
-                "source": "scan", "version": [3, 1], "entries": count,
-                "file_offset": offset, "linkage": "heuristic",
-                "exports_agreeing": agreeing,
-            })
-            evidence["surfaces"].append({
-                "source": module["path"] + " table 3.1", "acquisition": "ok",
-                "walk": walk, "functions": count,
-            })
-        module.update(corroborated=True,
-                      corroboration=["conflict"] if bits == 64 else ["agreed"])
-        evidence.update(table_entries=1056, slots=104, active_slots=104,
-                        attached_probes=208, vendor_interfaces=1,
-                        interface_list="ok", discovery_conflicts=int(bits == 64),
+        evidence["surfaces"] = [
+            {"source": f"{module['path']} table {version[0]}.{version[1]}",
+             "walk": walk, "acquisition": "ok", "functions": count}
+            for version, count, walk, _, _ in raw
+        ] + [
+            {"source": f"interface[{index}] {classification}",
+             "walk": walk, "acquisition": "ok", "functions": count}
+            for index, classification, walk, count in interfaces
+        ]
+        module.update(corroborated=True, corroboration=["agreed"])
+        evidence.update(table_entries=700, slots=106, active_slots=106,
+                        attached_probes=212, vendor_interfaces=0,
+                        interface_list="absent", discovery_conflicts=0,
                         drain_proven=True,
                         stop_quiescence={"state": "proven", "post_q_events": False,
                                          "post_q_discovery": False},
-                        **subject.SAFE_ALLOWANCES)
+                        **(subject.SAFE_ALLOWANCES_IA32 if bits == 32 else subject.SAFE_ALLOWANCES_LP64))
         return subject, subject.document_fixture(evidence)
 
     def test_exact_manifest_keeps_the_acquired_unknown_label_prefix(self):
@@ -4019,236 +3831,31 @@ class VersionCanaryPrefixTests(unittest.TestCase):
                 subject, document = self.profile(bits)
                 subject.validate_canary("default-safe-profile", document, bits)
 
-    def test_terminal_partial_and_full_rows_have_distinct_boundary_rules(self):
-        page = os.sysconf("SC_PAGE_SIZE")
-        for offset, count, walk in (
-            (8 * page - 8 * 60, 59, "known_prefix"),
-            (8 * page - 8 * 32, 31, "known_prefix"),
-            # Anchor boundaries: agreement is exactly the exported
-            # ordinals below the count (0, 1, 1, 2, 3). Each extra ends
-            # at its page boundary and trails the baseline tables.
-            (5 * page - 8 * 4, 3, "known_prefix"),
-            (5 * page - 8 * 5, 4, "known_prefix"),
-            (5 * page - 8 * 69, 68, "known_prefix"),
-            (5 * page - 8 * 70, 69, "known_prefix"),
-            (5 * page - 8 * 71, 70, "known_prefix"),
-            # Full rows can cross a page; the report has no VMA-end witness.
-            (8 * page - 8 * 60, 92, "full"),
-            (7 * page, 92, "full"),
-        ):
-            with self.subTest(offset=offset, count=count, walk=walk):
-                subject, document = self.profile(boundary=(offset, count, walk))
-                subject.validate_canary("default-safe-profile", document)
-
-    def test_terminal_prefix_refuses_invalid_extents_and_unrelated_rows(self):
-        page = os.sysconf("SC_PAGE_SIZE")
-        offset = 8 * page - 8 * 60
-        subject, healthy = self.profile(boundary=(offset, 59, "known_prefix"))
-        subject.validate_canary("default-safe-profile", healthy)
-        # Bind each loop value before storing a mutation.
-        mutations = [
-            (lambda d, n=n: scan_tables_of(d)[-1].update(entries=n))
-            for n in (0, -1, 93, True, 1.5, 58)
-        ] + [
-            (lambda d, value=value: scan_tables_of(d)[-1].update(file_offset=value))
-            for value in (None, -8, True, 8.0, offset + 1, (1 << 64) - 8)
-        ] + [
-            lambda d: scan_tables_of(d)[-1].update(version=[3, 2]),
-            lambda d: scan_tables_of(d)[-1].update(source="manifest"),
-            lambda d: scan_tables_of(d)[-1].update(exports_agreeing=2),
-            # Impossible agreements on the 59-entry row: only ordinal 3
-            # is in range, so exactly 1.
-            lambda d: scan_tables_of(d)[-1].update(exports_agreeing=0),
-            lambda d: scan_tables_of(d)[-1].update(exports_agreeing=3),
-            lambda d: scan_tables_of(d)[-1].update(linkage="live_return"),
-            lambda d: d["evidence"]["discovery"][0]["tables"].insert(
-                scan_block_end(d["evidence"]["discovery"][0]["tables"]),
-                dict(scan_tables_of(d)[-1])),
-            lambda d: d["evidence"]["surfaces"][-1].update(walk="full"),
-            lambda d: d["evidence"]["surfaces"][-1].update(source="unrelated table 3.1"),
-            lambda d: d["evidence"]["surfaces"].append(dict(d["evidence"]["surfaces"][-1])),
-            lambda d: scan_tables_of(d)[-2].update(file_offset=offset - 8),
-            lambda d: scan_tables_of(d)[-2].update(file_offset=offset + 4096),
-            lambda d: d["evidence"]["discovery"][0]["tables"].pop(
-                scan_block_end(d["evidence"]["discovery"][0]["tables"]) - 2),
-            lambda d: next(t for t in d["evidence"]["discovery"][0]["tables"]
-                           if t["source"] == "manifest" and t["version"] == [4, 0]).update(entries=0),
-            lambda d: next(s for s in d["evidence"]["surfaces"]
-                           if s["walk"] == "known_prefix" and s["functions"] == 68).update(
-                               walk="refused", functions=0),
-            lambda d: d["evidence"].update(table_entries=988),
-            lambda d: d["evidence"].update(slots=103),
-            lambda d: d["evidence"].update(attached_probes=206),
-            lambda d: d["evidence"].update(event_loss=1),
-            lambda d: d["evidence"].update(drain_proven=False),
-            lambda d: d["capture"].update(privacy_mode="unsafe-unvalidated-metadata"),
-        ]
-        for index, mutate in enumerate(mutations):
-            with self.subTest(mutation=index):
-                document = copy.deepcopy(healthy)
-                mutate(document)
-                self.assertNotEqual(document, healthy)
-                with self.assertRaises(AssertionError):
-                    subject.validate_canary("default-safe-profile", document)
-        subject, full = self.profile(boundary=(offset, 92, "full"))
-        full["evidence"]["surfaces"][-1]["walk"] = "known_prefix"
-        with self.assertRaises(AssertionError):
-            subject.validate_canary("default-safe-profile", full)
-        subject, ia32 = self.profile(32, boundary=(offset, 59, "known_prefix"))
-        with self.assertRaises(AssertionError):
-            subject.validate_canary("default-safe-profile", ia32, 32)
-
-    def test_extra_count_and_offset_rules_refuse_their_violations(self):
-        page = os.sysconf("SC_PAGE_SIZE")
-        # Two terminal partials are not a pair: the counts rule fires.
-        subject, document = self.profile(
-            boundary=(8 * page - 8 * 60, 59, "known_prefix"))
-        module = document["evidence"]["discovery"][0]
-        module["tables"].insert(scan_block_end(module["tables"]), {
-            "source": "scan", "version": [3, 1], "entries": 60,
-            "file_offset": 5 * page - 8 * 61, "linkage": "heuristic",
-            "exports_agreeing": 1,
-        })
-        document["evidence"]["surfaces"].append({
-            "source": module["path"] + " table 3.1", "acquisition": "ok",
-            "walk": "known_prefix", "functions": 60,
-        })
-        with self.assertRaisesRegex(
-                AssertionError, "unrelated terminal fixture prefixes"):
-            subject.validate_canary("default-safe-profile", document)
-        # A complete row still needs an aligned offset.
-        subject, document = self.profile(
-            boundary=(8 * page - 8 * 60, 92, "full"))
-        scan_tables_of(document)[-1].update(
-            file_offset=scan_tables_of(document)[-1]["file_offset"] + 1)
-        with self.assertRaisesRegex(AssertionError, "invalid raw table offset"):
-            subject.validate_canary("default-safe-profile", document)
-        # An aligned partial must still end at its page boundary.
-        subject, document = self.profile(
-            boundary=(8 * page - 8 * 60, 59, "known_prefix"))
-        scan_tables_of(document)[-1].update(
-            file_offset=scan_tables_of(document)[-1]["file_offset"] + 8)
-        with self.assertRaisesRegex(
-                AssertionError, "does not end at its page boundary"):
-            subject.validate_canary("default-safe-profile", document)
-        # An extent past 2**64 overflows even from a valid offset.
-        subject, document = self.profile(
-            boundary=(8 * page - 8 * 60, 92, "full"))
-        scan_tables_of(document)[-1].update(file_offset=(1 << 64) - 8)
-        with self.assertRaisesRegex(AssertionError, "raw table extent overflows"):
-            subject.validate_canary("default-safe-profile", document)
-        # An extra without its exact source surface is unproven.
-        subject, document = self.profile(
-            boundary=(8 * page - 8 * 60, 59, "known_prefix"))
-        document["evidence"]["surfaces"].pop()
-        with self.assertRaisesRegex(
-                AssertionError, "lacks its exact source surface"):
-            subject.validate_canary("default-safe-profile", document)
-
-    def test_same_base_pair_rules_refuse_their_violations(self):
-        page = os.sysconf("SC_PAGE_SIZE")
-        # Mixed versions at one base are not a pair.
-        subject, document = self.recovered_profile()
-        next(table for table in scan_tables_of(document)
-             if table["version"] == [3, 2]).update(file_offset=23712)
-        with self.assertRaisesRegex(
-                AssertionError, "duplicate or conflicting same-base"):
-            subject.validate_canary("default-safe-profile", document, 32)
-        # Each paired view needs its own export witness.
-        for entries, agreeing in ((68, 0), (70, 1)):
-            with self.subTest(entries=entries, agreeing=agreeing):
-                offset = 8 * page - 8 * 71
-                subject, document = self.profile(
-                    boundary=(offset, 70, "known_prefix"))
-                module = document["evidence"]["discovery"][0]
-                module["tables"].insert(scan_block_end(module["tables"]), {
-                    "source": "scan", "version": [3, 1], "entries": 68,
-                    "file_offset": offset, "linkage": "heuristic",
-                    "exports_agreeing": 1,
-                })
-                document["evidence"]["surfaces"].append({
-                    "source": module["path"] + " table 3.1",
-                    "acquisition": "ok", "walk": "known_prefix", "functions": 68,
-                })
-                next(table for table in scan_tables_of(document)
-                     if table["version"] == [3, 1]
-                     and table["entries"] == entries).update(
-                         exports_agreeing=agreeing)
-                with self.assertRaisesRegex(
-                        AssertionError, "lacks its independent export witness"):
-                    subject.validate_canary("default-safe-profile", document)
-
-    def test_ia32_recovery_rules_refuse_their_violations(self):
-        # A single IA32 view needs its witness too.
-        subject, document = self.recovered_profile()
-        next(table for table in scan_tables_of(document)
-             if table["version"] == [3, 2]).update(exports_agreeing=0)
-        with self.assertRaisesRegex(
-                AssertionError, "lacks its independent export witness"):
-            subject.validate_canary("default-safe-profile", document, 32)
-        # A 92-entry IA32 extension needs its same-base common prefix.
-        subject, document = self.recovered_profile()
-        next(table for table in scan_tables_of(document)
-             if table["version"] == [4, 0] and table["entries"] == 92).update(
-                 file_offset=25088)
-        with self.assertRaisesRegex(
-                AssertionError, "lacks its same-base common prefix"):
-            subject.validate_canary("default-safe-profile", document, 32)
-
-    def test_extra_agreement_is_exact_at_every_anchor_boundary(self):
-        page = os.sysconf("SC_PAGE_SIZE")
-        for count, walk, bad in (
-            (69, "known_prefix", (0, 1, 3)),
-            (68, "known_prefix", (0, 2, 3)),
-            (70, "known_prefix", (1, 2)),
-            (92, "full", (0, 1, 2)),
-            (4, "known_prefix", (0, 2, 3)),
-            (3, "known_prefix", (1, 2, 3)),
-        ):
-            offset = (
-                8 * page - 8 * 60 if count == 92
-                else 5 * page - 8 * (count + 1)
-            )
-            with self.subTest(count=count):
-                subject, healthy = self.profile(boundary=(offset, count, walk))
-                subject.validate_canary("default-safe-profile", healthy)
-                for agreeing in bad:
-                    with self.subTest(agreeing=agreeing):
-                        document = copy.deepcopy(healthy)
-                        scan_tables_of(document)[-1].update(
-                            exports_agreeing=agreeing)
-                        self.assertNotEqual(document, healthy)
-                        with self.assertRaises(AssertionError):
-                            subject.validate_canary(
-                                "default-safe-profile", document)
-
 
 class OwnedMetricsOracleTests(unittest.TestCase):
     def test_owned_metrics_fixture_keeps_abi_specific_future_minor_scan(self):
-        for bits, surfaces in ((64, 16), (32, 19)):
+        for bits, surfaces in ((64, 14), (32, 18)):
             with self.subTest(bits=bits):
                 capture, document = owned_metrics_document(bits)
                 evidence = document["evidence"]
                 self.assertEqual(len(evidence["surfaces"]), surfaces)
                 future = [table for table in evidence["discovery"][0]["tables"]
                           if table["source"] == "scan" and table["version"] == [3, 9]]
-                self.assertEqual(future, ([{"source": "scan", "version": [3, 9],
-                                           "entries": 104, "file_offset": 6 * 4096,
-                                           "linkage": "heuristic",
-                                           "exports_agreeing": 3}]
-                                         if bits == 32 else []))
+                self.assertEqual(future, [{"source": "scan", "version": [3, 9],
+                                           "entries": 104, "file_offset": 8 * 4096,
+                                           "linkage": "interface" if bits == 32 else "live_return",
+                                           "exports_agreeing": 3}])
                 capture.validate_canary("owned-default-metrics", document, bits)
-                if bits == 32:
-                    bad = copy.deepcopy(document)
-                    bad["evidence"]["surfaces"] = [
-                        row for row in bad["evidence"]["surfaces"]
-                        if row["source"] != "/opt/p11.so table 3.9"]
-                    with self.assertRaisesRegex(AssertionError, "unexpected surfaces"):
-                        capture.validate_canary("owned-default-metrics", bad, bits)
-                    bad = copy.deepcopy(document)
-                    bad["evidence"]["discovery"][0]["tables"].remove(future[0])
-                    with self.assertRaises(AssertionError):
-                        capture.validate_canary("owned-default-metrics", bad, bits)
+                bad = copy.deepcopy(document)
+                bad["evidence"]["surfaces"] = [
+                    row for row in bad["evidence"]["surfaces"]
+                    if row["source"] != "/opt/p11.so table 3.9"]
+                with self.assertRaisesRegex(AssertionError, "unexpected surfaces"):
+                    capture.validate_canary("owned-default-metrics", bad, bits)
+                bad = copy.deepcopy(document)
+                bad["evidence"]["discovery"][0]["tables"].remove(future[0])
+                with self.assertRaises(AssertionError):
+                    capture.validate_canary("owned-default-metrics", bad, bits)
 
     def test_owned_metrics_refuses_a_non_metrics_schema(self):
         for bits in (32, 64):

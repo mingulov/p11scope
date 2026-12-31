@@ -124,7 +124,7 @@ class SystemScopeMeasureLaunchTests(unittest.TestCase):
                         expected = ["+1.98.1", "build", "--locked", "--offline"]
                         if build_profile == "release":
                             expected.append("--release")
-                        expected += ["-p", "p11scope", "-p", "p11scope-discover"]
+                        expected += ["-p", "p11scope"]
                         if detailed_profile == "wide-detailed-2112":
                             expected += ["--features", "wide-detailed-2112"]
                         self.assertEqual(argv_path.read_text().splitlines(), expected)

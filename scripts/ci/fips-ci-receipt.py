@@ -193,14 +193,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("out", type=Path)
     cli.add_argument("harness_exit", type=int, choices=range(256), metavar="HARNESS_EXIT")
-    for field in ("source_sha", "observer_sha256", "discover_sha256", "host_kernel", "nss_version"):
+    for field in ("source_sha", "observer_sha256", "manifest_script_sha256", "host_kernel", "nss_version"):
         cli.add_argument(field)
     cli.add_argument("softokn_path", type=Path)
     args = cli.parse_args()
     meta = (
         ("source_sha", args.source_sha, r"[0-9a-f]{40}"),
         ("observer_sha256", args.observer_sha256, r"[0-9a-f]{64}"),
-        ("discover_sha256", args.discover_sha256, r"[0-9a-f]{64}"),
+        ("manifest_script_sha256", args.manifest_script_sha256, r"[0-9a-f]{64}"),
         ("host_kernel", args.host_kernel, r"[A-Za-z0-9._+~-]{1,120}"),
         ("nss_version", args.nss_version, r"[A-Za-z0-9._:+~-]{1,120}"),
     )

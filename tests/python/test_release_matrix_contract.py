@@ -130,7 +130,7 @@ class MatrixContract(unittest.TestCase):
         self.stage.mkdir()
         self.bins = self.base / "bins"
         self.bins.mkdir()
-        for name in ("p11scope", "p11scope-lib", "p11scope-bpfmulti", "p11scope-discover"):
+        for name in ("p11scope", "p11scope-lib", "p11scope-bpfmulti"):
             (self.bins / name).write_text("controlled candidate " + name)
         self.candidate = candidate_receipt(self.bins, self.base / "candidate-build.json")
         self.listing = self.base / "ignored.txt"
@@ -1136,26 +1136,22 @@ class MatrixContract(unittest.TestCase):
         bpf = elf(2, 247, b"controlled detailed BPF " + mode.encode())
         definitions = {
             "p11scope": (elf(2, 62, bpf), "observer", work / "default-build/release/p11scope"),
-            "p11scope-discover": (elf(*target), "helper" if bits == 32 else "observer",
-                work / ("helper-build/i686-unknown-linux-gnu/release/p11scope-discover" if bits == 32 else "default-build/release/p11scope-discover")),
             "default-ebpf": (bpf, "observer", work / "default-build/release/build/p11scope/owned/out/p11scope-ebpf"),
             "canary_workload": (elf(*target), "workload", work / "canary_workload"),
             "matrix-provider.so": (elf(*target), "matrix-provider", work / "matrix-provider.so"),
             "privacy-provider.so": (elf(*target), "privacy-provider", work / "privacy-provider.so"),
             "dump-task-storage": (elf(2, 62), "reader", work / "task-storage-reader/dump-task-storage"),
             "dump-task-storage.bpf.o": (elf(2, 247, b"reader"), "reader", work / "task-storage-reader/dump-task-storage.bpf.o"),
+            "p11scope-manifest.py": ((ROOT / "scripts/p11scope-manifest.py").read_bytes(), "source", ROOT / "scripts/p11scope-manifest.py"),
         }
         artifacts = {}
         for name, (content, role, origin) in definitions.items():
             (bundle / name).write_bytes(content)
-            (bundle / name).chmod(0o644 if name.endswith((".so", ".bpf.o", "-ebpf")) else 0o755)
+            (bundle / name).chmod(0o644 if name.endswith((".so", ".bpf.o", "-ebpf", ".py")) else 0o755)
             artifacts[name] = {"source": str(origin), "build": role, "sha256": hashlib.sha256(content).hexdigest()}
         commands = [ ("observer", ["p11scope_product_build", "ordinary", "--release", "--workspace",
             *(["--features", "stub-object-attributes"] if mode == "p0" else []),
             "--target-dir", str(work / "default-build")]) ]
-        if bits == 32:
-            commands.append(("helper", ["p11scope_product_build", "ordinary", "--release", "-p", "p11scope-discover",
-                "--target", "i686-unknown-linux-gnu", "--target-dir", str(work / "helper-build")]))
         commands.extend([
             ("reader", ["scripts/build-task-storage-reader.sh", str(work / "task-storage-reader")]),
             ("workload", ["gcc", f"-m{bits}", "-std=c11", "-O0", "-Wall", "-Wextra", "-o", str(work / "canary_workload"),
@@ -1221,41 +1217,6 @@ class MatrixContract(unittest.TestCase):
         verify = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(stage),
             "--contract", str(stage / "contract.json"))
         self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
-
-    def test_prepare_stages_attested_manifest_helper(self):
-        contract = json.loads(self.contract.read_text())
-        self.assertIn("artifacts/p11scope-discover", contract["bindings"])
-        staged = self.stage / "artifacts/p11scope-discover"
-        self.assertTrue(staged.is_file())
-        self.assertEqual(staged.read_bytes(), (self.bins / "p11scope-discover").read_bytes())
-        verify = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(self.stage),
-            "--contract", str(self.contract))
-        self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
-
-    def test_prepare_refuses_bin_dir_without_attested_manifest_helper(self):
-        bare = self.base / "bins without discover"; bare.mkdir()
-        for name in ("p11scope", "p11scope-lib", "p11scope-bpfmulti"):
-            shutil.copy2(self.bins / name, bare / name)
-        stage = self.base / "undiscoverable stage"
-        result = command(sys.executable, "-I", str(CHECKER), "--prepare", str(stage),
-            "--lane", "6.1.188", "--kernel", str(self.kernel), "--bin-dir", str(bare),
-            "--binary-list", str(self.listing), "--curation", str(self.curation),
-            "--bpfmulti-list", str(self.bm_list), "--candidate-receipt", str(self.candidate),
-            "--lib-test", LIB_A, "--lib-test", LIB_B)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("p11scope-discover", result.stdout)
-
-    def test_verify_inputs_requires_attested_manifest_helper_binding(self):
-        # A stage whose contract lost the helper binding is stale, even when
-        # the staged file is still present.
-        staged = self.stage / "artifacts/p11scope-discover"
-        staged.write_bytes((self.bins / "p11scope-discover").read_bytes())
-        contract = json.loads(self.contract.read_text())
-        contract["bindings"].pop("artifacts/p11scope-discover", None)
-        self.contract.write_text(json.dumps(contract))
-        result = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(self.stage),
-            "--contract", str(self.contract))
-        self.assertNotEqual(result.returncode, 0, result.stdout)
 
     def test_host_prepare_stages_no_boot_config(self):
         stage, result = self.prepare_guest_attempt("bound host", "host", "host")
@@ -2053,7 +2014,7 @@ class MatrixContract(unittest.TestCase):
             facts["source_root"] = str(repo)
             for step in facts["builds"]: step["cwd"] = str(repo)
             if native_inputs:
-                for name in ("canary_workload", "matrix-provider.so", "privacy-provider.so", "p11scope-discover"):
+                for name in ("canary_workload", "matrix-provider.so", "privacy-provider.so"):
                     shutil.copyfile(native_inputs / str(bits) / name, bundle / name)
                 (bundle / "p11scope").write_bytes(Path("/bin/true").read_bytes() + (bundle / "default-ebpf").read_bytes())
                 shutil.copyfile("/bin/true", bundle / "dump-task-storage")
@@ -2318,10 +2279,10 @@ class MatrixContract(unittest.TestCase):
                 if case == "missing": (bundle / "privacy-provider.so").unlink()
                 elif case == "untrusted": (bundle / "p11scope").chmod(0o777)
                 elif case == "symlink":
-                    (bundle / "p11scope").unlink(); (bundle / "p11scope").symlink_to("p11scope-discover")
+                    (bundle / "p11scope").unlink(); (bundle / "p11scope").symlink_to("canary_workload")
                 elif case == "opposite_mode": facts["capture_mode"] = "p0"
                 elif case in ("wrong_abi", "wrong_bpf", "mixed_bpf"):
-                    name = "p11scope-discover" if case == "wrong_abi" else "default-ebpf"
+                    name = "canary_workload" if case == "wrong_abi" else "default-ebpf"
                     value = bytearray(original_payloads[name])
                     if case == "wrong_abi": value[4] = 1; struct.pack_into("<H", value, 18, 3)
                     elif case == "wrong_bpf": struct.pack_into("<H", value, 18, 62)
@@ -2958,18 +2919,6 @@ class NativeObjectMatrix(unittest.TestCase):
         cls.native = Path(cls.native_temp.name)
         compiler = shutil.which("gcc")
         if compiler is None: raise RuntimeError("gcc is required for the actual object runner controls")
-        helper = b'''#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    for (int i=1; i+1<argc; ++i) if (!strcmp(argv[i], "-o")) {
-        FILE *f=fopen(argv[i+1], "w");
-        if (!f) return 1;
-        if (fputs("{}\\n", f)<0) return 1;
-        return fclose(f)!=0;
-    }
-    return 1;
-}
-'''
         for bits in (32, 64):
             inputs = cls.native / str(bits); inputs.mkdir()
             commands = [
@@ -2980,8 +2929,6 @@ int main(int argc, char **argv) {
                   for name, flags in (("matrix-provider.so", []), ("privacy-provider.so", ["-DPRIVACY_BLOCKS=1"]))],
             ]
             for argv in commands: subprocess.run(argv, check=True, capture_output=True, timeout=20)
-            subprocess.run([compiler, f"-m{bits}", "-x", "c", "-", "-o", str(inputs / "p11scope-discover")],
-                           input=helper, check=True, capture_output=True, timeout=20)
 
     def setUp(self):
         self.scene = MatrixContract()
@@ -2996,6 +2943,7 @@ int main(int argc, char **argv) {
         record_fixture = objects["ObjectRecordsTests"]()
         side_fixture = objects["ObjectSideRowTests"]()
         ordinals = {name: ordinal for ordinal, name in objects["evidence"]["OBJECT_LEDGER"]}
+        ordinals["C_GetInterfaceList"] = 68
         for mode in ("full", "p0"):
             for bits in (32, 64):
                 if cells is not None and (mode, bits) not in cells:
@@ -3021,32 +2969,41 @@ int main(int argc, char **argv) {
                 shape = capture["VERSION_SHAPE_SCANNED_IA32" if bits == 32 else "VERSION_SHAPE_SCANNED"]
                 tables = capture["VERSION_TABLES_SCANNED_IA32" if bits == 32 else "VERSION_TABLES_SCANNED"]
                 evidence = capture["evidence_fixture"](shape[3], sources=("scan", "manifest"))
-                evidence.update(table_entries=shape[0], slots=104, attached_probes=208, vendor_interfaces=1,
-                    interface_list="ok", discovery_conflicts=int(bits == 64), orphan_ops=1, operation_state_imports=1)
-                evidence["discovery"][0]["tables"] = capture["version_tables_fixture"](tables)
-                evidence["discovery"][0].update(corroborated=True, corroboration=["agreed" if bits == 32 else "conflict"])
+                evidence.update(table_entries=shape[0], slots=106, attached_probes=212, vendor_interfaces=0,
+                    interface_list="absent", discovery_conflicts=0, orphan_ops=1, operation_state_imports=1,
+                    discovery_read_failures=2)
+                evidence["discovery"][0]["tables"] = capture["version_tables_fixture"](
+                    tables, word=4 if bits == 32 else 8)
+                evidence["discovery"][0].update(corroborated=True, corroboration=["agreed"])
                 # Scaffolding, not label coverage: these surfaces reuse the
                 # checker's own dict builder so the object-ledger assertions
                 # below run. Label/derivation coverage lives in the checker
                 # self-test and the independently literal
                 # test_canary_evidence fixtures.
-                baseline = capture["MATRIX_SCAN_BASELINE_IA32" if bits == 32 else "MATRIX_SCAN_BASELINE_LP64"]
+                baseline = capture["MATRIX_SCAN_BASELINE_LP64"]
+                interfaces = capture["MATRIX_SCAN_INTERFACES_IA32" if bits == 32 else "MATRIX_SCAN_INTERFACES_LP64"]
                 evidence["surfaces"] = capture["canary_surface_dicts"](
-                    evidence["discovery"][0]["path"], baseline)
+                    evidence["discovery"][0]["path"], baseline, interfaces)
                 report = capture["document_fixture"](evidence)
+                # C_GetInterfaceList is p11scope's own attach call, not a
+                # workload call; the capture ledger wants it twice. The two
+                # heuristic sweep tables each contribute one unnamed row.
                 report["functions"] = capture["function_items"](
-                    [([name], 6 if name == "C_GetAttributeValue" else 1) for name in ordinals]
-                    + [([f"C_Uncalled_{index}"], 0) for index in range(79)])
+                    [([name], 6 if name == "C_GetAttributeValue" else 2 if name == "C_GetInterfaceList" else 1) for name in ordinals]
+                    + [(["unknown"], 0), (["unknown"], 0)]
+                    + [([f"C_Uncalled_{index}"], 0) for index in range(78)])
                 for row in report["functions"]:
                     get, count = row["names"] == ["C_GetAttributeValue"], row["calls"]
                     rvs = (0, 17, 18, 336, 5, 1) if get else (0,) if count else ()
                     row.update(errors=5 if get else 0, pending_returns=0, in_flight=0,
                         latency_ns={"approximate": True, "p50": 1 if count else None, "p95": 1 if count else None,
                                     "p99": 1 if count else None, "total": count, "max": int(count > 0)},
-                        rv_counts={f"0x{rv:016x}": 1 for rv in rvs},
+                        rv_counts={f"0x{rv:016x}": 1 if get else count for rv in rvs},
                         rv_names={f"0x{rv:016x}": capture["OBJECT_CANARY_RV_NAMES"][rv] for rv in rvs})
                     if row["names"][0] in ordinals:
                         row["ordinals"] = [{"table_file_offset": None, "ordinal": ordinals[row["names"][0]]}]
+                    if row["names"] == ["unknown"]:
+                        row["unnamed_reasons"] = ["heuristic_table"]
                 capture["settle_fixture_verdict"](report)
                 lane = "object-ia32" if bits == 32 else "object-lp64"
                 capture["validate_canary"](lane, report, bits)

@@ -369,9 +369,9 @@ class ResidualGates(unittest.TestCase):
         self.assertIsNotNone(timeout, "hosted capture needs a finite job deadline")
         self.assertGreater(int(timeout[1]), 0)
         self.assertLessEqual(int(timeout[1]), 60)
-        self.assertLess(block.index("Build observer and discovery helper"),
+        self.assertLess(block.index("Build observer"),
                         block.index("Run four gated system-scope cells"))
-        self.assertIn("--release -p p11scope -p p11scope-discover", block)
+        self.assertIn("--release -p p11scope", block)
 
     def test_hosted_system_cell_validator_refuses_missing_or_unproven(self):
         program = wrapped_step_python(
@@ -443,7 +443,7 @@ class ResidualGates(unittest.TestCase):
             tools.mkdir()
             release = root / "target/release"
             release.mkdir(parents=True)
-            for name in ("p11scope", "p11scope-discover"):
+            for name in ("p11scope",):
                 executable = release / name
                 executable.write_text(textwrap.dedent("""\
                     #!/bin/sh
@@ -470,6 +470,7 @@ class ResidualGates(unittest.TestCase):
             harness.write_text(
                 '#!/bin/sh\nprintf "%s\\n" "$@" > "$TMPDIR/argv.txt"\nexit "${CAPTURE_EXIT:-0}"\n')
             harness.chmod(0o755)
+            (scripts / "p11scope-manifest.py").write_text("#!/usr/bin/env python3\n")
             environment = os.environ | {"PATH": str(tools) + os.pathsep + os.environ["PATH"],
                                         "TMPDIR": str(root),
                                         "RUN_PRIVATE_ACTIVE": "1"}

@@ -1393,6 +1393,96 @@ class RunnerNoiseTests(unittest.TestCase):
         self.assertIn("disclosed runner noise", result["detail"])
         self.assertIn("pid_descendant_gaps=1", result["detail"])
 
+    # What another program of the machine did after the last look at it. A
+    # hosted runner filed the first shape on 2026-12-31 (28 gaps, one row).
+    LATE_ROWS = {
+        "ended": ("programs that ended, libraries loaded last may be missing",
+                  "LAST_LOOK_ENDED_REASON"),
+        "loaded": ("libraries loaded after the last look", "LAST_LOOK_LOADED_REASON"),
+        "unchecked": ("libraries not checked after the last look",
+                      "LAST_LOOK_UNCHECKED_REASON"),
+    }
+
+    def late_row(self, kind, programs=1):
+        name, reason = self.LATE_ROWS[kind]
+        return {"name": name, "programs": programs, "reason": report_reasons.text(reason)}
+
+    @staticmethod
+    def with_late_rows(rows, gaps):
+        def mutate(d, l, r):
+            d["evidence"].update(
+                skipped=rows, pid_descendant_gaps=gaps,
+                completeness="PARTIAL", verdict_detail="concrete_gap")
+            d["evidence"]["gap_classes"]["observation"] = {
+                "status": "lossy",
+                "causes": ["skipped"] + (["pid_descendant_gaps"] if gaps else [])}
+        return mutate
+
+    def test_late_programs_of_the_machine_pass_the_system_cells(self):
+        named = _ORACLE_MOD["DISCLOSABLE_DISCOVERY_SKIP"]
+        shapes = (([self.late_row("loaded")], 28), ([self.late_row("ended", 17)], 0),
+                  ([self.late_row("ended", 9), self.late_row("loaded", 2)], 0),
+                  ([named, self.late_row("loaded")], 3), ([named, self.late_row("ended")], 0))
+        for rows, gaps in shapes:
+            programs = sum(row.get("programs", 0) for row in rows)
+            for relaxed in (False, True):
+                with self.subTest(rows=rows, gaps=gaps, relaxed=relaxed):
+                    mutate = self.with_late_rows(rows, gaps)
+                    for result in (
+                            self.run_case(mutate, cell="system",
+                                          allow_pid_descendant_gaps=relaxed),
+                            self.run_case_mt_system(mutate, allow_pid_descendant_gaps=relaxed)):
+                        self.assertIn(f"late_programs={programs}", result["detail"])
+                        self.assertIn("runner-noise" if relaxed else "ambient-gap",
+                                      result["qualification"])
+
+    def test_late_programs_never_excuse_anything_else(self):
+        loaded = self.late_row("loaded")
+        refused = {
+            "not checked": [self.late_row("unchecked")],
+            "one kind twice": [loaded, loaded],
+            "no program": [self.late_row("loaded", 0)],
+            "a number that is none": [self.late_row("loaded", True)],
+            "without its number": [{key: loaded[key] for key in ("name", "reason")}],
+            "another reason": [dict(loaded, reason=self.late_row("ended")["reason"])],
+            "beside a program in mid flight": [loaded, MIDFLIGHT_ROW],
+        }
+        for what, rows in refused.items():
+            for relaxed in (False, True):
+                with self.subTest(what=what, relaxed=relaxed):
+                    result = self.run_case(self.with_late_rows(rows, 1), cell="system", want=1,
+                                           allow_pid_descendant_gaps=relaxed)
+                    self.assertIn("lossy or unknown observation gap class", result["detail"])
+
+    def test_late_programs_do_not_excuse_a_missing_call(self):
+        def mutate(d, l, r):
+            self.with_late_rows([self.late_row("loaded")], 28)(d, l, r)
+            d["functions"][0]["calls"] -= 1
+        self.run_case(mutate, cell="system", want=1)
+        self.run_case(mutate, cell="system", want=1, allow_pid_descendant_gaps=True)
+
+    def test_a_late_program_of_the_test_itself_fails(self):
+        # Only the programs of the test are in the scope of these cells.
+        for cell in ("profile-pid", "profile-cgroup"):
+            with self.subTest(cell=cell):
+                late, rest = _ORACLE_MOD["split_late_programs"](
+                    [self.late_row("loaded")], _ORACLE_MOD["CELL_SCOPES"].get(cell, "pid"))
+                self.assertEqual((late, rest), ([], [self.late_row("loaded")]))
+        self.run_case(self.with_late_rows([self.late_row("loaded")], 0), want=1)
+
+    def test_mt_system_trace_with_a_late_program_is_nonqualifying(self):
+        for gaps in (0, 28):
+            with self.subTest(gaps=gaps):
+                def mutate(evidence_update, gaps=gaps):
+                    evidence_update.update({
+                        "gap_classes": {"observation": {
+                            "status": "lossy",
+                            "causes": ["skipped"] + (["pid_descendant_gaps"] if gaps else [])}},
+                        "skipped": [self.late_row("loaded")], "pid_descendant_gaps": gaps,
+                        "completeness": "PARTIAL", "verdict_detail": "concrete_gap"})
+                self.assertEqual(self.run_case_mt_system_trace(mutate)["qualification"],
+                                 "nonqualifying")
+
     def test_exact_with_other_class_fails_when_allowed(self):
         def mutate(d, l, r):
             d["evidence"]["pid_descendant_gaps"] = 1

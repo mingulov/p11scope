@@ -146,6 +146,17 @@ LIST_NOT_SEEN_SKIP = {
 }
 
 
+# What programs of the machine did after the last look at them: they ended, or
+# loaded a library. The programs under test were looked at before their calls,
+# and their counts are still compared exactly.
+LATE_PROGRAM_REASONS = {
+    "programs that ended, libraries loaded last may be missing":
+        report_reasons.text("LAST_LOOK_ENDED_REASON"),
+    "libraries loaded after the last look":
+        report_reasons.text("LAST_LOOK_LOADED_REASON"),
+}
+
+
 def is_disclosable(skip, mode):
     return skip == DISCLOSABLE_DISCOVERY_SKIP or (
         mode == "metrics" and skip == LIST_NOT_SEEN_SKIP)
@@ -153,6 +164,25 @@ def is_disclosable(skip, mode):
 
 def is_one_disclosable(skips, mode):
     return isinstance(skips, list) and len(skips) == 1 and is_disclosable(skips[0], mode)
+
+
+def is_late_program(skip):
+    return (isinstance(skip, dict) and set(skip) == {"name", "programs", "reason"}
+            and type(skip["programs"]) is int and skip["programs"] > 0
+            and type(skip["name"]) is str
+            and LATE_PROGRAM_REASONS.get(skip["name"]) == skip["reason"])
+
+
+def split_late_programs(skips, scope):
+    """The late-program rows of a `--system` report, and all other rows. Every
+    other scope holds only programs of the test: there such a row stays among
+    the others and fails, and so does a second row of one kind."""
+    if not isinstance(skips, list) or scope != "system":
+        return [], skips
+    late = [skip for skip in skips if is_late_program(skip)]
+    if len({skip["name"] for skip in late}) != len(late):
+        return [], skips
+    return late, [skip for skip in skips if not is_late_program(skip)]
 
 
 # Exit-ambient row: the render layer folds every mid-flight
@@ -223,6 +253,8 @@ ORACLE_METRICS_ACCEPT_NAMES = (
     "LEARNED_FIRST_RUN_REASON",
     "LEARNED_TABLE_LATE_REASON",
     "LEARNED_PROOF_REFUSED_REASON",
+    "LAST_LOOK_ENDED_REASON",
+    "LAST_LOOK_LOADED_REASON",
 )
 ORACLE_METRICS_REFUSE_NAMES = (
     "ENTRY_UNAVAILABLE",
@@ -264,8 +296,6 @@ ORACLE_METRICS_REFUSE_NAMES = (
     "UNREAD_FILE_REASON",
     "SECOND_COPY_REASON",
     "STOPPED_BEFORE_ATTACH_REASON",
-    "LAST_LOOK_ENDED_REASON",
-    "LAST_LOOK_LOADED_REASON",
     "LAST_LOOK_UNCHECKED_REASON",
 )
 ORACLE_PROFILE_MODE_ACCEPT_NAMES = (
@@ -275,6 +305,8 @@ ORACLE_PROFILE_MODE_ACCEPT_NAMES = (
     "LEARNED_FIRST_RUN_REASON",
     "LEARNED_TABLE_LATE_REASON",
     "LEARNED_PROOF_REFUSED_REASON",
+    "LAST_LOOK_ENDED_REASON",
+    "LAST_LOOK_LOADED_REASON",
 )
 ORACLE_PROFILE_MODE_REFUSE_NAMES = (
     "ENTRY_UNAVAILABLE",
@@ -361,8 +393,6 @@ ORACLE_PROFILE_MODE_REFUSE_NAMES = (
     "HANDOFF_REASON_RING_LOSS",
     "HANDOFF_REASON_KERNEL",
     "STOPPED_BEFORE_ATTACH_REASON",
-    "LAST_LOOK_ENDED_REASON",
-    "LAST_LOOK_LOADED_REASON",
     "LAST_LOOK_UNCHECKED_REASON",
 )
 # Ambient-burst lane: the harness census schema consumed by the burst arm.
@@ -703,6 +733,7 @@ def trace_judge(report_text, expected, *, cell=None, workload_children=()):
     # failure (all checked unchanged).
     causes = observation.get("causes")
     skip_entries = evidence.get("skipped")
+    _, other_entries = split_late_programs(skip_entries, CELL_SCOPES.get(cell, "pid"))
     gaps = evidence.get("pid_descendant_gaps", 0)
     admitted = evidence.get("pid_descendant_gaps_admitted")
     ok_ambient = (
@@ -714,7 +745,7 @@ def trace_judge(report_text, expected, *, cell=None, workload_children=()):
         and len(set(causes)) == len(causes)
         and set(causes) <= {"skipped", "pid_descendant_gaps"}
         and isinstance(skip_entries, list)
-        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in skip_entries)
+        and all(skip == DISCLOSABLE_DISCOVERY_SKIP for skip in other_entries)
         and ("skipped" in causes) == (len(skip_entries) > 0)
         and ("pid_descendant_gaps" in causes) == (type(gaps) is int and gaps > 0)
         and evidence.get("modules_skipped") == []
@@ -1577,7 +1608,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
     # rides metrics documents only, at most once; a profile
     # document carrying it, or two rows, still fails (a leftover
     # row fails every all-disclosable test below).
-    entries = skip_entries if isinstance(skip_entries, list) else []
+    late_programs, other_entries = split_late_programs(skip_entries, scope)
+    entries = other_entries if isinstance(other_entries, list) else []
     metrics_rows = [skip for skip in entries
                     if isinstance(skip, dict) and skip == METRICS_SHORT_LIVED_SKIP]
     ok_metrics_row = (
@@ -1591,7 +1623,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
         and isinstance(skip_entries, list)
-        and len(stripped) >= 1
+        and len(stripped) + len(late_programs) >= 1
         and ok_metrics_row
         and all(is_disclosable(skip, mode) for skip in stripped)
         and evidence.get("modules_skipped") == [])
@@ -1608,7 +1640,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         scope in ("system", "cgroup")
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped"]
-        and is_one_disclosable(skip_entries, mode)
+        and (is_one_disclosable(other_entries, mode)
+             or (other_entries == [] and len(late_programs) > 0))
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0)
     # Multi-skip lane, allowlist form: the mt-system cells keep exact
@@ -1628,16 +1661,16 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             and scope == "system"
             and observation.get("status") == "lossy"
             and observation.get("causes") == ["skipped"]
-            and isinstance(skip_entries, list)
-            and len(skip_entries) > 1
+            and isinstance(other_entries, list)
+            and len(other_entries) > 1
             and evidence.get("modules_skipped") == []
             and evidence.get("pid_descendant_gaps", 0) == 0):
         verdict, failed, ambient = mt_system_multiskip_verdict(
-            skip_entries, census_text, launched_pid=receipt.get("launched_pid"),
+            other_entries, census_text, launched_pid=receipt.get("launched_pid"),
             mode=mode)
         if verdict:
             ok_multi_skip = True
-            multi_skip_extra, multi_skip_ambient = len(skip_entries) - 1, ambient
+            multi_skip_extra, multi_skip_ambient = len(other_entries) - 1, ambient
         else:
             raise EvidenceError(
                 "lossy or unknown observation gap class; multi-skip refused: %s (fact %s)"
@@ -1750,7 +1783,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "loader_discovery"]
-        and is_one_disclosable(skip_entries, mode)
+        and is_one_disclosable(other_entries, mode)
         and evidence.get("modules_skipped") == []
         and evidence.get("pid_descendant_gaps", 0) == 0
         and _strategies.get("unavailable") == 1
@@ -1775,8 +1808,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") == ["skipped", "pid_descendant_gaps"]
-        and skip_entries in ([LEARNED_FIRST_USE_SKIP],
-                             [LEARNED_FIRST_USE_SKIP, LEARNED_TABLE_LATE_SKIP])
+        and other_entries in ([LEARNED_FIRST_USE_SKIP],
+                              [LEARNED_FIRST_USE_SKIP, LEARNED_TABLE_LATE_SKIP])
         and evidence.get("modules_skipped") == []
         and type(evidence.get("pid_descendant_gaps", 0)) is int
         and evidence.get("pid_descendant_gaps", 0) >= 1
@@ -1796,7 +1829,7 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
         (cell == "system" or cell in MT_SYSTEM_CELLS)
         and observation.get("status") == "lossy"
         and observation.get("causes") in (["skipped"], ["skipped", "pid_descendant_gaps"])
-        and skip_entries == [LEARNED_REFUSED_SKIP]
+        and other_entries == [LEARNED_REFUSED_SKIP]
         and evidence.get("modules_skipped") == []
         and type(evidence.get("learned_proof_gaps")) is int
         and evidence["learned_proof_gaps"] == 1
@@ -2052,7 +2085,9 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
             noise += f"; learned_first_use={rows}; learned_staged_files={staged}"
         if ok_learned_refused:
             noise += "; learned_refused=1"
-        if gaps > 0 or skips > 0:
+        if late_programs:
+            noise += f"; late_programs={sum(skip['programs'] for skip in late_programs)}"
+        if gaps > 0 or skips > 0 or late_programs:
             return "owned-provider-counts-with-runner-noise", (
                 "owned physical-provider counts match independent successful ledger; "
                 f"disclosed runner noise: {noise}; "
@@ -2099,6 +2134,8 @@ def judge(report_text, ledger_text, receipt, cell, *, allow_pid_descendant_gaps=
                          f"learned_staged_files={staged}; ")
         if ok_learned_refused:
             first_use = "learned_refused=1; "
+        if late_programs:
+            first_use += f"late_programs={sum(skip['programs'] for skip in late_programs)}; "
         multi = ""
         if ok_multi_skip:
             multi = (f"multi_skip_bound extra={multi_skip_extra} "

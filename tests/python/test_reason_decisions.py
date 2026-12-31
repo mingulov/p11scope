@@ -187,7 +187,8 @@ class ReasonDecisionTests(unittest.TestCase):
                 "METRICS_SHORT_LIVED_SKIP", "LEARNED_UNAVAILABLE_SKIP",
                 "LEARNED_FIRST_USE_SKIP", "LEARNED_TABLE_LATE_SKIP",
                 "LEARNED_REFUSED_SKIP")
-        named = {ORACLE[key]["reason"] for key in rows} | {ORACLE["NULL_POINTER_REASON"]}
+        named = ({ORACLE[key]["reason"] for key in rows} | {ORACLE["NULL_POINTER_REASON"]}
+                 | set(ORACLE["LATE_PROGRAM_REASONS"].values()))
         self.assertEqual(
             {report_reasons.text(name) for name in ORACLE["ORACLE_METRICS_ACCEPT_NAMES"]},
             named)
@@ -206,7 +207,8 @@ class ReasonDecisionTests(unittest.TestCase):
         for key in ("DISCLOSABLE_DISCOVERY_SKIP", "LIST_NOT_SEEN_SKIP",
                     "METRICS_SHORT_LIVED_SKIP", "LEARNED_UNAVAILABLE_SKIP",
                     "LEARNED_FIRST_USE_SKIP", "LEARNED_TABLE_LATE_SKIP",
-                    "LEARNED_REFUSED_SKIP", "NULL_POINTER_REASON"):
+                    "LEARNED_REFUSED_SKIP", "NULL_POINTER_REASON",
+                    "LATE_PROGRAM_REASONS"):
             self.assertGreaterEqual(loads.get(key, 0), 1, f"{key} is never used")
 
     def test_browser_accept_matches_its_named_rows(self):

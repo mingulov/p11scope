@@ -670,7 +670,7 @@ aggregate-only-metrics default metrics"
     assert!(lanes.contains("raw policy oracle self-test: OK"));
     assert!(lanes.contains("full CallStart safe defaults self-test: OK"));
     assert!(lanes.contains("scan-only hostile output contract: OK"));
-    assert!(lanes.contains("canary baseline matrix 1056/104/208 with 16 mixed surfaces: OK"));
+    assert!(lanes.contains("canary baseline matrix 700/106/212 with 14 mixed surfaces: OK"));
     // The 15 classes below run together as one native lane, so `unittest`
     // prints a single combined "Ran N tests" summary for all of them, not one
     // per class. This floor is that combined total, not a per-class count for

@@ -35,6 +35,7 @@ fn armed_over(providers: &[PathBuf], one_file: bool) -> InventoryCoordinator<OsP
     if one_file {
         identity::let_kernel_say_for_test(identity::ScriptedAnswer::OneFile);
         let pins = &mut coordinator.prearm_watch.prearm.as_mut().unwrap().pins;
+        identity::let_files_be_new_for_test(pins);
         identity::let_files_be_on_an_overlay_for_test(pins);
         assert_eq!(identity::fold_newly_opened(pins).0, providers.len() - 1);
     }

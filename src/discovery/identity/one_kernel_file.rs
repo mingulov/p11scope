@@ -197,6 +197,7 @@ impl Entry {
             Ok(_) => {
                 if same_bytes {
                     self.take_names(other);
+                    self.names.were_joined_by_kernel();
                 }
                 Sameness::Same
             }
@@ -300,21 +301,21 @@ impl Entry {
 
     /// The mapping, device and pin that the file was first known by. This gives
     /// the identity out, and no list of names that has one goes into another. So
-    /// a file that is known already is looked for first.
+    /// a file that is known by this very name is looked for first. No file is
+    /// read for that: [`name_objects`] does so before the files are used.
     pub(super) fn known_as(&self) -> FirstSight {
         if let Some(given) = self.names.given() {
             return given;
         }
-        if !self.can_have_names() {
-            return self.names.give(self.sight());
+        if self.can_have_names() {
+            let known = with_seen(|seen| seen.known(&self.sha256));
+            let own = Name::of(self);
+            let is_own = |names: &Names| names.list().iter().any(|name| name.same_as(&own));
+            if let Some(known) = known.into_iter().find(is_own) {
+                self.names.go_into(&known);
+            }
         }
-        self.names.add(Name::of(self));
-        if let Some(known) = self.known_by_name() {
-            self.names.go_into(&known);
-        }
-        let given = self.names.give(self.sight());
-        with_seen(|seen| seen.remember(&self.sha256, &self.names));
-        given
+        self.names.give(self.sight())
     }
 
     pub(super) fn identity(&self) -> KernelFileIdentity {
@@ -360,6 +361,7 @@ impl Entry {
             (self, other)
         };
         kept.known_as();
+        kept.names.add(Name::of(kept));
         joins.names.add(Name::of(joins));
         joins.names.go_into(&kept.names);
     }
@@ -617,6 +619,14 @@ pub(crate) fn let_files_be_on_an_overlay_for_test(pinned: &mut PinnedObjects) {
     }
 }
 
+/// As if the files were opened just now and nobody had asked who they are.
+#[cfg(test)]
+pub(crate) fn let_files_be_new_for_test(pinned: &mut PinnedObjects) {
+    for entry in pinned.by_id.values_mut() {
+        entry.names = Names::default();
+    }
+}
+
 /// Maps shows the files under `key`, `stat` under the number they have.
 #[cfg(test)]
 pub(crate) fn let_maps_show_for_test(pinned: &mut PinnedObjects, key: ObjectKey) {
@@ -775,6 +785,13 @@ fn least_view(files: &[Candidate], first: &[usize], rep: usize, pinned: &PinnedO
 /// opened file, and those that the kernel says are the same.
 fn name_objects(pinned: &PinnedObjects) -> Rows {
     let entries = || pinned.by_id.values().filter(|it| it.can_have_names());
+    // One whose identity was read before it came here is known, too.
+    for entry in entries() {
+        if entry.names.given().is_some() {
+            entry.names.add(Name::of(entry));
+            with_seen(|seen| seen.remember(&entry.sha256, &entry.names));
+        }
+    }
     for entry in entries().filter(|it| it.names.given().is_none()) {
         if let Some(known) = entry.known_by_name() {
             entry.names.add(Name::of(entry));
@@ -809,13 +826,16 @@ fn name_objects(pinned: &PinnedObjects) -> Rows {
                 file.names.add(Name::of(&pinned.by_id[&id]));
             }
             let kept = &files[kept].names;
-            if !file.names.go_into(kept) {
+            if file.names.go_into(kept) {
+                kept.were_joined_by_kernel();
+            } else {
                 with_seen(|seen| seen.note_told_late(kept, &file.names));
             }
         }
     }
     for entry in entries() {
         entry.known_as();
+        entry.names.add(Name::of(entry));
         let told_late = with_seen(|seen| {
             seen.remember(&entry.sha256, &entry.names);
             seen.is_told_late(&entry.names, &[0, 1])

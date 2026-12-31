@@ -585,6 +585,7 @@ fn ended_capture_of_one_file(dir: &std::path::Path, replaced: bool) -> (Engine, 
     std::fs::copy(&first, &second).unwrap();
     let mut engine = module_only_capture(&[first.clone(), second.clone()]);
     identity::let_kernel_say_for_test(identity::ScriptedAnswer::OneFile);
+    identity::let_files_be_new_for_test(&mut engine.publish.pinned);
     identity::let_files_be_on_an_overlay_for_test(&mut engine.publish.pinned);
     assert_eq!(identity::fold_newly_opened(&mut engine.publish.pinned).0, 1);
     if replaced {

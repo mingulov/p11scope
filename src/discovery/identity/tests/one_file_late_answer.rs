@@ -207,6 +207,21 @@
         assert_eq!(rows.len(), usize::from(read != first), "{rows:?}");
     }
 
+    /// A file whose identity was read is the known one when its first comparison
+    /// comes, also where the other view is the lesser of the two.
+    #[test]
+    fn a_file_with_an_identity_is_the_known_one_in_its_first_comparison() {
+        for known in [overlay(102), overlay(104)] {
+            let_kernel_say_for_test(ScriptedAnswer::OneFile);
+            let dir = tempfile::tempdir().unwrap();
+            let mut pinned = two_real_files(&dir, [overlay(102), overlay(104)]);
+            let read = identity_under(&pinned, known);
+            let (folded, rows) = fold_same_kernel_files(&mut pinned);
+            assert_eq!((folded, rows.len()), (1, 0), "{known:?}: {rows:?}");
+            assert_eq!(identities(&pinned), BTreeSet::from([read]), "{known:?}");
+        }
+    }
+
     /// A copy of the pins that was made before the files were compared gets the
     /// identity that the comparison found, without a comparison of its own.
     #[test]

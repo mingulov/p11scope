@@ -376,7 +376,10 @@ impl RetainedMappedIdentities {
 }
 
 impl RetainedInventoryTarget {
+    /// From here on the file is in use, so its identity is fixed now: what
+    /// activates the hooks later reads no file for it.
     pub(super) fn of(entry: Entry) -> Self {
+        entry.known_as();
         Self {
             hook: HookFile::of(&entry),
             entry,

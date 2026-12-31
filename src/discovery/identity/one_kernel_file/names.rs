@@ -198,8 +198,16 @@ impl Names {
         for name in moved {
             kept.add(name);
         }
-        kept.0.joined.store(true, Ordering::Relaxed);
+        if self.0.joined.load(Ordering::Relaxed) {
+            kept.were_joined_by_kernel();
+        }
         true
+    }
+
+    /// The kernel said that two of the names are one file. One that was only
+    /// opened again under its name is not asked about its other names.
+    pub(super) fn were_joined_by_kernel(&self) {
+        self.now().0.joined.store(true, Ordering::Relaxed);
     }
 
     pub(super) fn is(&self, other: &Self) -> bool {

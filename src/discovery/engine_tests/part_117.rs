@@ -509,7 +509,10 @@ fn departed_newcomer_prunes_from_pending_and_counts_short_lived_gap() {
         "the listed newcomer marks on its first pass"
     );
     let waiting = engine.newcomer_stats(crate::attach::monotonic_ns());
-    assert_eq!(waiting.pending, 1, "the waiter is counted pending");
+    assert_eq!(
+        waiting.pending, 2,
+        "the waiter and the live admission's prompt re-verify are counted pending"
+    );
     let gaps_before = engine.pid_descendant_gaps();
     // Absent on the next pass: pruned, not pending, counted once.
     e06_write_listing(dir.path(), &[live]);
@@ -547,6 +550,11 @@ fn capacity_with_evictable_view_admits_waiter_without_capacity_gap() {
     engine.scheduler.set_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 2, "the cap fills first");
+    // The admission owes each newcomer one prompt re-verify (serviced and
+    // covered elsewhere); consume it without a tick, so no queued work
+    // shields the views below and the pass cadence below is unchanged.
+    engine.refresh_queue.remove_for_test(&a.pid());
+    engine.refresh_queue.remove_for_test(&b.pid());
     assert!(
         !engine.exploratory_evictable_views().is_empty(),
         "relief exists: a retained view is evictable"

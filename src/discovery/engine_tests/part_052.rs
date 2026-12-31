@@ -143,8 +143,14 @@ fn unchanged_tick_fast_path_matches_full_rebuilds_tick_for_tick() {
         assert_eq!(engine.view_table.views.len(), 2);
         assert!(engine.view_table.views.iter().any(|view| view.pid() == p3));
         assert!(engine.view_table.views.iter().any(|view| view.pid() == p4));
-        assert!(!engine.refresh_queue.contains_key(&p3));
-        assert!(!engine.refresh_queue.contains_key(&p4));
+        assert!(engine.refresh_queue.contains_key(&p3));
+        assert!(engine.refresh_queue.contains_key(&p4));
+    }
+    // Each served admission owes one prompt re-verify (serviced and covered
+    // elsewhere); consume both without a tick, so tick 5 below stays quiet.
+    for engine in [&mut fast, &mut full] {
+        engine.refresh_queue.remove_for_test(&p3);
+        engine.refresh_queue.remove_for_test(&p4);
     }
     // Tick 5: nothing pending anywhere; both take the early return.
     tick_both(

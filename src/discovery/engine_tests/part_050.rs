@@ -189,6 +189,9 @@ fn exploratory_eviction_clears_rebuild_stability() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so no queued work shields the views below.
+    refresh_inventory_once(&mut engine);
     let victim = engine
         .view_table.views
         .iter()
@@ -220,6 +223,9 @@ fn a_view_owning_manifest_getter_hooks_is_never_evicted_and_its_id_inherits_noth
     pids.sort_unstable();
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so no queued work shields the views below.
     refresh_inventory_once(&mut engine);
     let evictable: Vec<ProcessViewId> = engine
         .view_table.views

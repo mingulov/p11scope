@@ -202,8 +202,8 @@ fn admitted_inventory_views_carry_the_mount_park_grant() {
             &mut tick_now,
         );
         assert!(
-            !failed.contains(&live_pid),
-            "granted={granted}: the live pid is attempted: {failed:?}"
+            failed.contains(&live_pid),
+            "granted={granted}: the staged pid owes one prompt re-verify: {failed:?}"
         );
         let staged: Vec<_> = new_views
             .iter()

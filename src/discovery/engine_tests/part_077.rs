@@ -748,6 +748,9 @@ fn a_failed_polling_rescan_publishes_only_through_the_failure_path() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 2);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so the queue is empty for the polls below.
+    refresh_inventory_once(&mut engine);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");

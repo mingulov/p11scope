@@ -497,8 +497,14 @@ fn refresh_tick_bounds_new_admissions_with_explicit_deferral() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 6, "the last newcomer drains third");
     assert!(
+        engine.refresh_queue.contains_key(&more[4]),
+        "the served admission owes one prompt re-verify"
+    );
+    // The re-verify is serviced next tick and then clears.
+    refresh_inventory_once(&mut engine);
+    assert!(
         !engine.refresh_queue.contains_key(&more[4]),
-        "the served request clears"
+        "the serviced re-verify clears"
     );
     let mut kept: Vec<u32> = engine.view_table.views.iter().map(|view| view.pid()).collect();
     kept.sort_unstable();
@@ -547,13 +553,20 @@ fn failed_newcomer_does_not_starve_later_process_admission() {
         BTreeSet::from([first_pid, later_pid]),
         "the next bounded tick reaches the live child after the failed PID"
     );
-    assert!(!engine.refresh_queue.contains_key(&later_pid));
+    assert!(
+        engine.refresh_queue.contains_key(&later_pid),
+        "the served admission owes one prompt re-verify"
+    );
 
     refresh_inventory_once(&mut engine);
     assert_eq!(
         engine.view_table.views.len(),
         2,
         "retrying the failed PID duplicates no view"
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&later_pid),
+        "the serviced re-verify clears"
     );
 }
 /// Package C: a zero deep-scan quantum defers the whole phase — refreshed
@@ -610,8 +623,20 @@ fn refresh_tick_deep_scan_quantum_defers_with_evidence() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 3, "everything drains once unblocked");
     assert!(
+        !engine.refresh_queue.contains_key(&kept_pid),
+        "the served refresh clears"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&more[0])
+            && engine.refresh_queue.contains_key(&more[1]),
+        "each served admission owes one prompt re-verify: {:?}",
+        engine.refresh_queue
+    );
+    // The re-verifies are serviced next tick and then clear.
+    refresh_inventory_once(&mut engine);
+    assert!(
         engine.refresh_queue.is_empty(),
-        "served requests clear: {:?}",
+        "serviced re-verifies clear: {:?}",
         engine.refresh_queue
     );
 }

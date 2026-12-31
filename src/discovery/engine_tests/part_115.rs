@@ -226,14 +226,17 @@ fn scarce_backlog_attempt_repays_owed_debt_with_eviction_freed_slot() {
         "pass 7 defers the lone backlog past the evictable view"
     );
     assert_eq!(engine.turnover.probationary_completions, 0);
-    // Pass 8 (reconcile): the remaining backlog completes last, and no
-    // request survives the choreography.
+    // Pass 8 (reconcile): the remaining backlog completes last, owing
+    // one prompt re-verify; pass 9 services it, and then no request
+    // survives the choreography.
     opus_probe_refresh_with_permits(&mut engine, 1);
     let viewed = opus_probe_view_pids(&engine);
     assert!(
-        !engine.refresh_queue.contains_key(&backlog2) && viewed.contains(&backlog2),
-        "the remaining backlog completes last"
+        engine.refresh_queue.contains_key(&backlog2) && viewed.contains(&backlog2),
+        "the remaining backlog completes last, owing its re-verify"
     );
+    assert_eq!(engine.turnover.probationary_completions, 0);
+    opus_probe_refresh_with_permits(&mut engine, 1);
     assert!(engine.refresh_queue.is_empty());
     assert_eq!(engine.turnover.probationary_completions, 0);
 }

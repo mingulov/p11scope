@@ -563,9 +563,12 @@ fn inject_incomplete_scan() {
 /// incomplete (it was mapping its provider at +5 ms) was never scanned
 /// again, so the provider attached only from the next worker, ~330 ms
 /// later. The incomplete scan still stages what it verified, and it now
-/// keeps a rescan queued with an expedited frame. A complete scan keeps the
-/// old one-scan admission, and so does a cgroup scope the run does not own,
-/// unless the maps changed: that ends by itself in every scope.
+/// keeps a rescan queued with an expedited frame. A complete scan of an
+/// owned member keeps the old one-scan admission (its loader is armed, so
+/// a load arrives as an event); a complete scan that found no provider in
+/// a scope the run does not own owes one prompt re-verification instead
+/// (metrics-under-forks: the first scan races the load, and nothing else
+/// looks again). A maps change still ends by itself in every scope.
 #[test]
 fn owned_run_newcomer_with_an_incomplete_first_scan_owes_a_prompt_rescan() {
     let me = std::process::id();
@@ -577,6 +580,7 @@ fn owned_run_newcomer_with_an_incomplete_first_scan_owes_a_prompt_rescan() {
         (true, None, false),
         (false, changed, true),
         (false, other, false),
+        (false, None, true),
     ] {
         let incomplete = inject.is_some();
         let (_dir, mut engine) = owned_run_incomplete_scan_engine(owned);

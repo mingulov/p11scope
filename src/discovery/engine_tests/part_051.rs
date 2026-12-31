@@ -658,6 +658,9 @@ fn repeated_single_view_eviction_still_dirties_facts() {
     let (mut engine, _scope) = engine_over_cgroup_naming(&pids);
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so no queued work shields the views below.
+    refresh_inventory_once(&mut engine);
     let victims: Vec<ProcessViewId> = engine
         .view_table.views
         .iter()

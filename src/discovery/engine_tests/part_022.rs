@@ -330,6 +330,9 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
     // and cursor pins below are unchanged, only their passes move.
     // Pass 2 reconciles: the slice re-reads every enumerated maps file,
     // rarity selection runs over the slice, and the cursor parks at the end.
+    // The pass-1 admission owes a prompt re-verify (serviced and covered
+    // elsewhere); consume it so the poll round below starts unoccupied.
+    engine.refresh_queue.remove_for_test(&pids[1]);
     let polls_before_pass2 = engine.turnover.polling_rescans_queued;
     let before = engine.budget.attempted_io_bytes();
     refresh_inventory_once(&mut engine);
@@ -405,6 +408,9 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         engine.publish.counters.object_skips
     );
 
+    // The pass-2 admission owes a prompt re-verify (serviced and covered
+    // elsewhere); consume it so ordinary pass 3 below stays quiet.
+    engine.refresh_queue.remove_for_test(&pids[2]);
     // Pass 3 is ordinary again: it charges nothing and displaces
     // nothing; pass 4 reconciles and re-reads — maps bytes are never
     // served from a cache.
@@ -480,6 +486,9 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
     assert_eq!(kept, pids[..2]);
 
     // Pass 2: first slice covers the two lowest pids, both retained.
+    // The pass-1 admission owes a prompt re-verify (serviced and covered
+    // elsewhere); consume it so the poll round below starts unoccupied.
+    engine.refresh_queue.remove_for_test(&pids[1]);
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.scheduler.cursor_for_test(), Some(pids[1]));
     assert!(

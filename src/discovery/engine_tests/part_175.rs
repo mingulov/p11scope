@@ -445,6 +445,11 @@ fn a_program_read_while_it_loads_is_hooked_in_the_next_tick() {
     let (mut engine, scope) = u07_engine(&[first.pid()], std::slice::from_ref(&provider));
     let mut session = ScriptedSession::default();
     u07_tick(&mut engine, &mut session, &mut true);
+    // The tick-1 admission owes one prompt re-verify (serviced and covered
+    // elsewhere); consume it so this tick tests refusal conservatism with
+    // nothing queued — any queued refresh would schedule a rescan that
+    // re-reads the staged file mid-tick.
+    engine.refresh_queue.remove_for_test(&first.pid());
     let newcomer = system_scope_spawn_loaded(&driver, &provider);
     u07_name_members(scope.path(), &[first.pid(), newcomer.pid()]);
     INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());

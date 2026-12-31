@@ -127,7 +127,9 @@ fn newcomer_flood_does_not_starve_marked_backlog_two_attempts() {
 
 /// Opus Probe A at 1 attempt/tick: one newcomer per tick must not starve
 /// the marked backlog; the backlog-owed flag alternates the lead so the
-/// backlog admits within the flood.
+/// backlog admits within the flood. Each served admission owes one prompt
+/// re-verify, which spends the single attempt on its tick and moves the
+/// backlog one tick out — a bounded delay, not starvation.
 #[test]
 fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
     const TICKS: usize = 6;
@@ -166,8 +168,8 @@ fn newcomer_flood_does_not_starve_marked_backlog_one_attempt() {
     eprintln!("OPUS-PROBE-A-1 ticks={TICKS} backlog_first_admitted_tick={first_admitted:?}");
     assert_eq!(
         first_admitted,
-        Some(2),
-        "the marked backlog pid admits on the second flooded tick at 1 attempt/tick"
+        Some(3),
+        "the marked backlog pid admits on the third flooded tick at 1 attempt/tick"
     );
 }
 

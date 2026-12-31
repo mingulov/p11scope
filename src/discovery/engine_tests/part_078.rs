@@ -12,6 +12,9 @@ fn a_polled_process_that_exits_before_its_rescan_leaves_no_pending_poll() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 2);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so the queue is empty for the polls below.
+    refresh_inventory_once(&mut engine);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");
@@ -63,6 +66,9 @@ fn optional_polling_waits_while_enumerated_newcomers_are_unserved() {
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 2);
     let newcomer = pids[2];
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so only the unserved newcomer below holds the polls.
+    refresh_inventory_once(&mut engine);
     assert!(engine.request_refresh_consumed(newcomer, Some(1_000)));
 
     engine.queue_polling_rescans(&pids);
@@ -94,6 +100,9 @@ fn a_polled_view_is_not_evictable_before_its_rescan() {
     engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
     refresh_inventory_once(&mut engine);
     assert_eq!(engine.view_table.views.len(), 2);
+    // The admission owes each newcomer one prompt re-verify; a tick
+    // services it, so the queue is empty for the polls below.
+    refresh_inventory_once(&mut engine);
 
     engine.queue_polling_rescans(&pids);
     assert_eq!(engine.turnover.polled_pids.len(), 2, "both views poll");

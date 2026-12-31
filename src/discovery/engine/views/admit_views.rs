@@ -478,6 +478,25 @@ impl Engine {
                         failed_refresh_pids.insert(pid);
                     }
                     self.settle_moved_files(view.id(), pid, &mut skipped, skips_before);
+                    // A program that was just born may load its library a few
+                    // milliseconds after this first look, and the poll cursor
+                    // reaches it only after every lower process number: it gets
+                    // one more look at the next tick. Not in `run`, where the
+                    // loader is hooked and tells of each load. A request that
+                    // is queued already keeps its cause; a full queue refuses,
+                    // as for any other look.
+                    let owned = self.owned_run.child_pid().is_some()
+                        && matches!(self.inputs.scope(), Scope::Cgroup { .. });
+                    if complete && modules.is_empty() && !owned {
+                        let already = self.refresh_queue.contains_key(&pid);
+                        if self.request_refresh(pid, crate::attach::monotonic_ns()) {
+                            if !already {
+                                self.refresh_queue.set_asked_by(pid, AskedBy::Look);
+                            }
+                            failed_refresh_pids.insert(pid);
+                            self.learn.owe_frame();
+                        }
+                    }
                     self.note_scan_observed(view.id(), view.view_admission(), &modules);
                     if complete {
                         self.note_scanned_opener(pid);

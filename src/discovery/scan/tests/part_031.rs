@@ -439,7 +439,11 @@ fn a_file_of_a_squashfs_or_erofs_image_is_not_marked() {
         inode: 5,
     };
     let held = |magic| MappedFile {
-        identity: StatFileId::from_word(libc::makedev(8, 1), 5, None),
+        identity: scopekit_identity::file::keys::StatFileId::from_word(
+            libc::makedev(8, 1),
+            5,
+            None,
+        ),
         fs_magic: Some(magic),
     };
     assert_eq!(bracket::plain_rule(key, &held(0xEF53)), Plain::ByKey);

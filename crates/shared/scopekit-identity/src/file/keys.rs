@@ -184,26 +184,30 @@ impl StatFileId {
 
     /// Build from a raw [`Statx`] buffer: device, inode and birth.
     ///
-    /// The numbers and the birth of one `statx` call, so a `map_files`
-    /// range read through a held directory compares like-for-like with
-    /// the same entry read through [`StatFileId::from_metadata`]. The
-    /// birth is unknown where the filesystem tells none (the `BTIME`
-    /// bit clear, or a zero stamp).
+    /// The numbers and the birth of one `statx` call. The birth is
+    /// unknown where the filesystem tells none (the `BTIME` bit
+    /// clear, or a zero stamp).
     pub(crate) fn from_statx(statx: &Statx) -> Self {
+        let (major, minor) = statx.device();
+        Self {
+            dev: StatDev::from_word(libc::makedev(major, minor)),
+            ino: statx.ino(),
+            born: Self::birth_of_statx(statx),
+        }
+    }
+
+    /// The birth one `statx` buffer names, `None` where the filesystem
+    /// tells none. The single decider: [`StatFileId::from_statx`] and
+    /// the [`crate::file::reading`] owner both read it here.
+    pub(crate) fn birth_of_statx(statx: &Statx) -> Option<std::time::SystemTime> {
         let (sec, nsec) = statx.birth();
-        let born = (statx.mask() & STATX_BTIME != 0 && (sec != 0 || nsec != 0))
+        (statx.mask() & STATX_BTIME != 0 && (sec != 0 || nsec != 0))
             .then(|| {
                 u64::try_from(sec).ok().and_then(|secs| {
                     std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nsec))
                 })
             })
-            .flatten();
-        let (major, minor) = statx.device();
-        Self {
-            dev: StatDev::from_word(libc::makedev(major, minor)),
-            ino: statx.ino(),
-            born,
-        }
+            .flatten()
     }
 
     /// The bare `(st_dev, ino)` numbers, ignoring the birth. Only for a
@@ -287,6 +291,33 @@ impl Statx {
     fn birth(self) -> (i64, u32) {
         let birth = self.times[1];
         (birth.tv_sec, birth.tv_nsec)
+    }
+
+    /// The size in bytes.
+    pub(crate) fn size(self) -> u64 {
+        self.size
+    }
+
+    /// The change time as `(seconds, nanoseconds)`.
+    pub(crate) fn ctime(self) -> (i64, i64) {
+        let ctime = self.times[2];
+        (ctime.tv_sec, i64::from(ctime.tv_nsec))
+    }
+
+    /// The modification time as `(seconds, nanoseconds)`.
+    pub(crate) fn mtime(self) -> (i64, i64) {
+        let mtime = self.times[3];
+        (mtime.tv_sec, i64::from(mtime.tv_nsec))
+    }
+
+    /// The raw mode bits.
+    pub(crate) fn mode(self) -> u32 {
+        u32::from(self.mode)
+    }
+
+    /// The link count.
+    pub(crate) fn links(self) -> u64 {
+        u64::from(self.nlink)
     }
 }
 

@@ -129,6 +129,17 @@ impl Stamp {
         }
     }
 
+    /// The stamp of one owner reading: identity, size and change time
+    /// from the same call. Reached through
+    /// [`crate::file::reading::FileReading::stamp`].
+    pub(crate) fn of_reading(reading: super::reading::FileReading) -> Self {
+        Self {
+            id: reading.identity(),
+            size: reading.size(),
+            ctime: reading.ctime(),
+        }
+    }
+
     /// The stamp from a pin, the device of the file the pin was taken
     /// from, and the birth it was taken with. The corpus/test
     /// constructor: name what the recording says, or `None` where the

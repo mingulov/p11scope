@@ -42,6 +42,7 @@ pub mod mapped;
 pub mod mount_key;
 pub mod opened;
 pub mod probe;
+pub mod reading;
 pub mod rows;
 
 pub use change::Stamp;

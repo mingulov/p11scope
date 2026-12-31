@@ -248,7 +248,7 @@ impl BracketFixture {
 #[test]
 fn a_mapped_range_of_another_file_with_the_same_key_refuses_the_object() {
     use scopekit_identity::file::keys::StatFileId;
-    let read = StatFileId::from_word(37, 9);
+    let read = StatFileId::from_word(37, 9, None);
 
     // Every range is the opened file: scanned, and the module carries the
     // identity the later pin must reopen.
@@ -266,7 +266,7 @@ fn a_mapped_range_of_another_file_with_the_same_key_refuses_the_object() {
     // Same maps key, but the target maps another subvolume's file
     // (btrfs): the object is refused, never scanned as the opened path.
     let mut other = BracketFixture::new(8, true);
-    other.mapped = Some((read, StatFileId::from_word(47, 9)));
+    other.mapped = Some((read, StatFileId::from_word(47, 9, None)));
     let outcome = other.run(&mut CaptureWorkBudget::default()).unwrap();
     assert!(
         outcome

@@ -111,7 +111,7 @@ fn privileged_d4_btrfs_clone_without_files_backend_parity() {
     let b_file = std::fs::File::open(&b_path).unwrap();
     let identity = |file: &std::fs::File| {
         let metadata = file.metadata().unwrap();
-        StatFileId::from_word(metadata.dev(), metadata.ino())
+        StatFileId::from_word(metadata.dev(), metadata.ino(), None)
     };
     let a = identity(&a_file);
     let b = identity(&b_file);

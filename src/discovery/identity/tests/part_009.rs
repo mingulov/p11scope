@@ -304,7 +304,7 @@
             mark_pre_copy_up(&mut lower);
             // The file system below names its files, unlike the overlay.
             lower.by_id.values_mut().next().unwrap().mapped = Some(MappedFile {
-                identity: StatFileId::from_word(37, 9),
+                identity: StatFileId::from_word(37, 9, None),
                 fs_magic: Some(0xef53),
             });
             let (mut receiver, donor) = if upper_first {

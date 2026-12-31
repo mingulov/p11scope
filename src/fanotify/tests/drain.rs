@@ -696,8 +696,7 @@ fn learn_blocked_send_marks_lost_tail_at_shutdown() {
             file,
             stamp: scopekit_identity::Stamp::joined(
                 1,
-                scopekit_identity::file::change::Pin::from_parts(2, 0, (0, 0)),
-            ),
+                scopekit_identity::file::change::Pin::from_parts(2, 0, (0, 0)), None),
             display_path: "/bin/sh".to_string(),
             kernel: None,
             loader_exe: None,

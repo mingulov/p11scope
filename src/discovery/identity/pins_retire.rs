@@ -282,8 +282,11 @@ impl PinnedObjects {
         if !entry.overlay {
             return None;
         }
+        // The identity of the returned file, birth included: it is held,
+        // so it is the pinned one.
+        let identity = StatFileId::from_metadata(&name.file.arc().metadata().ok()?);
         let held = MappedFile {
-            identity: StatFileId::from_word(name.fd_dev, name.proof.accepted().parts().0),
+            identity,
             fs_magic: Some(scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC),
         };
         Some((name.file.arc().clone(), held))

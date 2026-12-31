@@ -373,7 +373,7 @@ fn scripted_started_witness() -> (tempfile::TempDir, super::StartupWitness<Scrip
         backend: ScriptFinalize::clean(),
         files: vec![super::WitnessFile {
             fd,
-            stamp: scopekit_identity::Stamp::joined(meta.dev(), pin),
+            stamp: scopekit_identity::Stamp::joined(meta.dev(), pin, None),
             key: super::PwWatchedKey {
                 s_dev: meta.dev(),
                 i_ino: meta.ino(),
@@ -394,14 +394,14 @@ fn driver_finalize_owned_drops_without_verdict() {
 #[test]
 fn driver_finalize_assembles_verdict_from_clean_close() {
     let (_dir, witnessed) = scripted_started_witness();
-    let (dev, ino) = witnessed.files[0].stamp.numbers();
+    let numbers = witnessed.files[0].stamp.numbers();
     let verdict = witnessed.finalize(false).expect("clean close verdict");
     assert_eq!(verdict.active_ns, 40);
     assert_eq!(verdict.scope_start_ns, Some(50));
     assert!(verdict.walk_started_ns > 0, "walk clock stamped");
     assert_eq!(verdict.slots.len(), 1);
     assert_eq!(verdict.slots[0].verdict, super::FileVerdict::Clear);
-    assert_eq!(verdict.slots[0].stamp.numbers(), (dev, ino));
+    assert_eq!(verdict.slots[0].stamp.numbers(), numbers);
 }
 
 /// One-file started witness over a live temp path (the dir outlives
@@ -427,7 +427,7 @@ fn scripted_started_witness_live() -> (
         backend: ScriptFinalize::clean(),
         files: vec![super::WitnessFile {
             fd,
-            stamp: scopekit_identity::Stamp::joined(meta.dev(), pin),
+            stamp: scopekit_identity::Stamp::joined(meta.dev(), pin, None),
             key: super::PwWatchedKey {
                 s_dev: meta.dev(),
                 i_ino: meta.ino(),

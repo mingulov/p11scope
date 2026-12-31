@@ -321,7 +321,7 @@ mod partial_kernel_mixed {
     }
 
     fn vm_file(inode: u64) -> StatFileId {
-        StatFileId::from_word(37, inode)
+        StatFileId::from_word(37, inode, None)
     }
 
     fn entry(range: (u64, u64), inode: u64, path: &str) -> MapEntry {

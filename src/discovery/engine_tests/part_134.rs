@@ -134,7 +134,11 @@ fn stage_and_stamp(
     io: &mut ScriptedMemberStops,
     session: &mut ScriptedSession,
     library: &std::path::Path,
-) -> (scopekit_procfs::maps::ObjectKey, std::fs::File, (u64, u64)) {
+) -> (
+    scopekit_procfs::maps::ObjectKey,
+    std::fs::File,
+    scopekit_identity::file::keys::StatFileId,
+) {
     engine.service_learned_files();
     assert_eq!(
         engine.learned_staged_files_for_test(),
@@ -756,7 +760,7 @@ fn member_stop_refused_provider_is_no_attached_resume() {
             .learn.pending_learned
             .push(crate::fanotify::LearnedCandidate {
                 file: std::fs::File::open("/dev/null").unwrap(),
-                stamp: scopekit_identity::Stamp::joined(u64::MAX, scopekit_identity::file::change::Pin::from_parts(index, 0, (0, 0))),
+                stamp: scopekit_identity::Stamp::joined(u64::MAX, scopekit_identity::file::change::Pin::from_parts(index, 0, (0, 0)), None),
                 display_path: format!("/filler-{index}"),
                 kernel: None,
                 loader_exe: None,

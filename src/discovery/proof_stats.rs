@@ -255,7 +255,7 @@ mod tests {
             match start % 5 {
                 0 => Err("no mapping (ENOENT)".into()),
                 1 => Err("Operation not permitted (os error 1)".into()),
-                _ => Ok(StatFileId::from_word(end, start)),
+                _ => Ok(StatFileId::from_word(end, start, None)),
             }
         }
     }

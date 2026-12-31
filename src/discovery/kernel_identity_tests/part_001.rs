@@ -18,7 +18,7 @@ fn opened(dir: &std::path::Path, name: &str) -> (File, ExaminedObject) {
     file.set_len(4096).unwrap();
     file.write_at(b"original", 0).unwrap();
     let meta = file.metadata().unwrap();
-    let identity = StatFileId::from_word(meta.dev(), meta.ino());
+    let identity = StatFileId::from_word(meta.dev(), meta.ino(), None);
     let key = ObjectKey {
         device: scopekit_procfs::maps::Device {
             major: libc::major(meta.dev()) as u64,

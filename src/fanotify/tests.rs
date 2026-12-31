@@ -214,7 +214,7 @@ fn fanotify_fd_count() -> usize {
 /// `st_ino`) and whether a kernel overflow record appeared.
 fn read_events_for(
     raw: std::os::unix::io::RawFd,
-    target: (u64, u64),
+    target: scopekit_identity::file::keys::StatFileId,
     window: std::time::Duration,
 ) -> (bool, bool) {
     use std::os::unix::io::FromRawFd;
@@ -287,8 +287,7 @@ fn dup_fd_high(fd: std::os::unix::io::RawFd) -> std::os::unix::io::RawFd {
 fn generation(dev: u64, ino: u64, size: u64, seconds: i64, nanos: i64) -> FileGeneration {
     scopekit_identity::Stamp::joined(
         dev,
-        scopekit_identity::file::change::Pin::from_parts(ino, size, (seconds, nanos)),
-    )
+        scopekit_identity::file::change::Pin::from_parts(ino, size, (seconds, nanos)), None)
 }
 
 mod churn;

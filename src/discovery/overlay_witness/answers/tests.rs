@@ -35,7 +35,7 @@ fn question(pid: u32, changed: i64) -> Question {
         start_time: 5,
         range: (0x1000, 0x2000),
         mapped: row(7),
-        file: Stamp::joined(42, Pin::from_parts(7, 100, (changed, 0))),
+        file: Stamp::joined(42, Pin::from_parts(7, 100, (changed, 0)), None),
     }
 }
 

@@ -679,7 +679,7 @@ fn bridge_matrix_matches_oracle_and_expectation() {
         assert!(!provenance.is_empty());
 
         let held = MappedFile {
-            identity: StatFileId::from_word(dev, sino),
+            identity: StatFileId::from_word(dev, sino, None),
             fs_magic: magic,
         };
         let key = ObjectKey::from_row(kmajor, kminor, kino);
@@ -722,7 +722,7 @@ fn retain_and_overlay_gates_match_oracle() {
         let expected = parse_bool(expected_word);
         let provenance = words[3..].join(" ");
         let held = MappedFile {
-            identity: StatFileId::from_word(37, 9),
+            identity: StatFileId::from_word(37, 9, None),
             fs_magic: magic,
         };
         let oracle_held = oracle::MappedFile {
@@ -754,7 +754,7 @@ fn verdict_of(word: &str, dev: u64, ino: u64) -> RangeProofVerdict {
     match word {
         "proven" => RangeProofVerdict::Proven,
         "needs" => RangeProofVerdict::NeedsWitness,
-        "stranger" => RangeProofVerdict::Stranger(StatFileId::from_word(dev, ino)),
+        "stranger" => RangeProofVerdict::Stranger(StatFileId::from_word(dev, ino, None)),
         "skipped" => RangeProofVerdict::Skipped,
         _ => panic!("unknown verdict {word:?}"),
     }
@@ -774,8 +774,7 @@ fn verdict_matrix_matches_oracle_and_names_caps_once() {
         let held = MappedFile {
             identity: StatFileId::from_word(
                 words[1].parse::<u64>().unwrap(),
-                words[2].parse::<u64>().unwrap(),
-            ),
+                words[2].parse::<u64>().unwrap(), None),
             fs_magic: parse_magic(&words[3]),
         };
         let oracle_held = oracle::MappedFile {
@@ -799,7 +798,7 @@ fn verdict_matrix_matches_oracle_and_names_caps_once() {
                     words[7].parse::<u64>().unwrap(),
                 );
                 (
-                    Ok(StatFileId::from_word(dev, ino)),
+                    Ok(StatFileId::from_word(dev, ino, None)),
                     Ok(oracle::FileIdentity { dev, ino }),
                 )
             }
@@ -820,7 +819,7 @@ fn verdict_matrix_matches_oracle_and_names_caps_once() {
             oracle::RangeProofVerdict::Proven => RangeProofVerdict::Proven,
             oracle::RangeProofVerdict::NeedsWitness => RangeProofVerdict::NeedsWitness,
             oracle::RangeProofVerdict::Stranger(id) => {
-                RangeProofVerdict::Stranger(StatFileId::from_word(id.dev, id.ino))
+                RangeProofVerdict::Stranger(StatFileId::from_word(id.dev, id.ino, None))
             }
             oracle::RangeProofVerdict::Skipped => RangeProofVerdict::Skipped,
         };
@@ -850,14 +849,14 @@ fn witness_predicate_matches_oracle() {
         (None, (47, 9), false),
     ] {
         let held = MappedFile {
-            identity: StatFileId::from_word(37, 9),
+            identity: StatFileId::from_word(37, 9, None),
             fs_magic: magic,
         };
         let oracle_held = oracle::MappedFile {
             identity: oracle::FileIdentity { dev: 37, ino: 9 },
             fs_magic: magic,
         };
-        let target_id = StatFileId::from_word(target.0, target.1);
+        let target_id = StatFileId::from_word(target.0, target.1, None);
         let oracle_target = oracle::FileIdentity {
             dev: target.0,
             ino: target.1,

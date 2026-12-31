@@ -12,7 +12,7 @@ impl CopyUpScriptIo {
             opens: std::collections::BTreeMap::new(),
             opened: Vec::new(),
             held: MappedFile {
-                identity: scopekit_identity::file::keys::StatFileId::from_word(9, 9),
+                identity: scopekit_identity::file::keys::StatFileId::from_word(9, 9, None),
                 fs_magic: None,
             },
         }
@@ -169,7 +169,7 @@ fn run_copyup_join(io: &mut CopyUpScriptIo, merged: &Path) -> Result<CopyUpJoin,
     let mut budget = CaptureWorkBudget::default();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
-        identity: scopekit_identity::file::keys::StatFileId::from_word(42, 7),
+        identity: scopekit_identity::file::keys::StatFileId::from_word(42, 7, None),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     witness_join_with_copyup(
@@ -640,7 +640,7 @@ fn copyup_fallback_unavailable_candidate_carries_diagnosis_note() {
 }
 
 fn k1_red_identity() -> scopekit_identity::file::keys::StatFileId {
-    scopekit_identity::file::keys::StatFileId::from_word(42, 7)
+    scopekit_identity::file::keys::StatFileId::from_word(42, 7, None)
 }
 
 fn k1_red_key() -> ObjectKey {
@@ -746,7 +746,7 @@ fn guard_reads_a_group_in_one_batch_and_refuses_a_middle_mismatch() {
         .map(|index| k1_red_entry(0x7f10_0000 + index * 0x1000, b"r-xp"))
         .collect();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 8);
+    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 8, None);
     let mut reads: std::collections::BTreeMap<
         (u64, u64),
         scopekit_identity::file::keys::StatFileId,

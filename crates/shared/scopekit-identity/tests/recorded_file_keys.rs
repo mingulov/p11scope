@@ -175,7 +175,7 @@ fn corpus_keys_round_trip_and_match_live_layouts() {
         );
         match *record {
             KeyRecord::Stat { dev, ino } => {
-                let key = StatFileId::from_word(dev, ino);
+                let key = StatFileId::from_word(dev, ino, None);
                 assert_eq!((key.dev.word(), key.ino), (dev, ino), "{provenance}");
                 // The word layout is the live glibc one.
                 assert_eq!(
@@ -185,7 +185,7 @@ fn corpus_keys_round_trip_and_match_live_layouts() {
                 );
             }
             KeyRecord::Makedev { major, minor, ino } => {
-                let key = StatFileId::from_word(libc::makedev(major, minor), ino);
+                let key = StatFileId::from_word(libc::makedev(major, minor), ino, None);
                 assert_eq!(
                     key.dev.decode(),
                     Device {

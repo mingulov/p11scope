@@ -452,7 +452,7 @@ fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
     for failure in 0..4 {
         let mut fixture = BracketFixture::new(8, false);
         let meta = std::fs::metadata(&fixture.path).unwrap();
-        let identity = scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino());
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino(), None);
         fixture.mapped = Some((identity, identity));
         fixture.fail_open_b = failure == 1;
         fixture.fail_read_b = failure == 2;

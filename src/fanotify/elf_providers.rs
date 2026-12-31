@@ -8,12 +8,15 @@ use p11scope_manifest::identity::{ProofRefusal, RefusalCause};
 
 /// Kernel identity of the opened file behind a held fd.
 #[cfg(test)]
-pub(crate) fn file_identity(file: &std::fs::File) -> Result<(u64, u64), String> {
-    use std::os::unix::fs::MetadataExt;
+pub(crate) fn file_identity(
+    file: &std::fs::File,
+) -> Result<scopekit_identity::file::keys::StatFileId, String> {
     let meta = file
         .metadata()
         .map_err(|error| format!("metadata failed: {error}"))?;
-    Ok((meta.dev(), meta.ino()))
+    Ok(scopekit_identity::file::keys::StatFileId::from_metadata(
+        &meta,
+    ))
 }
 
 /// Check-once generation key: the stamp of a held fd. An in-place rewrite is

@@ -169,13 +169,13 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         "the fixture scan names the staged key"
     );
     let file = std::fs::File::open(&library).unwrap();
-    let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();
+    let identity = crate::fanotify::file_identity(&file).unwrap();
     assert!(
         !session.attached_requests.is_empty(),
         "the apply attached slots"
     );
     assert!(
-        !engine.provider_attached_for_test((dev, ino), &session),
+        !engine.provider_attached_for_test(identity, &session),
         "no stamps yet: the attach side is down"
     );
     // The attach completes between passes: every attached slot gains
@@ -191,7 +191,7 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         session.scripted_links.insert(slot);
     }
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "stamps landed: the attach side holds"
     );
     // Sanity: the staged key is rejected nowhere durable yet.
@@ -232,7 +232,7 @@ fn member_stop_trial_only_rejection_keeps_a_live_hold_attached() {
         "a trial-only rejection records no refusal"
     );
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "the slots stay live"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -267,7 +267,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    let (staged_key, file, (dev, ino)) =
+    let (staged_key, file, identity) =
         stage_and_stamp(&mut engine, &mut io, &mut session, &library1);
     assert_eq!(
         module1.key, staged_key,
@@ -324,7 +324,7 @@ fn member_stop_trial_mixed_newcomers_clear_trial_keys_before_rebuild() {
         "a trial-only rejection records no refusal"
     );
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "the slots stay live"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -367,7 +367,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     engine.member_stops.member_budget = Some(std::time::Duration::from_secs(30));
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    let (staged_key, file, (dev, ino)) =
+    let (staged_key, file, identity) =
         stage_and_stamp(&mut engine, &mut io, &mut session, &library1);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
@@ -431,7 +431,7 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         "a first-build-only rejection records no refusal"
     );
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "the slots stay live"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -458,7 +458,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
     let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    let (staged_key, file, (dev, ino)) =
+    let (staged_key, file, identity) =
         stage_and_stamp(&mut engine, &mut io, &mut session, &library);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     // First-build pollution: the failed first build queued the key;
@@ -493,7 +493,7 @@ fn member_stop_trial_entry_discards_first_build_pollution() {
         "a trial-only rejection records no refusal"
     );
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "the slots stay live"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));
@@ -519,7 +519,7 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
     let StoppedMapper { library, mut io, mut engine, .. } = stopped_mapper(&fixture);
     let mut session = ScriptedSession::default();
     hold_mapper(&mut engine, &mut io, &mut session);
-    let (staged_key, file, (dev, ino)) =
+    let (staged_key, file, identity) =
         stage_and_stamp(&mut engine, &mut io, &mut session, &library);
     assert!(!engine.publish.pinned.rejects(staged_key), "nothing committed");
     assert!(
@@ -557,7 +557,7 @@ fn member_stop_trial_all_broken_discards_the_broken_trial_key() {
         "a trial-only rejection records no refusal"
     );
     assert!(
-        engine.provider_attached_for_test((dev, ino), &session),
+        engine.provider_attached_for_test(identity, &session),
         "the slots stay live"
     );
     engine.service_member_stops(&mut io, &mut session, Some(10_000_000));

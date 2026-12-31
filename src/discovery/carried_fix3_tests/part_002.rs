@@ -380,7 +380,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     let (mut engine, object) = fix3_seed_carrier(938);
     let witness_pin =
         scopekit_identity::file::change::pin_of(&File::open("/dev/null").unwrap()).unwrap();
-    let witness_stamp = scopekit_identity::Stamp::joined(0, witness_pin);
+    let witness_stamp = scopekit_identity::Stamp::joined(0, witness_pin, None);
     engine.prearm_watch.prearm_witness = Some(BTreeMap::from([(
         object,
         WitnessProof {
@@ -744,7 +744,6 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
     // files stages the proven file and never the drain store's
     // colliding file.
     use crate::discovery::identity::test_fixture::real_scan_pin;
-    use std::os::unix::fs::MetadataExt as _;
     const PROOFS: usize = super::GRAPH_STRIDE + 1;
     let dir = tempfile::tempdir().expect("learned backing dir");
     let mut pins = PinnedObjects::empty();
@@ -820,12 +819,12 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
         let skips = store_b.absorb(real_scan_pin(&backing, None, 400, &sha));
         assert!(skips.is_empty(), "{skips:?}");
     }
-    let colliding: BTreeSet<(u64, u64)> = store_b
+    let colliding: BTreeSet<scopekit_identity::file::keys::StatFileId> = store_b
         .pinned()
         .map(|pin| {
             let file = store_b.file_for(pin.id).expect("a colliding file");
             let meta = file.metadata().expect("stat the colliding file");
-            (meta.dev(), meta.ino())
+            scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
         })
         .collect();
     assert_eq!(colliding.len(), PROOFS, "every colliding file is distinct");
@@ -853,7 +852,7 @@ fn carried_fix4_deferred_drain_uses_proving_store() {
         .expect("stat the proven backing");
     assert_eq!(
         staged.stamp.numbers(),
-        (right.dev(), right.ino()),
+        scopekit_identity::file::keys::StatFileId::from_metadata(&right),
         "the drain stages the proven file"
     );
 }

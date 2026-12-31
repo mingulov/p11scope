@@ -849,7 +849,7 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
             file: crate::discovery::scan::InspectedFileKey {
                 device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 11,
-                stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
+                stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap(), None),
             },
             exec: None,
         };

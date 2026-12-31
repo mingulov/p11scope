@@ -23,7 +23,7 @@
             panic!("fixture device does not fit: {:?}", key.device);
         };
         MappedFile {
-            identity: StatFileId::from_word(libc::makedev(major, minor), key.inode),
+            identity: StatFileId::from_word(libc::makedev(major, minor), key.inode, None),
             fs_magic: Some(0xef53),
         }
     }

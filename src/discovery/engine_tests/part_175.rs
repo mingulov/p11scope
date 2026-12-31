@@ -396,7 +396,8 @@ fn many_unread_tables_share_the_scans_of_a_tick() {
 #[test]
 fn tables_of_learned_files_past_the_limit_are_named() {
     let mut load = LearnedLoad::new(|_| true);
-    let identity = |number| (1, number);
+    let identity =
+        |number| scopekit_identity::file::keys::StatFileId::from_word(1, number, None);
     let key = |number| ObjectKey {
         device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: number,

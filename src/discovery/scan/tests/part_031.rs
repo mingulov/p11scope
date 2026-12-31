@@ -44,7 +44,7 @@ impl PlainFileFixture {
 
     fn identity(file: &std::fs::Metadata) -> StatFileId {
         use std::os::unix::fs::MetadataExt as _;
-        StatFileId::from_word(file.dev(), file.ino())
+        StatFileId::from_word(file.dev(), file.ino(), None)
     }
 
     fn behind(&self, start: u64) -> &File {
@@ -275,7 +275,7 @@ fn a_full_cache_forgets_known_files() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let limits = || tight_export_limits(export_cache_bytes(&key(1), &facts) * 2);
@@ -421,7 +421,7 @@ fn file_facts_expire_spread_over_a_quarter_of_the_longest_lifetime() {
     let key = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 9,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     let mut budget = CaptureWorkBudget::default();
     assert!(budget.note_table_cap_refusal(key, "too many".into()));
@@ -439,7 +439,7 @@ fn a_file_of_a_squashfs_or_erofs_image_is_not_marked() {
         inode: 5,
     };
     let held = |magic| MappedFile {
-        identity: StatFileId::from_word(libc::makedev(8, 1), 5),
+        identity: StatFileId::from_word(libc::makedev(8, 1), 5, None),
         fs_magic: Some(magic),
     };
     assert_eq!(bracket::plain_rule(key, &held(0xEF53)), Plain::ByKey);

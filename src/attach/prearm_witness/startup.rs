@@ -117,10 +117,9 @@ impl<B: FinalizeBackend> StartupWitness<B> {
         // a window still emitted). Diagnostics-gated; tests stay silent.
         if crate::run::capture_diagnostics_on() {
             for slot in &verdict.slots {
+                let (dev, ino) = slot.stamp.numbers().bare_numbers();
                 eprintln!(
-                    "p11scope: pre-arm witness: watched file (dev {} ino {}): {:?}",
-                    slot.stamp.numbers().0,
-                    slot.stamp.numbers().1,
+                    "p11scope: pre-arm witness: watched file (dev {dev} ino {ino}): {:?}",
                     slot.verdict
                 );
             }
@@ -339,7 +338,9 @@ pub(crate) fn start_with<B: WitnessBackend>(
     let mut mountinfo_cache: Option<Option<String>> = None;
     let mut files: Vec<WitnessFile> = Vec::new();
     for (index, (path, file, stamp)) in opened.into_iter().enumerate() {
-        let (_, ino) = stamp.numbers();
+        // Bare numbers: the calibration slot carries a kernel inode,
+        // which has no birth.
+        let (_, ino) = stamp.numbers().bare_numbers();
         cfg.calib_tid = tid;
         cfg.calib_index = index as u32;
         backend

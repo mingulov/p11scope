@@ -316,7 +316,7 @@ fn inventory_carried_cold_entries_are_reclaimed_before_a_live_entry() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
@@ -360,7 +360,7 @@ fn inventory_refused_byte_ceiling_insertion_keeps_carried_entries() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -417,7 +417,7 @@ fn inventory_byte_ceiling_evicts_until_the_insertion_fits() {
     let key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let small_bytes = export_cache_bytes(&key(0), &facts);
@@ -481,7 +481,7 @@ fn decode_cursor_for_test(
         file: InspectedFileKey {
             device: Device { major: 8, minor: 1 },
             inode,
-            stamp: scopekit_identity::Stamp::joined(7, pin_of(&file).unwrap()),
+            stamp: scopekit_identity::Stamp::joined(7, pin_of(&file).unwrap(), None),
         },
         exec: None,
     };

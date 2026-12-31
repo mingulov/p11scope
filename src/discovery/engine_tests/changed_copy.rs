@@ -473,7 +473,10 @@ fn the_tables_of_a_library_and_of_its_copy_are_kept_apart() {
         }
         engine.publish.modules = modules;
         engine.learn.unread_tables.clear();
-        engine.owe_table_for_test(key, (key.inode, 0));
+        engine.owe_table_for_test(
+            key,
+            scopekit_identity::file::keys::StatFileId::from_word(key.inode, 0, None),
+        );
         assert_eq!(!engine.learn.unread_tables.is_empty(), owed, "{shown}");
     }
 

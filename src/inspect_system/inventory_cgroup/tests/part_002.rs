@@ -391,7 +391,7 @@ fn object_confirmation_stop_after_returning_metadata_blocks_next_check() {
             let metadata = self.file.metadata().map_err(|error| error.to_string())?;
             self.reads.fetch_add(1, Ordering::SeqCst);
             Ok(scopekit_identity::file::mapped::MappedFile {
-                identity: scopekit_identity::file::keys::StatFileId::from_word(metadata.dev(), metadata.ino()),
+                identity: scopekit_identity::file::keys::StatFileId::from_word(metadata.dev(), metadata.ino(), None),
                 fs_magic: None,
             })
         }

@@ -187,7 +187,17 @@ pub(super) fn classify_launch_file(launch_file: &File) -> io::Result<(LaunchKind
             "owned command must be a regular executable file",
         ));
     }
-    let identity = Stamp::of(&metadata);
+    // Like-for-like with the pre-exec check below, which stats raw: a
+    // `stat` buffer carries no birth, so neither leg names one here.
+    let identity = {
+        use std::os::unix::io::AsRawFd as _;
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `fstat` fills the buffer on success; the file is open.
+        if unsafe { libc::fstat(launch_file.as_raw_fd(), &mut stat) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Stamp::of_stat(&stat)
+    };
     // Past the cap no whole read runs: classify from bounded sniffs
     // (the kernel decides the rest at exec), refusing only files
     // with neither magic.

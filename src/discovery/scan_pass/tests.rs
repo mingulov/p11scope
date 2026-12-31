@@ -421,7 +421,7 @@ fn admission_owner2c_hash_resume_carries_offsets() {
         InspectedFileKey {
             device: Device { major: 0, minor: 1 },
             inode,
-            stamp: scopekit_identity::Stamp::joined(7, pin),
+            stamp: scopekit_identity::Stamp::joined(7, pin, None),
         }
     }
     let mut pass = detailed(u64::MAX, u64::MAX);
@@ -718,7 +718,7 @@ fn decode_cursor_key_debug_redacts_exec_bytes() {
         file: InspectedFileKey {
             device: Device { major: 8, minor: 1 },
             inode: 11,
-            stamp: scopekit_identity::Stamp::joined(7, pin),
+            stamp: scopekit_identity::Stamp::joined(7, pin, None),
         },
         exec: Some(secret.to_vec()),
     };

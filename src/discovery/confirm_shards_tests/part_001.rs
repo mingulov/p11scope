@@ -27,7 +27,7 @@ fn key(inode: u64) -> ObjectKey {
 }
 
 fn vm_file(inode: u64) -> StatFileId {
-    StatFileId::from_word(37, inode)
+    StatFileId::from_word(37, inode, None)
 }
 
 fn line(start: u64, perms: &str, inode: u64, path: &str) -> String {

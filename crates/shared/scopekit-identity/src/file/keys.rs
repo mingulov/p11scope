@@ -17,7 +17,7 @@
 //!
 //! ```compile_fail,E0308
 //! use scopekit_identity::file::keys::{KernelFileId, StatFileId};
-//! let stat = StatFileId::from_word(37, 9);
+//! let stat = StatFileId::from_word(37, 9, None);
 //! let kernel = KernelFileId::from_word(37, 9);
 //! let _ = stat == kernel;
 //! ```
@@ -25,7 +25,7 @@
 //! ```compile_fail,E0308
 //! use scopekit_identity::file::keys::StatFileId;
 //! use scopekit_procfs::maps::ObjectKey;
-//! let stat = StatFileId::from_word(37, 9);
+//! let stat = StatFileId::from_word(37, 9, None);
 //! let maps = ObjectKey::from_row(0, 37, 9);
 //! let _ = stat == maps;
 //! ```
@@ -37,18 +37,43 @@
 //! let maps = ObjectKey::from_row(0, 37, 9);
 //! let _ = kernel == maps;
 //! ```
+//!
+//! No identity without a named birth: the word constructor takes the
+//! birth, so a forgotten one fails to compile (E0061):
+//!
+//! ```compile_fail,E0061
+//! use scopekit_identity::file::keys::StatFileId;
+//! let _ = StatFileId::from_word(37, 9);
+//! ```
 
 use crate::dev::{KernelDev, StatDev};
 #[cfg(doc)]
 use scopekit_procfs::maps::ObjectKey;
 use std::os::unix::fs::MetadataExt as _;
 
-/// A file's fstat identity: the userspace `st_dev` word plus inode.
+/// A file's fstat identity: the userspace `st_dev` word plus inode,
+/// plus the birth the filesystem gave the file at creation.
 ///
 /// From `fstat`/`statx` (`metadata.dev()`, `metadata.ino()`), and from
 /// `map_files` stats (which render the same domain on both sides of
 /// the 6.8 overlay change). Never compare with [`KernelFileId`] or
 /// [`ObjectKey`].
+///
+/// The birth tells a file from a successor under reused numbers: ext4
+/// and xfs give a deleted file's numbers to the next new file at once,
+/// so a remembered answer about the old one must not count for the new
+/// one. It is read from the same [`std::fs::Metadata`] as the numbers
+/// (one stat call; a write never changes it), so no caller holds the
+/// one without the other. Equality, order and hash include it.
+///
+/// What an unknown birth means, decided here once: a filesystem
+/// without a birth time reads as today (two unknown births with equal
+/// numbers are equal). A known birth never equals an unknown one:
+/// without a second proof nothing is "equal to every file"; the miss
+/// re-proves instead, which is the safe direction. The only way to
+/// make one without reading is [`StatFileId::from_word`], which names
+/// the birth explicitly, and [`StatFileId::from_stat`], whose buffer
+/// carries none.
 ///
 /// The identity of the file the kernel installed in one mapping (the VMA's
 /// `vm_file`), read by following `/proc/<pid>/map_files/<start>-<end>`:
@@ -102,10 +127,14 @@ pub struct StatFileId {
     pub dev: StatDev,
     /// The inode number.
     pub ino: u64,
+    /// When the filesystem made the file, `None` where it tells none.
+    /// Private: outside this module nothing pairs numbers with a birth.
+    born: Option<std::time::SystemTime>,
 }
 
 impl StatFileId {
-    /// Build from opened-file metadata: `(st_dev, st_ino)`.
+    /// Build from opened-file metadata: `(st_dev, st_ino)` and the birth
+    /// from the same reading.
     ///
     /// Ports `FileIdentity::of`
     /// (`src/discovery/identity/file_proofs_keys.rs`) and
@@ -118,6 +147,7 @@ impl StatFileId {
         Self {
             dev: StatDev::from_word(metadata.dev()),
             ino: metadata.ino(),
+            born: metadata.created().ok(),
         }
     }
 
@@ -126,24 +156,67 @@ impl StatFileId {
     /// Ports the `MapFilesDir::identity` construction
     /// (`src/discovery/identity/file_proofs_keys.rs`), which reads
     /// `stat.st_dev` and `stat.st_ino` from its `fstatat` buffer instead
-    /// of going through [`std::fs::Metadata`].
+    /// of going through [`std::fs::Metadata`]. A `stat` buffer carries
+    /// no birth, so the birth is unknown, named here once.
     pub fn from_stat(stat: &libc::stat) -> Self {
         Self {
             dev: StatDev::from_word(stat.st_dev),
             ino: stat.st_ino,
+            born: None,
         }
     }
 
-    /// Build from a raw `st_dev` word and inode number.
+    /// Build from a raw `st_dev` word, inode number and birth.
     ///
     /// The word-constructor for recorded corpora and for call sites
     /// that already hold the word (never a maps or kernel word: wrap
     /// those in [`KernelDev`] and build a [`KernelFileId`] instead).
-    pub const fn from_word(dev: u64, ino: u64) -> Self {
+    /// The birth is named explicitly: pass what the recording says, or
+    /// `None` where the source has none — a filesystem without birth
+    /// time then reads as today.
+    pub const fn from_word(dev: u64, ino: u64, born: Option<std::time::SystemTime>) -> Self {
         Self {
             dev: StatDev::from_word(dev),
             ino,
+            born,
         }
+    }
+
+    /// Build from a raw `statx` buffer: device, inode and birth.
+    ///
+    /// The numbers and the birth of one `statx` call, so a `map_files`
+    /// range read through a held directory compares like-for-like with
+    /// the same entry read through [`StatFileId::from_metadata`]. The
+    /// birth is unknown where the filesystem tells none (the `BTIME`
+    /// bit clear, or a zero stamp).
+    pub fn from_statx(statx: &libc::statx) -> Self {
+        let born = (statx.stx_mask & libc::STATX_BTIME != 0
+            && (statx.stx_btime.tv_sec != 0 || statx.stx_btime.tv_nsec != 0))
+            .then(|| {
+                u64::try_from(statx.stx_btime.tv_sec)
+                    .ok()
+                    .and_then(|secs| {
+                        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(
+                            secs,
+                            statx.stx_btime.tv_nsec,
+                        ))
+                    })
+            })
+            .flatten();
+        Self {
+            dev: StatDev::from_word(libc::makedev(statx.stx_dev_major, statx.stx_dev_minor)),
+            ino: statx.stx_ino,
+            born,
+        }
+    }
+
+    /// The bare `(st_dev, ino)` numbers, ignoring the birth. Only for a
+    /// file held open, which pins its numbers so no successor can take
+    /// them, and for building keys in domains without a birth (a maps
+    /// row, a kernel record — other types by design). Every remembered
+    /// comparison across unheld observations uses `==`.
+    pub const fn bare_numbers(self) -> (u64, u64) {
+        (self.dev.word(), self.ino)
     }
 }
 
@@ -191,8 +264,9 @@ mod tests {
 
     #[test]
     fn stat_key_round_trips_through_its_word() {
-        let key = StatFileId::from_word(37, 9);
+        let key = StatFileId::from_word(37, 9, None);
         assert_eq!((key.dev.word(), key.ino), (37, 9));
+        assert_eq!(key.bare_numbers(), (37, 9));
     }
 
     #[test]
@@ -206,11 +280,58 @@ mod tests {
         // Positive half: equality holds within each domain (the
         // negative half — no cross-domain `PartialEq` — is pinned by
         // the module's `compile_fail` doctests).
-        assert_eq!(StatFileId::from_word(37, 9), StatFileId::from_word(37, 9));
-        assert_ne!(StatFileId::from_word(37, 9), StatFileId::from_word(37, 10));
+        let id = |ino| StatFileId::from_word(37, ino, None);
+        assert_eq!(id(9), id(9));
+        assert_ne!(id(9), id(10));
         assert_eq!(
             KernelFileId::from_word(37, 9),
             KernelFileId::from_word(37, 9)
         );
+    }
+
+    #[test]
+    fn the_birth_tells_a_successor_from_the_deleted_file() {
+        let born = |secs| {
+            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+        };
+        let old = StatFileId::from_word(37, 9, born(100));
+        let successor = StatFileId::from_word(37, 9, born(200));
+        assert_ne!(old, successor);
+        let hash = |id: StatFileId| {
+            use std::hash::{Hash, Hasher as _};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            id.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_ne!(hash(old), hash(successor));
+        assert_eq!(old, StatFileId::from_word(37, 9, born(100)));
+        // A filesystem without a birth time reads as today: two
+        // unknown births with equal numbers are equal, but a known
+        // birth never equals an unknown one.
+        assert_eq!(
+            StatFileId::from_word(37, 9, None),
+            StatFileId::from_word(37, 9, None)
+        );
+        assert_ne!(old, StatFileId::from_word(37, 9, None));
+        // The bare numbers still name the file for its holder.
+        assert_eq!(old.bare_numbers(), successor.bare_numbers());
+    }
+
+    #[test]
+    fn metadata_reads_the_birth_with_the_numbers() {
+        let path = std::env::temp_dir().join(format!("stat-id-born-{}", std::process::id()));
+        std::fs::write(&path, b"bytes").unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        let id = StatFileId::from_metadata(&meta);
+        assert_eq!((id.dev.word(), id.ino), (meta.dev(), meta.ino()));
+        assert_eq!(id.bare_numbers(), (meta.dev(), meta.ino()));
+        match meta.created().ok() {
+            Some(born) => assert_eq!(
+                id,
+                StatFileId::from_word(meta.dev(), meta.ino(), Some(born))
+            ),
+            None => assert_eq!(id, StatFileId::from_word(meta.dev(), meta.ino(), None)),
+        }
+        std::fs::remove_file(&path).unwrap();
     }
 }

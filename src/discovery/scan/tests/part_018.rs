@@ -22,7 +22,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     let stale_key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(7, pin),
+        stamp: scopekit_identity::Stamp::joined(7, pin, None),
     };
     for inode in 0..4u64 {
         let key = stale_key(inode);
@@ -30,7 +30,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
         assert!(first.note_elf_export_facts(key, export_facts.clone()));
         assert!(first.note_table_cap_refusal(key, "stale table-cap refusal".into()));
         assert!(first.note_loader_elf_facts(
-            scopekit_identity::Stamp::joined(100 + inode, pin),
+            scopekit_identity::Stamp::joined(100 + inode, pin, None),
             loader_facts.clone(),
         ));
     }
@@ -61,9 +61,9 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     let fresh = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 99,
-        stamp: scopekit_identity::Stamp::joined(8, pin),
+        stamp: scopekit_identity::Stamp::joined(8, pin, None),
     };
-    let fresh_loader = scopekit_identity::Stamp::joined(999, pin);
+    let fresh_loader = scopekit_identity::Stamp::joined(999, pin, None);
     assert!(second.inspected_file(&fresh).is_none());
     assert!(second.elf_export_facts_for(&fresh).is_none());
     assert!(second.table_cap_refusal_for(&fresh).is_none());
@@ -72,7 +72,7 @@ fn inventory_stale_carried_entries_are_reclaimed_for_new_files() {
     // would otherwise pick it first, so surviving the insertion proves
     // touched carried entries are protected.
     let used_stale = stale_key(0);
-    let used_loader = scopekit_identity::Stamp::joined(100, pin);
+    let used_loader = scopekit_identity::Stamp::joined(100, pin, None);
     assert!(second.inspected_file(&used_stale).is_some());
     assert!(second.elf_export_facts_for(&used_stale).is_some());
     assert!(second.table_cap_refusal_for(&used_stale).is_some());
@@ -574,7 +574,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
         !preopen_group_single_path(group, &parsed_index),
         "premise: the all-deleted group is not single-path"
     );
-    let identity = StatFileId::from_word(37, 9);
+    let identity = StatFileId::from_word(37, 9, None);
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     // The joined consult key: the observer namespace (the fixture
@@ -667,7 +667,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
         preopen_group_single_path(group, &parsed_index),
         "premise: the mixed deleted+usable group is single-path"
     );
-    let identity = StatFileId::from_word(37, 9);
+    let identity = StatFileId::from_word(37, 9, None);
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     // The joined consult key: the observer namespace (the fixture

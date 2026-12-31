@@ -46,7 +46,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
     let held = std::fs::File::open(&path).unwrap();
     let identity = |file: &std::fs::File| {
         let metadata = file.metadata().unwrap();
-        StatFileId::from_word(metadata.dev(), metadata.ino())
+        StatFileId::from_word(metadata.dev(), metadata.ino(), None)
     };
     let physical = identity(&held);
     let (mut child, ready) = D4ZombieChild::spawn(&path);
@@ -331,7 +331,7 @@ fn privileged_a_data_only_mapper_of_an_identity_key_is_never_attributed_on_ext4(
     let key_k = ObjectKey::of(&line);
     let index = index_binding(
         key_k,
-        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode),
+        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode, None),
         Some(0xef53),
     );
     assert!(

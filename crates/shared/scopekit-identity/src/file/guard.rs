@@ -346,7 +346,7 @@ mod tests {
 
     fn held(dev: u64, ino: u64, magic: Option<u64>) -> MappedFile {
         MappedFile {
-            identity: StatFileId::from_word(dev, ino),
+            identity: StatFileId::from_word(dev, ino, None),
             fs_magic: magic,
         }
     }
@@ -370,7 +370,7 @@ mod tests {
         assert!(original_file_witness_required(&overlay, &overlay.identity));
         assert!(!original_file_witness_required(
             &overlay,
-            &StatFileId::from_word(47, 9)
+            &StatFileId::from_word(47, 9, None)
         ));
         assert!(!original_file_witness_required(&ext4, &ext4.identity));
         assert!(!original_file_witness_required(
@@ -384,7 +384,7 @@ mod tests {
         let (a, b) = (1u32, 2u32);
         let group = [&a, &b];
         let ok = |id: StatFileId| -> std::io::Result<StatFileId> { Ok(id) };
-        let id = StatFileId::from_word(37, 9);
+        let id = StatFileId::from_word(37, 9, None);
         assert!(pin_proof_assembly(&group, 0, &a, ok(id), vec![(&b, ok(id))]).is_some());
         // Opened index addresses the wrong entry.
         assert!(pin_proof_assembly(&group, 1, &a, ok(id), vec![(&b, ok(id))]).is_none());

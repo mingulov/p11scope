@@ -60,7 +60,7 @@ fn exe() -> ExeIdentity {
 /// file per inode on a subvolume-style device (never the maps device, as
 /// on btrfs).
 fn vm_file(inode: u64) -> StatFileId {
-    StatFileId::from_word(37, inode)
+    StatFileId::from_word(37, inode, None)
 }
 
 /// The objects a deep scan of `entries` examined: every caller range's

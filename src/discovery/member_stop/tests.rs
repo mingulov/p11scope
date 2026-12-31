@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::discovery::identity::kernel_key::KernelFile;
+use scopekit_identity::file::keys::StatFileId;
 /// Backstop coverage classifies every service total: attached
 /// holds prove coverage, every unattached end counts (each filed
 /// its first-use row), and every other end is neutral. The table
@@ -216,25 +217,25 @@ fn staged_keys_record_every_staging_under_the_cap() {
     };
     let mut state = MemberStopState::default();
     // Every staging records, stop-queued or not.
-    state.note_staged_key((0, 1).into(), key);
-    assert_eq!(state.staged_keys.get(&(0, 1).into()), Some(&key));
+    state.note_staged_key(StatFileId::from_word(0, 1, None).into(), key);
+    assert_eq!(state.staged_keys.get(&StatFileId::from_word(0, 1, None).into()), Some(&key));
     let key2 = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 8,
     };
-    state.note_staged_key((0, 1).into(), key2);
+    state.note_staged_key(StatFileId::from_word(0, 1, None).into(), key2);
     assert_eq!(state.staged_keys.len(), 1);
-    assert_eq!(state.staged_keys.get(&(0, 1).into()), Some(&key2));
+    assert_eq!(state.staged_keys.get(&StatFileId::from_word(0, 1, None).into()), Some(&key2));
     // Past the cap a key goes unrecorded and counted.
     for index in 2..=(MEMBER_STOP_STAGED_CAP as u64 + 1) {
-        state.note_staged_key((0, index).into(), key);
+        state.note_staged_key(StatFileId::from_word(0, index, None).into(), key);
     }
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     assert_eq!(state.stats.stop_staged_overflow, 1);
     assert!(
         !state
             .staged_keys
-            .contains_key(&(0, MEMBER_STOP_STAGED_CAP as u64 + 1).into()),
+            .contains_key(&StatFileId::from_word(0, MEMBER_STOP_STAGED_CAP as u64 + 1, None).into()),
         "the excess identity goes unrecorded"
     );
 }
@@ -251,16 +252,16 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
             device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
             inode: 100 + index,
         };
-        state.note_staged_key((0, index).into(), key);
+        state.note_staged_key(StatFileId::from_word(0, index, None).into(), key);
     }
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     let moved = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 999_999,
     };
-    state.note_staged_key((0, 0).into(), moved);
+    state.note_staged_key(StatFileId::from_word(0, 0, None).into(), moved);
     assert_eq!(
-        state.staged_keys.get(&(0, 0).into()),
+        state.staged_keys.get(&StatFileId::from_word(0, 0, None).into()),
         Some(&moved),
         "the forward map takes the new key"
     );
@@ -275,8 +276,7 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
 fn refused_file(number: u64) -> scopekit_identity::Stamp {
     scopekit_identity::Stamp::joined(
         0,
-        scopekit_identity::file::change::Pin::from_parts(number, 0, (0, 0)),
-    )
+        scopekit_identity::file::change::Pin::from_parts(number, 0, (0, 0)), None)
 }
 
 /// A refused staging past the refused cap stays unretained and
@@ -480,12 +480,12 @@ fn a_stopping_row_opened_through_map_files_must_be_the_stopped_inode() {
 fn stop_staged_identities_are_bounded_and_the_overflow_counts() {
     let mut state = MemberStopState::default();
     for ino in 0..MEMBER_STOP_STAGED_CAP as u64 + 3 {
-        state.note_stop_staged((7, ino).into());
+        state.note_stop_staged(StatFileId::from_word(7, ino, None).into());
     }
     assert_eq!(state.stop_staged.len(), MEMBER_STOP_STAGED_CAP);
     assert_eq!(state.stats.stop_staged_overflow, 3);
     // A retained identity stays retained.
-    state.note_stop_staged((7, 0).into());
+    state.note_stop_staged(StatFileId::from_word(7, 0, None).into());
     assert_eq!(state.stats.stop_staged_overflow, 3);
 }
 

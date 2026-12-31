@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::discovery::identity::kernel_key::{FileId, KernelFile, OpenedAs};
+use scopekit_identity::file::keys::StatFileId;
 
 /// One provider file the drain proved on held bytes: the open fd pins the
 /// exact inode across process death, rename and delete, so the engine's
@@ -117,11 +118,13 @@ pub(crate) const LEARN_UNSETTLED_STRIKES: u8 = 3;
 pub(crate) struct LearnCache {
     pub(super) decided: HashMap<FileGeneration, bool>,
     pub(super) doubted: HashMap<FileGeneration, String>,
-    pub(super) unstable: HashMap<(u64, u64), u8>,
+    /// Churn strikes per file, birth included: a successor under reused
+    /// numbers strikes fresh instead of inheriting stale ones.
+    pub(super) unstable: HashMap<StatFileId, u8>,
     /// Files a look admitted as a possible provider, whatever it then
-    /// concluded, by (dev, ino): a provider rewritten in place passes
+    /// concluded, by identity: a provider rewritten in place passes
     /// through states with no ELF header, and that churn still counts.
-    pub(super) admitted: HashSet<(u64, u64)>,
+    pub(super) admitted: HashSet<StatFileId>,
 }
 
 impl LearnCache {
@@ -134,14 +137,14 @@ impl LearnCache {
         self.decided.len() + self.doubted.len()
     }
 
-    pub(crate) fn note_admitted(&mut self, identity: (u64, u64)) {
+    pub(crate) fn note_admitted(&mut self, identity: StatFileId) {
         if self.admitted.len() >= LEARN_CACHE_CAP {
             self.admitted.clear();
         }
         self.admitted.insert(identity);
     }
 
-    pub(crate) fn was_admitted(&self, identity: (u64, u64)) -> bool {
+    pub(crate) fn was_admitted(&self, identity: StatFileId) -> bool {
         self.admitted.contains(&identity)
     }
 
@@ -202,7 +205,7 @@ impl LearnCache {
     /// refiling; a settled verdict clears them (see `note_decided`
     /// and `note_doubted`). Pressure drops tracking like the doubt
     /// park: forgetting strikes only delays a gap, never a verdict.
-    pub(crate) fn strike_unstable(&mut self, identity: (u64, u64)) -> bool {
+    pub(crate) fn strike_unstable(&mut self, identity: StatFileId) -> bool {
         let prev = self.unstable.get(&identity).copied().unwrap_or(0);
         let next = prev.saturating_add(1).min(LEARN_UNSETTLED_STRIKES);
         self.unstable.insert(identity, next);

@@ -428,7 +428,7 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn provider_attached_for_test(
         &self,
-        identity: (u64, u64),
+        identity: scopekit_identity::file::keys::StatFileId,
         session: &dyn EngineSession,
     ) -> bool {
         self.provider_object_attached(&identity.into(), session)
@@ -496,8 +496,7 @@ impl Engine {
                 providers: vec![
                     Stamp::joined(
                         u64::MAX,
-                        scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)),
-                    )
+                        scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)), None)
                     .into(),
                 ],
                 since_ns,

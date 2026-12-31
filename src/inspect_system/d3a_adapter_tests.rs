@@ -93,7 +93,7 @@ impl ObjectChecks for Held {
     }
     fn mapped_identity(&self, _: PinnedObjectId) -> Result<MappedFile, String> {
         Ok(MappedFile {
-            identity: StatFileId::from_word(37, 7001),
+            identity: StatFileId::from_word(37, 7001, None),
             fs_magic: Some(0x01021994),
         })
     }

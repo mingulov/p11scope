@@ -64,13 +64,15 @@ fn learned_pin_waits_when_the_capture_allowance_is_used_up() {
 /// past the cap cannot take another retry slot.
 #[test]
 fn learned_pin_failure_files_immediately_past_retry_map_cap() {
+    use scopekit_identity::file::keys::StatFileId;
     let (fixture, _view, _module, _pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let (mut engine, stamp, _drain_alive) = queue_learned(&library);
     // Fill the retry map with foreign identities up to its cap; the new
     // candidate's identity is not among them.
     for index in 0u64..128 {
-        let foreign = (u64::MAX - index, u64::MAX - 1000 - index);
+        let foreign =
+            StatFileId::from_word(u64::MAX - index, u64::MAX - 1000 - index, None);
         assert_ne!(foreign, stamp.numbers());
         engine.learn.learned_pin_retries.insert(foreign.into(), 1);
     }

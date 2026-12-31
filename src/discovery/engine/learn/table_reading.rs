@@ -8,6 +8,7 @@
 use super::*;
 use crate::discovery::engine::rewritten_files::{doubled_pause, maps_deadline, pin_maps};
 use crate::discovery::identity::kernel_key::are_apart;
+use scopekit_identity::file::keys::StatFileId;
 
 const SECOND: u64 = 1_000_000_000;
 /// Processes remembered for one file.
@@ -42,8 +43,9 @@ struct Opener {
 /// A learned file whose function table was not read yet.
 #[derive(Debug)]
 pub(in crate::discovery::engine) struct UnreadTable {
-    /// The file as the learner names it.
-    identity: (u64, u64),
+    /// The file as the learner names it, birth included: the openers
+    /// of a successor under reused numbers do not join this table.
+    identity: StatFileId,
     openers: BTreeMap<u32, Opener>,
     due: u64,
     /// The end of the second in which it had its last turn.
@@ -55,7 +57,7 @@ pub(in crate::discovery::engine) struct UnreadTable {
 }
 
 impl UnreadTable {
-    fn new(identity: (u64, u64), openers: impl IntoIterator<Item = u32>) -> Self {
+    fn new(identity: StatFileId, openers: impl IntoIterator<Item = u32>) -> Self {
         let openers = openers.into_iter().take(OPENERS);
         Self {
             identity,
@@ -206,7 +208,7 @@ fn maps_of(pid: u32, key: ObjectKey, deadline: std::time::Instant) -> Maps {
 
 impl LearnState {
     /// `pid` opened a file. Only one whose table is still to be read matters.
-    pub(super) fn note_opener(&mut self, identity: (u64, u64), pid: u32) {
+    pub(super) fn note_opener(&mut self, identity: StatFileId, pid: u32) {
         let mut files = self.unread_tables.values_mut();
         if let Some(file) = files.find(|file| file.identity == identity) {
             file.opened_by(pid);
@@ -227,7 +229,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn owe_table(
         &mut self,
         key: ObjectKey,
-        identity: (u64, u64),
+        identity: StatFileId,
         openers: &BTreeSet<u32>,
     ) {
         let settled = |read| matches!(read, Some(ReadTable::Beyond | ReadTable::Known));
@@ -250,7 +252,7 @@ impl Engine {
     pub(in crate::discovery::engine) fn owe_table_for_test(
         &mut self,
         key: ObjectKey,
-        identity: (u64, u64),
+        identity: StatFileId,
     ) {
         self.owe_table(key, identity, &BTreeSet::new());
     }
@@ -476,7 +478,7 @@ mod tests {
     #[test]
     fn readers_of_a_file_do_not_keep_out_the_process_that_maps_it() {
         const MAPPER: u32 = 1_000_000;
-        let mut file = UnreadTable::new((1, 2), 0..OPENERS as u32);
+        let mut file = UnreadTable::new(StatFileId::from_word(1, 2, None), 0..OPENERS as u32);
         assert_eq!(look(&mut file, 1, &[MAPPER]), None);
         file.opened_by(MAPPER);
         assert_eq!(file.openers.len(), OPENERS);
@@ -492,7 +494,7 @@ mod tests {
     /// pause. A new one comes first and changes nothing for the others.
     #[test]
     fn each_process_that_maps_a_file_has_its_own_pause() {
-        let mut file = UnreadTable::new((1, 2), [5, 6]);
+        let mut file = UnreadTable::new(StatFileId::from_word(1, 2, None), [5, 6]);
         let mappers = [4, 5, 6];
         let scans: Vec<_> = (0..12)
             .filter_map(|second| {
@@ -510,7 +512,7 @@ mod tests {
     /// when that was asked for.
     #[test]
     fn a_reader_of_a_file_stays_until_it_was_scanned() {
-        let mut file = UnreadTable::new((1, 2), [5]);
+        let mut file = UnreadTable::new(StatFileId::from_word(1, 2, None), [5]);
         let scans: Vec<_> = (0..6)
             .filter_map(|second| look(&mut file, second, &[]))
             .collect();
@@ -523,7 +525,7 @@ mod tests {
     /// is every time, and the next time goes on behind it.
     #[test]
     fn slow_maps_end_a_look_and_the_next_one_goes_on_there() {
-        let mut file = UnreadTable::new((1, 2), 0..5);
+        let mut file = UnreadTable::new(StatFileId::from_word(1, 2, None), 0..5);
         let time = std::time::Duration::from_millis(20);
         let seen = std::cell::RefCell::new(Vec::new());
         for turn in 1..=4 {
@@ -558,7 +560,7 @@ mod tests {
         assert_eq!(maps_of(alive, key, now), Maps::Unread);
         assert_eq!(maps_of(ended, key, now), Maps::ProcessGone);
 
-        let mut file = UnreadTable::new((1, 2), [alive, ended]);
+        let mut file = UnreadTable::new(StatFileId::from_word(1, 2, None), [alive, ended]);
         for second in 0..6 {
             let unread = |pid| maps_of(pid, key, now);
             file.next_to_scan(second * SECOND, second, &mut 64, now + LATER, unread);

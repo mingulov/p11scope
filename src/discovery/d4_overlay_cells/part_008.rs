@@ -402,7 +402,7 @@ fn privileged_witness_calibration_accepts_xino_overlay_files() {
                     "{tag}: the calibration key must be the layer file's (kdev, ino)"
                 );
                 assert_eq!(
-                    witness.files[0].stamp.numbers().1,
+                    witness.files[0].stamp.numbers().bare_numbers().1,
                     merged_meta.ino(),
                     "{tag}: the witness fd ino must equal the merged stat ino"
                 );
@@ -465,7 +465,7 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
         )
         .expect("the witness starts on the lower-backed file");
         assert_eq!(witness.files.len(), 1, "mode {mode:?}: one calibrated file");
-        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers();
+        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers().bare_numbers();
         // The copy-up lands between the witness start and the pre-arm pin.
         trigger_copy_up(
             &merged,
@@ -578,7 +578,7 @@ fn privileged_witness_pin_without_copyup_keeps_proof() {
         )
         .expect("the witness starts on the lower-backed file");
         assert_eq!(witness.files.len(), 1, "mode {mode:?}: one calibrated file");
-        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers();
+        let (witness_dev, witness_ino) = witness.files[0].stamp.numbers().bare_numbers();
         // No copy-up: the pre-arm pin opens the same file state.
         let bytes = std::fs::read(&merged).expect("merged read for the pin");
         let digest = {

@@ -488,17 +488,29 @@
         // number): it meets the held file. The maps rendering of the same
         // file (filesystem device) must not.
         let held = FileId {
-            numbers: (subvol_dev(37), ino),
+            numbers: scopekit_identity::file::keys::StatFileId::from_word(
+                subvol_dev(37),
+                ino,
+                None,
+            ),
             kernel: None,
         };
         assert!(pins.is_file(id, &held), "{at}: the map_files stat meets");
         let maps = FileId {
-            numbers: (libc::makedev(0, 35), ino),
+            numbers: scopekit_identity::file::keys::StatFileId::from_word(
+                libc::makedev(0, 35),
+                ino,
+                None,
+            ),
             kernel: None,
         };
         assert!(!pins.is_file(id, &maps), "{at}: maps numbers must not meet");
         let stranger = FileId {
-            numbers: (subvol_dev(37), ino + 1),
+            numbers: scopekit_identity::file::keys::StatFileId::from_word(
+                subvol_dev(37),
+                ino + 1,
+                None,
+            ),
             kernel: None,
         };
         assert!(!pins.is_file(id, &stranger), "{at}: another file must not meet");

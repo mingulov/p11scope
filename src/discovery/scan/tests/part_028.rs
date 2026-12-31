@@ -345,7 +345,7 @@ fn k1_guard_non_overlay_keys_join_without_witness() {
 #[test]
 fn k1_guard_legacy_refusal_needs_no_witness() {
     let held = k1_red_identity();
-    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 9);
+    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 9, None);
     let entry = k1_red_entry(0x7f00_0000, b"r-xp");
     // No script: any witness consultation fails loud.
     let mut io = K1RedIo::overlay(std::collections::BTreeMap::from([(
@@ -500,7 +500,7 @@ fn scan_overlay_provider(
     // `map_files` reports), distinct from the maps key above.
     let meta = std::fs::metadata(&so_path).expect("the fixture provider stats");
     let held = MappedFile {
-        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
+        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino(), None),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     let mut fixture = OverlayPublishFixture {
@@ -538,7 +538,7 @@ fn scan_overlay_provider(
 fn cgroup_scoped_unproven_witness_completes_its_decode_cursor() {
     let run = |collection: bool, magic: u64| {
         let mut fixture = BracketFixture::new(8, true);
-        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9, None);
         fixture.mapped = Some((identity, identity));
         fixture.held_magic = magic;
         let mut budget = CaptureWorkBudget::new(ScanLimits {

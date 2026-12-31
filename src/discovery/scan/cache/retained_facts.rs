@@ -331,7 +331,7 @@ impl RetainedFileFacts {
             file: InspectedFileKey {
                 device: Device { major: 8, minor: 1 },
                 inode: 11,
-                stamp: scopekit_identity::Stamp::joined(7, pin),
+                stamp: scopekit_identity::Stamp::joined(7, pin, None),
             },
             exec: None,
         };

@@ -43,10 +43,12 @@ pub(in crate::discovery::scan) fn known_plain_files(
         let Some((identity, pin, fd_dev)) = file else {
             continue;
         };
+        // The birth stays unnamed, like the store leg: this lookup is
+        // built from scan parts without one.
         let inspected = InspectedFileKey {
             device: key.device,
             inode: key.inode,
-            stamp: Stamp::joined(fd_dev, pin),
+            stamp: Stamp::joined(fd_dev, pin, None),
         };
         let Some(facts) = budget.plain_file_facts_for(&inspected) else {
             continue;

@@ -20,11 +20,11 @@
     };
     /// The `vm_file` identities the scripted `map_files` reads return:
     /// one file per inode (a subvolume-style device, never the maps one).
-    const PROVIDER_FILE: StatFileId = StatFileId::from_word(37, 4_242);
-    const LIBC_FILE: StatFileId = StatFileId::from_word(37, 11);
+    const PROVIDER_FILE: StatFileId = StatFileId::from_word(37, 4_242, None);
+    const LIBC_FILE: StatFileId = StatFileId::from_word(37, 11, None);
 
     fn vm_file(entry: &MapEntry) -> StatFileId {
-        StatFileId::from_word(37, entry.inode)
+        StatFileId::from_word(37, entry.inode, None)
     }
 
     fn entry(start: u64, perms: &[u8; 4], inode: u64, path: &str) -> MapEntry {

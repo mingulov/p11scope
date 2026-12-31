@@ -54,7 +54,7 @@ fn learn_live_drain_reports_opened_provider() {
         candidate.loader_exe.is_some() || candidate.loader_unknown_reason.is_some(),
         "loader named or finitely unknown"
     );
-    assert_ne!(candidate.stamp.numbers(), (0, 0));
+    assert_ne!(candidate.stamp.numbers().bare_numbers(), (0, 0));
     // A long-lived loader is named, not finitely unknown: the
     // shell opens a second provider and sleeps holding the fd, so
     // the pidfd bracket reads its exe while it provably lives.
@@ -647,7 +647,7 @@ fn learn_live_drain_reports_opened_provider_across_mount_ns() {
         candidate.loader_exe.is_some() || candidate.loader_unknown_reason.is_some(),
         "loader named or finitely unknown"
     );
-    assert_ne!(candidate.stamp.numbers(), (0, 0));
+    assert_ne!(candidate.stamp.numbers().bare_numbers(), (0, 0));
 }
 /// The per-file cache stays bounded: negatives may be forgotten under
 /// pressure (a re-check is just work), staged providers never are.

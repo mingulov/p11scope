@@ -324,7 +324,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         maps,
         summary.sha256,
         Some(MappedFile {
-            identity: StatFileId::from_word(libc::makedev(major, minor), maps.inode),
+            identity: StatFileId::from_word(libc::makedev(major, minor), maps.inode, None),
             fs_magic: Some(0xef53),
         }),
     );

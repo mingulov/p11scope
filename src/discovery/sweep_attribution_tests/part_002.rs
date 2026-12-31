@@ -9,7 +9,7 @@ fn a_colliding_maps_key_naming_another_file_is_an_identity_mismatch() {
     let sweep = vec![(10_001, provider_caller()), (10_002, provider_caller())];
     let mut probe = Probe::over(&sweep);
     // Same maps key (8:1, PROVIDER); another subvolume's file.
-    let other_subvolume = StatFileId::from_word(47, PROVIDER);
+    let other_subvolume = StatFileId::from_word(47, PROVIDER, None);
     probe.mapped.insert(
         10_001,
         ranges_reading(&provider_caller(), PROVIDER, other_subvolume),
@@ -42,7 +42,7 @@ fn every_range_of_a_matched_group_must_be_the_held_file() {
         10_001,
         MappedIdentities::from([(
             (text.start, text.end),
-            RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER)),
+            RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER, None)),
         )]),
     );
     let attribution = run(&sweep, &BTreeSet::new(), &index, &mut probe);
@@ -61,7 +61,7 @@ fn every_range_of_a_matched_group_must_be_the_held_file() {
 /// the healthy container caller is attributed. `fstat` is never consulted.
 #[test]
 fn a_pre_6_8_overlay_caller_matches_the_self_mapped_backing_file() {
-    let backing = StatFileId::from_word(0x15, 712_355);
+    let backing = StatFileId::from_word(0x15, 712_355, None);
     let checks = Checks {
         identities: BTreeMap::from([(OBJECT, Ok(backing))]),
         ..Checks::default()
@@ -132,7 +132,7 @@ fn an_examined_key_counts_only_when_its_ranges_are_an_examined_file() {
     // privilege. 20_001 reads the examined libc file.
     probe.mapped.insert(
         20_002,
-        ranges_reading(&idle(None), LIBC, StatFileId::from_word(47, LIBC)),
+        ranges_reading(&idle(None), LIBC, StatFileId::from_word(47, LIBC, None)),
     );
     probe.denied.insert(20_003);
     let attribution = run(&sweep, &BTreeSet::new(), &index, &mut probe);
@@ -340,7 +340,7 @@ fn a_same_path_different_file_never_matches_beside_a_deep_scanned_rep() {
 
 /// The maps key `8:1` as a `stat` device.
 fn key_device_identity(inode: u64) -> StatFileId {
-    StatFileId::from_word(libc::makedev(8, 1), inode)
+    StatFileId::from_word(libc::makedev(8, 1), inode, None)
 }
 
 const EXT4_MAGIC: u64 = 0xef53;
@@ -526,7 +526,7 @@ fn decode_bind_ready(words: [u64; 5]) -> Result<(u64, StatFileId), BindSetupErro
     }
     Ok((
         words[2],
-        StatFileId::from_word(words[3], words[4]),
+        StatFileId::from_word(words[3], words[4], None),
     ))
 }
 

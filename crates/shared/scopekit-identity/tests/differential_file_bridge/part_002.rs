@@ -151,7 +151,7 @@ fn self_mapping_proves_or_refuses_with_the_oracle_message() {
 
 #[test]
 fn same_scanned_file_names_the_stranger() {
-    let scanned = StatFileId::from_word(37, 9);
+    let scanned = StatFileId::from_word(37, 9, None);
     let oracle_scanned = oracle::FileIdentity { dev: 37, ino: 9 };
     // Equal joins.
     assert_eq!(check_same_scanned_file(scanned, Ok(scanned)), Ok(()));
@@ -161,7 +161,7 @@ fn same_scanned_file_names_the_stranger() {
         Ok(())
     );
     // A readable stranger refuses with the exact message, both sides.
-    let stranger = StatFileId::from_word(47, 9);
+    let stranger = StatFileId::from_word(47, 9, None);
     let oracle_stranger = oracle::FileIdentity { dev: 47, ino: 9 };
     let got = check_same_scanned_file(scanned, Ok(stranger)).unwrap_err();
     let want = oracle::check_same_scanned_file(oracle_scanned, Ok(oracle_stranger)).unwrap_err();
@@ -209,7 +209,7 @@ fn deleted_markers_match_oracle_on_suffix_edges() {
 #[test]
 fn pin_proof_outcome_matches_oracle_case_by_case() {
     let held = MappedFile {
-        identity: StatFileId::from_word(37, 9),
+        identity: StatFileId::from_word(37, 9, None),
         fs_magic: Some(0xef53),
     };
     let oracle_held = oracle::MappedFile {
@@ -230,7 +230,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
         key: oracle_key,
     };
     let ok =
-        |dev: u64, ino: u64| -> std::io::Result<StatFileId> { Ok(StatFileId::from_word(dev, ino)) };
+        |dev: u64, ino: u64| -> std::io::Result<StatFileId> { Ok(StatFileId::from_word(dev, ino, None)) };
     let oracle_ok = |dev: u64, ino: u64| -> std::io::Result<oracle::FileIdentity> {
         Ok(oracle::FileIdentity { dev, ino })
     };
@@ -334,7 +334,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
     // Caller range needing the witness: unproven, both sides.
     {
         let overlay = MappedFile {
-            identity: StatFileId::from_word(37, 9),
+            identity: StatFileId::from_word(37, 9, None),
             fs_magic: Some(OVERLAYFS_SUPER_MAGIC),
         };
         let oracle_overlay = oracle::MappedFile {
@@ -497,9 +497,9 @@ fn pin_proof_assembly_matches_oracle() {
     // Every position carries a distinct identity so a misordered or
     // mislabeled proof cannot hide behind equal payloads.
     let ids = [
-        StatFileId::from_word(37, 9),
-        StatFileId::from_word(37, 10),
-        StatFileId::from_word(37, 11),
+        StatFileId::from_word(37, 9, None),
+        StatFileId::from_word(37, 10, None),
+        StatFileId::from_word(37, 11, None),
     ];
     let oracle_ids = [
         oracle::FileIdentity { dev: 37, ino: 9 },
@@ -615,7 +615,7 @@ fn pin_proof_assembly_matches_oracle() {
 #[test]
 fn guard_outcomes_cover_none_stranger_and_witness() {
     let held = MappedFile {
-        identity: StatFileId::from_word(37, 9),
+        identity: StatFileId::from_word(37, 9, None),
         fs_magic: Some(0xef53),
     };
     let key = ObjectKey::from_row(8, 1, 42);
@@ -630,7 +630,7 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
         start: 0x1000,
         end: 0x2000,
         is_caller: false,
-        identity: Ok(StatFileId::from_word(37, 9)),
+        identity: Ok(StatFileId::from_word(37, 9, None)),
     }];
     assert_eq!(
         mapped_guard_outcome(Some(held), key, &ranges, &mut || notes += 1),
@@ -642,7 +642,7 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
         start: 0x3000,
         end: 0x4000,
         is_caller: false,
-        identity: Ok(StatFileId::from_word(47, 9)),
+        identity: Ok(StatFileId::from_word(47, 9, None)),
     }];
     let message = mapped_guard_outcome(Some(held), key, &ranges, &mut || notes += 1).unwrap_err();
     assert!(
@@ -651,7 +651,7 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
     );
     // The first witness-requiring range latches; later ones keep it.
     let overlay = MappedFile {
-        identity: StatFileId::from_word(37, 9),
+        identity: StatFileId::from_word(37, 9, None),
         fs_magic: Some(OVERLAYFS_SUPER_MAGIC),
     };
     let ranges = [
@@ -659,13 +659,13 @@ fn guard_outcomes_cover_none_stranger_and_witness() {
             start: 0x1000,
             end: 0x2000,
             is_caller: true,
-            identity: Ok(StatFileId::from_word(37, 9)),
+            identity: Ok(StatFileId::from_word(37, 9, None)),
         },
         GuardRange {
             start: 0x3000,
             end: 0x4000,
             is_caller: true,
-            identity: Ok(StatFileId::from_word(37, 9)),
+            identity: Ok(StatFileId::from_word(37, 9, None)),
         },
     ];
     assert_eq!(

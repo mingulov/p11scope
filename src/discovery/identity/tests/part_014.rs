@@ -15,7 +15,7 @@
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
-        let held = StatFileId::from_word(0x801, INODE);
+        let held = StatFileId::from_word(0x801, INODE, None);
         let caller = pin_proof_entry(0x1000, key, Some("/lib/prov.so"), b"r-xp");
         let data = pin_proof_entry(0x2000, key, Some("/lib/prov.so"), b"r--p");
         let text = pin_proof_entry(0x3000, key, Some("/lib/plain"), b"r-xp");

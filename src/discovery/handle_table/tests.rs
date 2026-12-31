@@ -30,7 +30,7 @@ fn maps_key_for(path: &std::path::Path) -> ObjectKey {
 fn mapped_proof_for(key: ObjectKey) -> MappedFile {
     let device = libc::makedev(key.device.major as u32, key.device.minor as u32);
     MappedFile {
-        identity: StatFileId::from_word(device, key.inode),
+        identity: StatFileId::from_word(device, key.inode, None),
         fs_magic: Some(0xef53),
     }
 }
@@ -234,7 +234,7 @@ fn same_open_file_proofs_merge_to_one_row() {
     .held("first admits");
     assert!(first.inserted);
     let own = MappedFile {
-        identity: StatFileId::from_word(7, 7),
+        identity: StatFileId::from_word(7, 7, None),
         fs_magic: Some(0xef53),
     };
     let second = acquire(

@@ -8,8 +8,8 @@ fn map_files_fallback_refuses_foreign_enoent_when_the_vma_identity_differs() {
     fixture.root_failure = Some(MapFilesFallbackFixture::foreign_enoent());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((
-        MapFilesFallbackFixture::scripted_held(StatFileId::from_word(37, 9)),
-        StatFileId::from_word(37, 10),
+        MapFilesFallbackFixture::scripted_held(StatFileId::from_word(37, 9, None)),
+        StatFileId::from_word(37, 10, None),
     ));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
     let subject = fixture.path.display().to_string();
@@ -40,7 +40,7 @@ fn map_files_fallback_refuses_foreign_enoent_when_the_vma_identity_differs() {
 fn map_files_fallback_ignores_same_root_enoent() {
     use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = StatFileId::from_word(37, 9);
+    let identity = StatFileId::from_word(37, 9, None);
     fixture.root_failure = Some(MapFilesFallbackFixture::same_root_enoent());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -79,7 +79,7 @@ fn map_files_fallback_ignores_same_root_enoent() {
 fn map_files_fallback_stacks_after_a_failed_host_fallback_in_a_shared_namespace() {
     use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = StatFileId::from_word(37, 9);
+    let identity = StatFileId::from_word(37, 9, None);
     fixture.root_failure = Some(MappedOpenError {
         reason: "opening object within retained target root: No such file or directory \
                      (os error 2) (host-root fallback: open failed: No such file or directory \

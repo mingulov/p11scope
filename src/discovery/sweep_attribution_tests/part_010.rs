@@ -227,7 +227,7 @@ impl D4ZombieObservation {
         // SAFETY: successful fstatat initialized stat.
         let stat = unsafe { stat.assume_init() };
         self.validate(ready);
-        StatFileId::from_word(stat.st_dev, stat.st_ino)
+        StatFileId::from_word(stat.st_dev, stat.st_ino, None)
     }
 }
 

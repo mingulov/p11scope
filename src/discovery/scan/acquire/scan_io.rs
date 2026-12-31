@@ -366,15 +366,9 @@ impl ScanIo for ProcScanIo {
                 .map_err(std::io::Error::other));
         }
         view.with_filesystem(budget, |filesystem, budget| {
-            Ok(filesystem
-                .mapped_file_metadata(start, end, budget)
-                .map(|metadata| {
-                    use std::os::unix::fs::MetadataExt;
-                    scopekit_identity::file::keys::StatFileId::from_word(
-                        metadata.dev(),
-                        metadata.ino(),
-                    )
-                }))
+            Ok(filesystem.mapped_file_metadata(start, end, budget).map(|metadata| {
+                scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
+            }))
         })
     }
 
@@ -405,11 +399,7 @@ impl ScanIo for ProcScanIo {
                     filesystem
                         .mapped_file_metadata(start, end, budget)
                         .map(|metadata| {
-                            use std::os::unix::fs::MetadataExt;
-                            scopekit_identity::file::keys::StatFileId::from_word(
-                                metadata.dev(),
-                                metadata.ino(),
-                            )
+                            scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
                         })
                 })
                 .collect())
@@ -433,10 +423,7 @@ impl ScanIo for ProcScanIo {
                 .map(|&(start, end)| {
                     let file = filesystem.mapped_file_metadata(start, end, budget).ok()?;
                     Some((
-                        scopekit_identity::file::keys::StatFileId::from_word(
-                            file.dev(),
-                            file.ino(),
-                        ),
+                        scopekit_identity::file::keys::StatFileId::from_metadata(&file),
                         scopekit_identity::file::change::pin_from_metadata(&file),
                         file.dev(),
                     ))

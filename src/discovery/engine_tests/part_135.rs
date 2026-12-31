@@ -438,7 +438,8 @@ fn member_stop_superseded_attached_provider_waits_for_another_provider() {
     // An unrelated second provider: never staged, no slots.
     let probe = std::fs::File::open(&library).unwrap();
     let stamp = crate::fanotify::file_generation(&probe).unwrap();
-    let other = scopekit_identity::Stamp::joined(stamp.numbers().0, scopekit_identity::file::change::Pin::from_parts(stamp.numbers().1.wrapping_add(0x5eed), 0, (0, 0)));
+    let bare = stamp.numbers().bare_numbers();
+    let other = scopekit_identity::Stamp::joined(bare.0, scopekit_identity::file::change::Pin::from_parts(bare.1.wrapping_add(0x5eed), 0, (0, 0)), None);
     assert!(engine.add_held_provider_for_test(pid, other));
     engine.service_member_stops(&mut io, &mut session, Some(20));
     let stats = engine.member_stop_stats_for_test();

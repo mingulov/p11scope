@@ -654,7 +654,7 @@ fn elf_needed_changed_exe_snapshot_voids_publication() {
             VerdictEntry {
                 hint: StaticHint::NoStaticLinkWithinScope,
                 state: FileState {
-                    stamp: Stamp::joined(0, scopekit_identity::file::change::Pin::from_parts(0, 0, (0, 0))),
+                    stamp: Stamp::joined(0, scopekit_identity::file::change::Pin::from_parts(0, 0, (0, 0)), None),
                     mtime: (0, 0),
                 },
                 deps: Vec::new(),

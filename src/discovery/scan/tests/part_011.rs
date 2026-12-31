@@ -333,7 +333,7 @@ impl ExitMidScanFixture {
                  4000-6000 rw-p 00002000 {identity}\n\
                  7000-8000 r--p 00004000 {identity}\n"
         );
-        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9, None);
         (
             Self {
                 _dir: dir,
@@ -407,7 +407,7 @@ fn zero_byte_snapshot_of_an_exited_process_names_the_exit_exactly() {
 fn zero_byte_snapshot_of_a_live_process_keeps_the_read_wording() {
     let mut fixture = BracketFixture::new(8, false);
     fixture.mem.set_len(0).unwrap();
-    let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
+    let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9, None);
     fixture.mapped = Some((identity, identity));
     let outcome = fixture
         .run(&mut CaptureWorkBudget::default())

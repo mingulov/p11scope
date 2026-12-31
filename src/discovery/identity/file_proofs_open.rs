@@ -213,10 +213,11 @@ pub(super) fn object_key(mapping: MappingFileKey) -> ObjectKey {
 /// the retry waits exactly as before.
 pub(crate) fn learned_retry_maps_key(
     file: &std::fs::File,
-    dev: u64,
-    ino: u64,
+    id: StatFileId,
     budget: &mut CaptureWorkBudget,
 ) -> ObjectKey {
+    // Bare numbers: a maps key carries no birth.
+    let (dev, ino) = id.bare_numbers();
     let derived = ObjectKey {
         device: Device {
             major: u64::from(libc::major(dev)),

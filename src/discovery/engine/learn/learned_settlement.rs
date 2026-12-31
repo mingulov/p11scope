@@ -193,11 +193,15 @@ impl Engine {
     pub(in crate::discovery::engine) fn learned_held_file_gone(
         candidate: &crate::fanotify::LearnedCandidate,
     ) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
         let gone = candidate
             .file
             .metadata()
-            .map(|meta| meta.nlink() == 0 || (meta.dev(), meta.ino()) != candidate.stamp.numbers())
+            .map(|meta| {
+                use std::os::unix::fs::MetadataExt as _;
+                meta.nlink() == 0
+                    || scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
+                        != candidate.stamp.numbers()
+            })
             .unwrap_or(true);
         gone || Self::learned_held_dentry_unlinked(candidate)
     }
@@ -214,7 +218,6 @@ impl Engine {
         candidate: &crate::fanotify::LearnedCandidate,
     ) -> bool {
         use std::os::unix::ffi::OsStrExt as _;
-        use std::os::unix::fs::MetadataExt as _;
         use std::os::unix::io::AsRawFd as _;
         let Ok(link) = std::fs::read_link(format!("/proc/self/fd/{}", candidate.file.as_raw_fd()))
         else {
@@ -226,7 +229,10 @@ impl Engine {
         };
         let stripped = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(stripped));
         std::fs::metadata(&stripped)
-            .map(|meta| (meta.dev(), meta.ino()) != candidate.stamp.numbers())
+            .map(|meta| {
+                scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
+                    != candidate.stamp.numbers()
+            })
             .unwrap_or(true)
     }
 
@@ -419,8 +425,7 @@ impl Engine {
                 // bound's loud refusal) clears the entry.
                 let maps = crate::discovery::identity::learned_retry_maps_key(
                     &candidate.file,
-                    candidate.stamp.numbers().0,
-                    candidate.stamp.numbers().1,
+                    candidate.stamp.numbers(),
                     &mut self.budget,
                 );
                 self.learn.learned_waited.insert(id, maps);

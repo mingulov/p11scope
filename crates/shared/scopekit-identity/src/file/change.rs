@@ -3,25 +3,31 @@
 //!
 //! "Is this file as it was when I looked?": [`Stamp`], the one answer.
 //!
-//! A stamp is the device and inode numbers, the size and the change time of
-//! one `stat` result. [`Pin`] is the same without the device: what the pin
-//! table keeps beside the [`StatFileId`](crate::file::StatFileId) of a file it
-//! holds open, where the numbers cannot go to another file. Everyone who keeps
-//! an answer about a file without holding it open keeps a [`Stamp`].
+//! A stamp is the file's identity ([`StatFileId`](crate::file::StatFileId):
+//! device and inode numbers plus birth), the size and the change time of
+//! one `stat` result. [`Pin`] is the same without the device and the
+//! birth: what the pin table keeps beside the [`StatFileId`](crate::file::StatFileId)
+//! of a file it holds open, where the numbers cannot go to another file.
+//! Everyone who keeps an answer about a file without holding it open
+//! keeps a [`Stamp`].
 //!
 //! Equality is the whole proof: any field differing means the file changed
 //! (user space cannot set a ctime back, so a stale stamp keeps refusing).
+//! A deleted file and a successor under the same numbers are told apart
+//! by the birth in the identity, where the filesystem tells one.
 //!
 //! What equality cannot see: a filesystem stamps changes with a coarse clock
 //! (a kernel tick of some milliseconds on the usual local filesystems, two
 //! seconds on the coarsest). A second change inside one such step that keeps
-//! the size leaves the stamp as it was. A deleted file and a successor under
-//! the same numbers are told apart by size and change time only, with the same
-//! limit. Whoever keeps an answer and cannot see the next change asks
-//! [`Stamp::is_settled`] after reading. The modification time is left out:
-//! every change of it moves the change time. A filesystem whose server makes
-//! the times up (FUSE, network) is as reliable here as its server.
+//! the size leaves the stamp as it was. On a filesystem without a birth
+//! time a successor under the same numbers is told apart by size and
+//! change time only, with the same limit. Whoever keeps an answer and
+//! cannot see the next change asks [`Stamp::is_settled`] after reading.
+//! The modification time is left out: every change of it moves the
+//! change time. A filesystem whose server makes the times up (FUSE,
+//! network) is as reliable here as its server.
 
+use crate::file::keys::StatFileId;
 use std::os::unix::fs::MetadataExt as _;
 use std::time::Duration;
 
@@ -88,57 +94,81 @@ impl Pin {
     }
 }
 
-/// A file as it was when it was looked at: `(device, inode, size, ctime)`.
+/// A file as it was when it was looked at: its identity (device, inode
+/// and birth), size and change time.
 ///
 /// `==` means "as it was when I looked", within the limits the module
 /// describes. It does not mean "the same file": a changed file keeps its
-/// numbers ([`Stamp::numbers`]) and gets another stamp.
+/// identity ([`Stamp::numbers`]) and gets another stamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp {
-    pin: Pin,
-    dev: u64,
+    id: StatFileId,
+    size: u64,
+    ctime: (i64, i64),
 }
 
 impl Stamp {
     /// The stamp of one `stat` or `fstat` result.
     pub fn of(metadata: &std::fs::Metadata) -> Self {
-        Self::joined(metadata.dev(), pin_from_metadata(metadata))
+        Self {
+            id: StatFileId::from_metadata(metadata),
+            size: metadata.len(),
+            ctime: (metadata.ctime(), metadata.ctime_nsec()),
+        }
     }
 
     /// The stamp of one raw `stat` result. Allocates nothing: a child may call
-    /// it between `fork` and `exec`.
+    /// it between `fork` and `exec`. A `stat` buffer carries no birth, so
+    /// the identity's birth is unknown, named once in
+    /// [`StatFileId::from_stat`].
     pub fn of_stat(stat: &libc::stat) -> Self {
-        Self::joined(stat.st_dev, pin_from_stat(stat))
+        Self {
+            id: StatFileId::from_stat(stat),
+            size: stat.st_size as u64,
+            ctime: (stat.st_ctime, stat.st_ctime_nsec),
+        }
     }
 
-    /// The stamp from a pin and the device of the file the pin was taken from.
-    pub fn joined(dev: u64, pin: Pin) -> Self {
-        Self { pin, dev }
+    /// The stamp from a pin, the device of the file the pin was taken
+    /// from, and the birth it was taken with. The corpus/test
+    /// constructor: name what the recording says, or `None` where the
+    /// source has no birth.
+    pub fn joined(dev: u64, pin: Pin, born: Option<std::time::SystemTime>) -> Self {
+        Self {
+            id: StatFileId::from_word(dev, pin.ino, born),
+            size: pin.size,
+            ctime: pin.ctime,
+        }
     }
 
     /// The device number `stat` reports.
     pub fn dev(self) -> u64 {
-        self.dev
+        self.id.dev.word()
     }
 
-    /// `(device, inode)`: which file, as long as somebody holds it open.
-    pub fn numbers(self) -> (u64, u64) {
-        (self.dev, self.pin.ino)
+    /// Which file: the identity, birth included. As long as somebody
+    /// holds it open no other file can take it.
+    pub fn numbers(self) -> StatFileId {
+        self.id
     }
 
     /// The size in bytes.
     pub fn size(self) -> u64 {
-        self.pin.size
+        self.size
     }
 
     /// The part the pin table keeps.
     pub fn pin(self) -> Pin {
-        self.pin
+        Pin {
+            ino: self.id.ino,
+            size: self.size,
+            ctime: self.ctime,
+        }
     }
 
     /// [`Pin::is_settled`].
     pub fn is_settled(self, now: std::time::SystemTime) -> bool {
-        self.pin.is_settled(now)
+        self.pin().is_settled(now)
     }
 }
 
@@ -255,7 +285,12 @@ mod tests {
 
     #[test]
     fn every_part_of_a_stamp_detects() {
-        let stamp = |dev, ino, size, ctime| Stamp::joined(dev, Pin::from_parts(ino, size, ctime));
+        let born = |secs| {
+            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+        };
+        let stamp = |dev, ino, size, ctime| {
+            Stamp::joined(dev, Pin::from_parts(ino, size, ctime), born(50))
+        };
         let seen = stamp(7, 9, 1024, (100, 5));
         for other in [
             stamp(8, 9, 1024, (100, 5)),
@@ -267,7 +302,21 @@ mod tests {
             assert_ne!(seen, other);
         }
         assert_eq!(seen, stamp(7, 9, 1024, (100, 5)));
-        assert_eq!(seen.numbers(), (7, 9));
+        assert_eq!(
+            seen.numbers(),
+            StatFileId::from_word(7, 9, born(50)),
+        );
+        // The birth is a part too: a successor under the same numbers,
+        // size and change time is another stamp.
+        assert_ne!(
+            seen,
+            Stamp::joined(7, Pin::from_parts(9, 1024, (100, 5)), born(60))
+        );
+        // Without a birth it reads as before.
+        assert_eq!(
+            Stamp::joined(7, Pin::from_parts(9, 1024, (100, 5)), None),
+            Stamp::joined(7, Pin::from_parts(9, 1024, (100, 5)), None),
+        );
     }
 
     #[test]

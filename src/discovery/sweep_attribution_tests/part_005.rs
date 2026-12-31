@@ -95,7 +95,7 @@ fn a_dlopen_caller_is_attributed_by_proving_its_executable_ranges_only() {
 /// never read (the production path) or is in hand anyway.
 #[test]
 fn a_collision_on_a_data_range_does_not_cost_an_exec_proven_edge() {
-    let other_subvolume = RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER));
+    let other_subvolume = RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER, None));
     let data: Vec<(u64, u64)> = data_only(0x1000_0000, PROVIDER, PROVIDER_PATH)
         .iter()
         .map(|entry| (entry.start, entry.end))
@@ -151,7 +151,7 @@ fn a_collision_on_a_data_range_does_not_cost_an_exec_proven_edge() {
 fn an_exec_range_that_fails_its_proof_is_not_attributed_with_its_reason() {
     let cases = [
         (
-            Ok(StatFileId::from_word(47, PROVIDER)),
+            Ok(StatFileId::from_word(47, PROVIDER, None)),
             AttributionLoss::IdentityMismatch,
             "a mapping holds another file",
         ),

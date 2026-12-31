@@ -107,7 +107,7 @@ impl StatDev {
     }
 
     /// The wrapped `st_dev` word, for carriers and record comparisons.
-    pub fn word(self) -> u64 {
+    pub const fn word(self) -> u64 {
         self.0
     }
 

@@ -522,11 +522,10 @@ impl HandleTable {
     /// take a fresh nonzero nonce, skip the lookup and insert-or-defer
     /// on their own row. An unreadable fstat fails closed the same way.
     fn derive_key(&mut self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
-        use std::os::unix::fs::MetadataExt as _;
         let identity = file
             .metadata()
             .ok()
-            .map(|metadata| StatFileId::from_word(metadata.dev(), metadata.ino()));
+            .map(|metadata| StatFileId::from_metadata(&metadata));
         let dedupable =
             identity.is_some() && !meta.sha256.is_empty() && meta.unique && !meta.pre_copy_up;
         let nonce = if dedupable {
@@ -538,7 +537,8 @@ impl HandleTable {
         };
         let key = ProvenKey {
             maps: meta.raw.key,
-            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX)),
+            // Unreadable fstat: the nonce below keeps the key unique.
+            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX, None)),
             pin: meta.pin,
             sha256: meta.sha256.clone(),
             unique: meta.unique,
@@ -605,11 +605,10 @@ impl HandleTable {
     /// fstat identity under a zero maps key, never matching a lookup.
     #[cfg(test)]
     fn nonce_key_for(&mut self, file: &Arc<std::fs::File>) -> ProvenKey {
-        use std::os::unix::fs::MetadataExt as _;
         let identity = file
             .metadata()
             .ok()
-            .map(|metadata| StatFileId::from_word(metadata.dev(), metadata.ino()));
+            .map(|metadata| StatFileId::from_metadata(&metadata));
         let nonce = self.next_nonce;
         self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
         ProvenKey {
@@ -617,7 +616,7 @@ impl HandleTable {
                 device: scopekit_procfs::maps::Device { major: 0, minor: 0 },
                 inode: 0,
             },
-            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX)),
+            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX, None)),
             pin: scopekit_identity::file::change::pin_of(file)
                 .expect("adopt_existing stats a live handle"),
             sha256: String::new(),

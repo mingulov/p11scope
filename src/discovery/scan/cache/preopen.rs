@@ -36,7 +36,10 @@ impl InspectedFileKey {
     /// The cache key for one opened file: the maps-comparable (device,
     /// inode) the caller validated, the pin the inspection was read
     /// under (taken before the reads, so a file that changed meanwhile
-    /// misses), and the held fd's own `st_dev`.
+    /// misses), and the held fd's own `st_dev`. The birth stays unnamed
+    /// here: one leg of this key (the plain-files lookup) is built from
+    /// scan parts without one, so naming it would miss like-for-like
+    /// reads as today.
     pub(crate) fn for_open_file(
         file: &File,
         device: Device,
@@ -52,7 +55,7 @@ impl InspectedFileKey {
         Ok(Self {
             device,
             inode,
-            stamp: Stamp::joined(fd_dev, pin),
+            stamp: Stamp::joined(fd_dev, pin, None),
         })
     }
 }
@@ -311,7 +314,7 @@ pub(in crate::discovery::scan) fn preopen_consult(
     match budget.preopen_facts_for(&candidate, budget.file_facts_now()) {
         Some(facts) => {
             let mapped = MappedFile {
-                identity: StatFileId::from_word(target.dev(), target.ino()),
+                identity: StatFileId::from_metadata(&target),
                 fs_magic: magic,
             };
             #[cfg(test)]

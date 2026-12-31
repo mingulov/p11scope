@@ -15,7 +15,7 @@ fn same_file_inspection_is_reused_from_cache() {
     let key = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 7,
-        stamp: scopekit_identity::Stamp::joined(file.metadata().unwrap().dev(), pin_of(&file).unwrap()),
+        stamp: scopekit_identity::Stamp::joined(file.metadata().unwrap().dev(), pin_of(&file).unwrap(), None),
     };
     let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_inspected_file(key, inspected.clone()));
@@ -33,7 +33,7 @@ fn inventory_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
     let key = InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode: 7,
-        stamp: scopekit_identity::Stamp::joined(file.metadata().unwrap().dev(), pin_of(&file).unwrap()),
+        stamp: scopekit_identity::Stamp::joined(file.metadata().unwrap().dev(), pin_of(&file).unwrap(), None),
     };
     let exact = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     let exact_bytes = export_cache_bytes(&key, &exact);
@@ -76,13 +76,13 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
     let export_key = |inode| InspectedFileKey {
         device: Device { major: 8, minor: 1 },
         inode,
-        stamp: scopekit_identity::Stamp::joined(fd_dev, pin),
+        stamp: scopekit_identity::Stamp::joined(fd_dev, pin, None),
     };
     let exports = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
     assert!(budget.note_elf_export_facts(export_key(1), exports.clone()));
     assert!(!budget.note_elf_export_facts(export_key(2), exports));
 
-    let loader_key = |device| scopekit_identity::Stamp::joined(device, pin);
+    let loader_key = |device| scopekit_identity::Stamp::joined(device, pin, None);
     let loader_facts = LoaderElfFacts {
         abi: ElfAbi::Lp64,
         hook: Ok(None),
@@ -118,7 +118,7 @@ fn inventory_loader_cache_bounds_are_separate_and_exact() {
 #[test]
 fn inventory_loader_cache_byte_limit_accepts_exact_size_and_refuses_one_over() {
     let pin = pin_of(&File::open("/bin/sh").unwrap()).unwrap();
-    let key = scopekit_identity::Stamp::joined(9, pin);
+    let key = scopekit_identity::Stamp::joined(9, pin, None);
     let exact = LoaderElfFacts {
         abi: ElfAbi::Lp64,
         hook: Ok(None),

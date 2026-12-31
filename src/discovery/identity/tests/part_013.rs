@@ -255,7 +255,7 @@
 
     /// A proven different file beside `held`: another device, another inode.
     fn pin_stranger(held: StatFileId) -> StatFileId {
-        StatFileId::from_word(held.dev.word() + 0x100, held.ino + 1)
+        StatFileId::from_word(held.dev.word() + 0x100, held.ino + 1, None)
     }
 
     /// The scanned raw instance and held identity for the pin-proof
@@ -267,7 +267,7 @@
         };
         let module = module(key);
         let raw = RawObjectInstance::scanned(&module, key, &module.path).unwrap();
-        let held = StatFileId::from_word(0x801, INODE);
+        let held = StatFileId::from_word(0x801, INODE, None);
         (key, module.path, raw, held)
     }
 

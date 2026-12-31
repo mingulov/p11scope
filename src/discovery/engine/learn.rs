@@ -5,6 +5,7 @@
 use super::*;
 use crate::discovery::identity::kernel_key::{FileId, KernelFile};
 use scopekit_identity::Stamp;
+use scopekit_identity::file::keys::StatFileId;
 
 mod file_learning;
 mod file_tables;
@@ -35,7 +36,9 @@ owned_state! {
         noted_files: BTreeMap<ObjectKey, KernelFile>,
         /// Distinct loader pids per unstaged learned identity: the staged
         /// note's opens-before-staging count. Taken at staging; capped.
-        learned_load_tally: BTreeMap<(u64, u64), BTreeSet<u32>>,
+        /// Keyed by identity, birth included, so a successor under
+        /// reused numbers tallies apart from the deleted file.
+        learned_load_tally: BTreeMap<StatFileId, BTreeSet<u32>>,
         /// Staged files whose function table no scan has read yet. Bounded by
         /// the learned-file cap.
         unread_tables: BTreeMap<ObjectKey, table_reading::UnreadTable>,

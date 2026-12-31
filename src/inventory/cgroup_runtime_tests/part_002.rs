@@ -466,7 +466,7 @@ fn resume_key(
         file: crate::discovery::scan::InspectedFileKey {
             device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode,
-            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap()),
+            stamp: scopekit_identity::Stamp::joined(7, scopekit_identity::file::change::pin_of(&file).unwrap(), None),
         },
         exec: None,
     }

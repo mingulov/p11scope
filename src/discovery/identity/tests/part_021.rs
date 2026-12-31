@@ -582,7 +582,7 @@
         if let Some(entry) = retained.by_id.values_mut().next() {
             let metadata = entry.file.metadata().unwrap();
             entry.mapped = magic.map(|fs_magic| MappedFile {
-                identity: StatFileId::from_word(metadata.dev(), metadata.ino()),
+                identity: StatFileId::from_word(metadata.dev(), metadata.ino(), None),
                 fs_magic: Some(fs_magic),
             });
         }

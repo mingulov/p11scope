@@ -110,12 +110,12 @@ fn own_maps_row(addr: u64) -> (u64, u64, u64, u64, u64, String) {
 #[test]
 fn scopebase_wrong_file_range_is_key_mismatch() {
     let held = MappedFile {
-        identity: StatFileId::from_word(37, 9),
+        identity: StatFileId::from_word(37, 9, None),
         fs_magic: Some(0xef53),
     };
     let mut notes = 0;
     let mut note = || notes += 1;
-    match range_proof_verdict(&held, false, &Ok(StatFileId::from_word(37, 10)), &mut note) {
+    match range_proof_verdict(&held, false, &Ok(StatFileId::from_word(37, 10, None)), &mut note) {
         RangeProofVerdict::Stranger(other) => {
             assert_eq!((other.dev.word(), other.ino), (37, 10));
         }
@@ -153,7 +153,7 @@ fn scopebase_rewrite_changes_the_pin() {
 #[test]
 fn scopebase_retained_reuse_follows_filesystem_eligibility() {
     let held = |fs_magic| MappedFile {
-        identity: StatFileId::from_word(37, 9),
+        identity: StatFileId::from_word(37, 9, None),
         fs_magic,
     };
     // ext2/3/4, XFS, squashfs, EROFS.

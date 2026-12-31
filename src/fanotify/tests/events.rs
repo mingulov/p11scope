@@ -85,8 +85,8 @@ fn learn_elf_without_entry_points_goes_negative_silently() {
     );
     let file = std::fs::File::open(&so).unwrap();
     assert!(!super::check_elf_provider(&file).unwrap());
-    let (dev, ino) = super::file_identity(&file).unwrap();
-    assert_ne!((dev, ino), (0, 0));
+    let identity = super::file_identity(&file).unwrap();
+    assert_ne!(identity.bare_numbers(), (0, 0));
 }
 /// A provider-positive fd reports its readlink display path and the
 /// loading program's exe; the held fd stays open for the pin worker.

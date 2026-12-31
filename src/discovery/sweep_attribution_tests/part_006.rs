@@ -16,7 +16,7 @@ fn privileged_d4_btrfs_same_line_remap_backend_parity() {
 
     fn file_identity(file: &std::fs::File) -> StatFileId {
         let metadata = file.metadata().unwrap();
-        StatFileId::from_word(metadata.dev(), metadata.ino())
+        StatFileId::from_metadata(&metadata)
     }
 
     fn assert_pair(

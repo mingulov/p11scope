@@ -45,11 +45,13 @@ fn moved(
     dev: u64,
     ino: u64,
     pin: scopekit_identity::file::change::Pin,
+    born: Option<std::time::SystemTime>,
 ) -> scopekit_identity::Stamp {
     let (_, size, ctime) = pin.parts();
     scopekit_identity::Stamp::joined(
         dev,
         scopekit_identity::file::change::Pin::from_parts(ino, size, ctime),
+        born,
     )
 }
 
@@ -82,6 +84,7 @@ fn clean_proof(
                 .pinned
                 .pin_for(object)
                 .expect("pin holds a baseline"),
+            meta.created().ok(),
         ),
     }
 }
@@ -322,8 +325,17 @@ fn witness_pin_identity_mismatch_keeps_window() {
     let (_fixture, mut engine, session, _declared) = prearm_mapped_engine_with_declared_stamps(900);
     let object = watched_object(&engine);
     let mut proof = clean_proof(&engine, object, 50, 900);
-    let (dev, ino) = proof.stamp.numbers();
-    proof.stamp = moved(dev ^ 0x79b9, ino ^ 0x9e37, proof.stamp.pin());
+    let (dev, ino) = proof.stamp.numbers().bare_numbers();
+    let born = engine
+        .publish
+        .pinned
+        .file_for(object)
+        .expect("pin holds an fd")
+        .metadata()
+        .expect("fstat the held fd")
+        .created()
+        .ok();
+    proof.stamp = moved(dev ^ 0x79b9, ino ^ 0x9e37, proof.stamp.pin(), born);
     plant(&mut engine, object, proof);
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
@@ -516,12 +528,12 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
         slots: vec![
             WitnessSlot {
                 verdict: FileVerdict::Clear,
-                stamp: moved(dev, ino, baseline),
+                stamp: moved(dev, ino, baseline, meta.created().ok()),
             },
             // An identity no object pins: dropped, never attributed.
             WitnessSlot {
                 verdict: FileVerdict::Clear,
-                stamp: moved(dev ^ 0x79b9, ino ^ 0x9e37, baseline),
+                stamp: moved(dev ^ 0x79b9, ino ^ 0x9e37, baseline, meta.created().ok()),
             },
         ],
     };
@@ -536,7 +548,7 @@ fn witness_verdict_slots_key_to_objects_by_pin_identity() {
     assert_eq!(proof.active_ns, 40);
     assert_eq!(proof.scope_start_ns, Some(50));
     assert_eq!(proof.walk_started_ns, 1000);
-    assert_eq!(proof.stamp.numbers(), (dev, ino));
+    assert_eq!(proof.stamp.numbers().bare_numbers(), (dev, ino));
 }
 
 #[test]
@@ -563,7 +575,7 @@ fn witness_slot_with_stale_open_pin_keys_to_no_object() {
         walk_started_ns: 1000,
         slots: vec![WitnessSlot {
             verdict: FileVerdict::Clear,
-            stamp: moved(dev, ino, stale),
+            stamp: moved(dev, ino, stale, meta.created().ok()),
         }],
     };
     let map = Engine::map_verdict_slots_to_objects(
@@ -583,7 +595,7 @@ fn witness_stale_open_pin_with_matching_fd_identity_keeps_window() {
     let object = watched_object(&engine);
     let mut proof = clean_proof(&engine, object, 50, 900);
     proof.stamp =
-        scopekit_identity::Stamp::joined(proof.stamp.dev(), stale_open_pin(&engine, object));
+        scopekit_identity::Stamp::joined(proof.stamp.dev(), stale_open_pin(&engine, object), None);
     plant(&mut engine, object, proof);
     finish(&mut engine, &session, false);
     let record = watched_prearm_record(&engine);
@@ -658,7 +670,7 @@ fn witness_slot_with_ctime_only_stale_open_pin_keys_to_no_object() {
         walk_started_ns: 1000,
         slots: vec![WitnessSlot {
             verdict: FileVerdict::Clear,
-            stamp: moved(dev, ino, stale),
+            stamp: moved(dev, ino, stale, meta.created().ok()),
         }],
     };
     let map = Engine::map_verdict_slots_to_objects(

@@ -719,7 +719,7 @@ fn scan_lower_proven_provider(
     );
     let meta = std::fs::metadata(&so_path).expect("the fixture provider stats");
     let held = MappedFile {
-        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
+        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino(), None),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     let mut fixture = LowerProvenScanFixture {

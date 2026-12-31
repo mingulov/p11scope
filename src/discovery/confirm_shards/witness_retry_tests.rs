@@ -53,7 +53,7 @@ impl ObjectChecks for Checks {
     }
     fn mapped_identity(&self, _: PinnedObjectId) -> Result<MappedFile, String> {
         Ok(MappedFile {
-            identity: StatFileId::from_word(37, KEY_A),
+            identity: StatFileId::from_word(37, KEY_A, None),
             fs_magic: Some(OVERLAYFS_SUPER_MAGIC),
         })
     }

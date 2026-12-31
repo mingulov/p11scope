@@ -51,10 +51,11 @@ impl MappedFile {
     }
 
     /// Whether the maps key `key` is this file's identity, so a range
-    /// rendered under it in any process is this file: the identity
-    /// equals `(makedev(key.device), key.inode)` AND the filesystem is
+    /// rendered under it in any process is this file: the bare numbers
+    /// equal `(makedev(key.device), key.inode)` AND the filesystem is
     /// one where [`maps_key_is_identity`]. Either failing keeps the
-    /// per-range `map_files` proof.
+    /// per-range `map_files` proof. Bare numbers because a maps row
+    /// carries no birth; like-for-like with the maps leg, as today.
     ///
     /// The `makedev` direction runs through
     /// [`StatDev::of_pair`]: a pair too
@@ -64,11 +65,7 @@ impl MappedFile {
         let Ok(dev) = StatDev::of_pair(key.device) else {
             return false;
         };
-        self.identity
-            == (StatFileId {
-                dev,
-                ino: key.inode,
-            })
+        self.identity.bare_numbers() == (dev.word(), key.inode)
             && self.fs_magic.is_some_and(maps_key_is_identity)
     }
 }
@@ -101,7 +98,7 @@ mod tests {
 
     fn mapped(dev: u64, ino: u64, magic: Option<u64>) -> MappedFile {
         MappedFile {
-            identity: StatFileId::from_word(dev, ino),
+            identity: StatFileId::from_word(dev, ino, None),
             fs_magic: magic,
         }
     }

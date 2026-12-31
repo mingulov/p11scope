@@ -319,7 +319,7 @@ impl Drop for SwapChild {
 #[test]
 fn d4_bind_startup_reply_requires_success_and_a_valid_mapping() {
     let healthy = [0, 0, 0x1000, 37, 123];
-    let expected = (0x1000, StatFileId::from_word(37, 123));
+    let expected = (0x1000, StatFileId::from_word(37, 123, None));
     assert_eq!(decode_bind_ready(healthy), Ok(expected));
     assert_eq!(
         decode_bind_ready([1, libc::EPERM as u64, 0, 0, 0]),

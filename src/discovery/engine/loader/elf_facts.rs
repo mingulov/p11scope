@@ -13,11 +13,12 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
     file: &std::fs::File,
     budget: &mut CaptureWorkBudget,
 ) -> std::result::Result<(LoaderElfFacts, Option<LoaderFactsKey>), String> {
-    let device = file
+    let meta = file
         .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?
-        .dev();
-    let key = LoaderFactsKey::joined(device, pin_of(file)?);
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    let device = meta.dev();
+    let born = meta.created().ok();
+    let key = LoaderFactsKey::joined(device, pin_of(file)?, born);
     // Nothing is read for this hit, but the file may have changed since the
     // key was taken; only the still-unchanged file may reuse the facts.
     if let Some(facts) = budget
@@ -34,7 +35,7 @@ pub(in crate::discovery::engine) fn loader_elf_facts(
             .map(|hook| hook.filter(|hook| snapshot.is_executable_offset(hook.file_offset))),
         state_address: loader_state_address(&snapshot),
     };
-    Ok((facts, Some(LoaderFactsKey::joined(device, pin))))
+    Ok((facts, Some(LoaderFactsKey::joined(device, pin, born))))
 }
 
 pub(in crate::discovery::engine) const NO_EXECUTABLE_MAPPING_REASON: &str =

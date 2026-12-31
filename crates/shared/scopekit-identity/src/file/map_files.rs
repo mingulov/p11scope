@@ -108,29 +108,31 @@ impl MapFilesDir {
 
     /// The `vm_file` identity of `[start, end)`: [`map_files_identity`]
     /// relative to the held directory (the entry is followed, as `stat`
-    /// follows it).
+    /// follows it). One `statx` call, so the birth travels with the
+    /// numbers like [`map_files_identity`] reads them.
     pub fn identity(&self, start: u64, end: u64) -> std::io::Result<StatFileId> {
         let mut name = [0u8; MAP_FILES_NAME_LEN];
         write_map_files_name(start, end, &mut name);
-        let mut buf = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: a valid directory fd, a writable stat buffer read only on
-        // success, and `name`, which holds `{hex}-{hex}` plus its NUL
+        let mut buf = std::mem::MaybeUninit::<libc::statx>::uninit();
+        // SAFETY: a valid directory fd, a writable statx buffer read only
+        // on success, and `name`, which holds `{hex}-{hex}` plus its NUL
         // terminator with no interior NUL, so its pointer is a valid
         // NUL-terminated relative name for the call.
         if unsafe {
-            libc::fstatat(
+            libc::statx(
                 self.dir.as_raw_fd(),
                 name.as_ptr() as *const libc::c_char,
-                buf.as_mut_ptr(),
                 0,
+                libc::STATX_BASIC_STATS | libc::STATX_BTIME,
+                buf.as_mut_ptr(),
             )
         } != 0
         {
             return Err(std::io::Error::last_os_error());
         }
-        // SAFETY: initialized by the successful `fstatat`.
-        let stat = unsafe { buf.assume_init() };
-        Ok(StatFileId::from_stat(&stat))
+        // SAFETY: initialized by the successful `statx`.
+        let statx = unsafe { buf.assume_init() };
+        Ok(StatFileId::from_statx(&statx))
     }
 }
 

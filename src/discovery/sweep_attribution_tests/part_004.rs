@@ -217,7 +217,7 @@ fn privileged_an_unmapped_file_whose_inode_is_reused_is_never_attributed_on_ext4
     let key_k = ObjectKey::of(&line);
     let index = index_binding(
         key_k,
-        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode),
+        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode, None),
         Some(0xef53),
     );
     assert!(

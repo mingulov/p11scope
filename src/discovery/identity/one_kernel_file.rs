@@ -494,7 +494,9 @@ impl PinnedObjects {
             .and_then(Entry::kernel_file)
             .zip(file.kernel);
         let told = told.and_then(|(own, other)| own.is_same(&other));
-        told.unwrap_or_else(|| self.is_shown_as(id, file.numbers))
+        // Bare numbers: the entry holds its file, so no successor can
+        // show its numbers.
+        told.unwrap_or_else(|| self.is_shown_as(id, file.numbers.bare_numbers()))
     }
 
     /// The kernel's own file behind the object, where it was told.

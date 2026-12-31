@@ -149,10 +149,11 @@ impl Engine {
         object: PinnedObjectId,
         pins: &PinnedObjects,
     ) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
         pins.file_for(object).is_some_and(|file| {
-            file.metadata()
-                .is_ok_and(|meta| (meta.dev(), meta.ino()) == witness.numbers())
+            file.metadata().is_ok_and(|meta| {
+                scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
+                    == witness.numbers()
+            })
         }) && pins
             .pin_for(object)
             .is_some_and(|baseline| baseline == witness.pin())

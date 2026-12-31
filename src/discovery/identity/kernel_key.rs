@@ -15,6 +15,7 @@ use super::below_overlay::BelowOverlay;
 use super::{Entry, PinnedObjectId, PinnedObjects};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::Stamp;
+use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, InodeNumbers, inode_numbers};
 use std::fs::File;
 use std::sync::{Arc, OnceLock};
@@ -58,16 +59,17 @@ pub(crate) fn are_apart(one: Option<KernelFile>, other: Option<KernelFile>) -> b
         .is_some_and(|(one, other)| one.key != other.key)
 }
 
-/// A file as the lists of learned files know it: the device and inode that
-/// `stat` shows, and the file of the kernel where it was told.
+/// A file as the lists of learned files know it: the identity that
+/// `stat` shows, birth included, and the file of the kernel where it
+/// was told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FileId {
-    pub(crate) numbers: (u64, u64),
+    pub(crate) numbers: StatFileId,
     pub(crate) kernel: Option<KernelFile>,
 }
 
-impl From<(u64, u64)> for FileId {
-    fn from(numbers: (u64, u64)) -> Self {
+impl From<StatFileId> for FileId {
+    fn from(numbers: StatFileId) -> Self {
         Self {
             numbers,
             kernel: None,
@@ -148,7 +150,13 @@ impl PinnedObjects {
     pub(crate) fn is_other_than(&self, id: PinnedObjectId, meant: &OpenedAs) -> bool {
         self.by_id.get(&id).is_some_and(|it| {
             are_apart(it.kernel_file(), meant.kernel)
-                || it.overlay && Stamp::joined(it.fd_dev, it.pin) != meant.stamp
+                || it.overlay && {
+                    // The birth of the held file: it cannot have changed
+                    // since the pin, so the pin-time stamp compares
+                    // like-for-like with the candidate's.
+                    let born = it.file.arc().metadata().ok().and_then(|meta| meta.created().ok());
+                    Stamp::joined(it.fd_dev, it.pin, born) != meant.stamp
+                }
         })
     }
 
@@ -171,12 +179,15 @@ impl PinnedObjects {
 
     /// The pins whose files show the numbers of `file`, with whether each can be
     /// that file. More than one file has them after a change in a container.
+    /// Bare numbers: every entry holds its file open, which pins its
+    /// numbers, so no successor can stand between the pin and this look.
     fn shown_like(&self, file: FileId) -> impl Iterator<Item = bool> {
         let entries = self.by_id.values();
+        let bare = file.numbers.bare_numbers();
         let shown = entries.filter(move |entry| {
             let own = (entry.fd_dev, entry.pin.parts().0);
             let names = || entry.names.mapped_as(true);
-            own == file.numbers || names().iter().any(|it| (it.dev, it.ino) == file.numbers)
+            own == bare || names().iter().any(|it| (it.dev, it.ino) == bare)
         });
         shown.map(move |entry| !are_apart(entry.kernel_file(), file.kernel))
     }
@@ -189,10 +200,11 @@ impl PinnedObjects {
     /// Whether another file with the numbers of `file` is held open here, or the
     /// one below the overlay that programs know by the same `path`.
     pub(crate) fn holds_another_like(&self, file: FileId, path: &str) -> bool {
+        let bare = file.numbers.bare_numbers();
         let is_below = |entry: &Entry| {
             !entry.overlay
                 && entry.path == path
-                && entry.pin.parts().0 == file.numbers.1
+                && entry.pin.parts().0 == bare.1
                 && are_apart(entry.kernel_file(), file.kernel)
         };
         self.shown_like(file).any(|same| !same) || self.by_id.values().any(is_below)

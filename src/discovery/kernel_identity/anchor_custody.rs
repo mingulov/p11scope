@@ -32,7 +32,7 @@ impl KernelAnchorExclusions {
                 Ok(metadata) => {
                     result
                         .files
-                        .entry(StatFileId::from_word(metadata.dev(), metadata.ino()))
+                        .entry(StatFileId::from_metadata(&metadata))
                         .or_insert(file);
                 }
                 Err(_) => result.unavailable = true,
@@ -47,7 +47,7 @@ impl KernelAnchorExclusions {
                 || keys.iter().any(|key| self.keys.contains(key))
                 || file.metadata().map_or(true, |metadata| {
                     self.files
-                        .contains_key(&StatFileId::from_word(metadata.dev(), metadata.ino()))
+                        .contains_key(&StatFileId::from_metadata(&metadata))
                 }))
     }
 }

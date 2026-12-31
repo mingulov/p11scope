@@ -57,7 +57,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
     let modules = vec![module(ObjectKey::of(&ten_maps[0]), "/tmp/a.so")];
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&ten_maps[1]),
-        identity: StatFileId::from_word(0x801, 2),
+        identity: StatFileId::from_word(0x801, 2, None),
         key_is_identity: true,
     }];
     let credited = credited_scan_shape(true, &own_shape, &modules, &examined);
@@ -115,7 +115,7 @@ fn reviewed_unproved_physical_file_must_not_cover_key_collision() {
     assert_eq!(own_shape.len(), 1);
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&sweep[0].1[0]),
-        identity: StatFileId::from_word(0x100_0001, 1),
+        identity: StatFileId::from_word(0x100_0001, 1, None),
         key_is_identity: false,
     }];
     let credited = credited_scan_shape(true, &own_shape, &[], &examined);
@@ -160,7 +160,7 @@ fn reviewed_proved_identity_covers_same_key_sharing() {
     assert_eq!(own_shape.len(), 1);
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&sweep[0].1[0]),
-        identity: StatFileId::from_word(0x80_0001, 1),
+        identity: StatFileId::from_word(0x80_0001, 1, None),
         key_is_identity: true,
     }];
     let credited = credited_scan_shape(true, &own_shape, &[], &examined);

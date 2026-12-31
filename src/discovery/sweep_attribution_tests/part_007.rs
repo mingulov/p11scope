@@ -42,8 +42,8 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
     let b_file = std::fs::File::open(&alias_path).unwrap();
     let a = a_file.metadata().unwrap();
     let b = b_file.metadata().unwrap();
-    let a_identity = StatFileId::from_word(a.dev(), a.ino());
-    let b_identity = StatFileId::from_word(b.dev(), b.ino());
+    let a_identity = StatFileId::from_word(a.dev(), a.ino(), None);
+    let b_identity = StatFileId::from_word(b.dev(), b.ino(), None);
     assert_ne!(
         a_identity, b_identity,
         "parent alias is an actual different physical file"
@@ -324,7 +324,7 @@ fn d4_read_thread_ready(
 fn d4_thread_fd_identity(path: &std::path::Path) -> std::io::Result<Option<StatFileId>> {
     use std::os::unix::fs::MetadataExt as _;
     match std::fs::metadata(path) {
-        Ok(metadata) => Ok(Some(StatFileId::from_word(metadata.dev(), metadata.ino()))),
+        Ok(metadata) => Ok(Some(StatFileId::from_word(metadata.dev(), metadata.ino(), None))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -438,7 +438,7 @@ impl D4ThreadChild {
         .expect("worker must hold its opened file");
         assert_eq!(
             worker,
-            StatFileId::from_word(ready.dev, ready.ino)
+            StatFileId::from_word(ready.dev, ready.ino, None)
         );
         assert_eq!(
             worker, expected,
@@ -645,8 +645,8 @@ fn d4_thread_ready_protocol_rejects_wrong_process_thread_and_ranges() {
 
 #[test]
 fn d4_thread_file_table_oracle_requires_actual_shared_or_private_evidence() {
-    let a = StatFileId::from_word(37, 123);
-    let b = StatFileId::from_word(38, 123);
+    let a = StatFileId::from_word(37, 123, None);
+    let b = StatFileId::from_word(38, 123, None);
     assert_eq!(d4_check_thread_file_table(false, a, Some(a)), Ok(()));
     for other in [None, Some(b)] {
         assert!(d4_check_thread_file_table(false, a, other).is_err());

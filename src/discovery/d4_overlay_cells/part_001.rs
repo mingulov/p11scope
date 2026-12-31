@@ -336,7 +336,7 @@ impl OverlayTruth {
     }
 
     fn map_files_identity(&self) -> StatFileId {
-        StatFileId::from_word(self.map_files_dev, self.map_files_ino)
+        StatFileId::from_word(self.map_files_dev, self.map_files_ino, None)
     }
 }
 

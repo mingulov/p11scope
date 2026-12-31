@@ -501,7 +501,7 @@ fn env_snapshot_records_active_values_through_an_injected_getter() {
     assert_eq!(snap[0].name, "P11SCOPE_BROAD_ADMIT");
     assert_eq!(snap[0].value.as_deref(), Some("1"));
     assert!(snap[0].effect.contains("broad provider admission"));
-    assert_eq!(snap[1].name, "P11SCOPE_LOADER_ENV_SANITIZED");
+    assert_eq!(snap[1].name, "P11SCOPE_DISABLE_FILE_LEARNING");
     assert_eq!(snap[1].value, None);
 }
 

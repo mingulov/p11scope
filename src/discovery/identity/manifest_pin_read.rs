@@ -401,7 +401,7 @@ pub(super) fn pin_manifest_objects_with_read_policy(
                 path: object.path.clone(),
                 reason: ManifestStaleReason::IdentityMismatch,
                 diagnostic: format!(
-                    "{}: identity changed since discovery (manifest {:?} {} sha256 {}, current {:?} {} sha256 {}) - re-run `p11scope-discover`",
+                    "{}: identity changed since discovery (manifest {:?} {} sha256 {}, current {:?} {} sha256 {}) - make a new manifest with `p11scope-manifest`",
                     object.path,
                     object.identity.kind,
                     object.identity.value.as_deref().unwrap_or("-"),

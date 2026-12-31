@@ -425,7 +425,7 @@
             "additionalProperties": false,
             "required": ["name", "effect", "value"],
             "properties": {
-              "name": {"enum": ["P11SCOPE_BROAD_ADMIT", "P11SCOPE_LOADER_ENV_SANITIZED", "P11SCOPE_DISABLE_FILE_LEARNING"]},
+              "name": {"enum": ["P11SCOPE_BROAD_ADMIT", "P11SCOPE_DISABLE_FILE_LEARNING"]},
               "effect": {"type": "string", "minLength": 1},
               "value": {"type": ["string", "null"]}
             }

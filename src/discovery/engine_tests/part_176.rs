@@ -440,8 +440,8 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
         );
         if !stopped {
             assert!(
-                rows[0].reason.contains("run p11scope-discover --module"),
-                "the backstop row names the discover action: {:?}",
+                rows[0].reason.contains("run p11scope-manifest"),
+                "the backstop row names the manifest action: {:?}",
                 rows[0].reason
             );
         }

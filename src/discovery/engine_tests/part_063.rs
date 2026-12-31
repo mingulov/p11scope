@@ -271,7 +271,7 @@ fn legacy_manifest_schemas_are_rejected_with_rediscovery_instruction() {
             )
             .unwrap();
         let err = read_manifest_file(&path).unwrap_err().to_string();
-        assert!(err.contains("rediscover"), "{err}");
+        assert!(err.contains("p11scope-manifest"), "{err}");
     }
 }
 

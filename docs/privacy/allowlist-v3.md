@@ -2571,7 +2571,7 @@ operator switches in run evidence. No target environ is ever read.
 
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
-| Observer switches (`evidence.p11scope_env`) | The observer's own process environment, read at evidence assembly: `P11SCOPE_BROAD_ADMIT` (experiment-only broad provider admission; anything but exactly `1` keeps the narrow default), `P11SCOPE_LOADER_ENV_SANITIZED` (discover loader-environment marker; a forged value is rejected, never trusted), `P11SCOPE_DISABLE_FILE_LEARNING` (disables kernel file-open learning under `--system`; exactly `1` disables it, anything else keeps learning on). No target environ read. | Published verbatim as `{name, effect, value}` per switch (`value` null when unset or empty); a finite-state (unset / `1` / other) output comes later. | Unset or empty reads null. |
+| Observer switches (`evidence.p11scope_env`) | The observer's own process environment, read at evidence assembly: `P11SCOPE_BROAD_ADMIT` (experiment-only broad provider admission; anything but exactly `1` keeps the narrow default), `P11SCOPE_DISABLE_FILE_LEARNING` (disables kernel file-open learning under `--system`; exactly `1` disables it, anything else keeps learning on). No target environ read. | Published verbatim as `{name, effect, value}` per switch (`value` null when unset or empty); a finite-state (unset / `1` / other) output comes later. | Unset or empty reads null. |
 
 ## Internal routing reads (v0.7.2)
 

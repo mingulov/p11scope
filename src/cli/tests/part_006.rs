@@ -178,9 +178,9 @@
         );
     }
 
-    /// A real discovery manifest (`p11scope-discover --module` on SoftHSM,
-    /// helper path shortened) parses, validates clean, and passes the
-    /// `--exclude-module` check; the attested basename still conflicts.
+    /// A real manifest (schema v6, made for SoftHSM, writer path shortened)
+    /// parses, validates clean, and passes the `--exclude-module` check;
+    /// the attested basename still conflicts.
     #[test]
     fn discover_manifest_accepted_and_excludes_checked() {
         const MANIFEST: &[u8] =

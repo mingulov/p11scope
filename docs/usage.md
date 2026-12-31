@@ -2610,16 +2610,13 @@ Limits that matter in pods:
 Every `P11SCOPE_*` switch that can change capture behavior, with its effect
 and default. Capture evidence records the active value of the capture-visible
 ones (`evidence.p11scope_env`), so a report always says which switches were
-live; absent means the narrow default in every row. `--help` lists the three
+live; absent means the narrow default in every row. `--help` lists the two
 capture-visible switches; the build/lane inputs below take documented
 arguments instead of environment wherever a script is invoked by hand.
 
 - `P11SCOPE_BROAD_ADMIT` — experiment-only broad provider admission for the
   observer. Exactly `1` enables it; anything else (including unset) keeps the
   narrow default. Capture-visible.
-- `P11SCOPE_LOADER_ENV_SANITIZED` — `p11scope-discover` loader-environment
-  marker. The helper sets it for the provider it executes; a forged value in
-  the incoming environment is rejected, never trusted. Capture-visible.
 - `P11SCOPE_DISABLE_FILE_LEARNING` — disables kernel file-open learning
   under `--system` (the fanotify drain that catches later runs of
   one-shot tools). Exactly `1` disables it; anything else (including

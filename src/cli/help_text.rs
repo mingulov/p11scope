@@ -22,7 +22,7 @@ examples (4242 is an example PID, not a detected target):
   p11scope profile --pid 4242 --duration 30s -o profile.json
   p11scope profile --system --mode metrics --duration 30s -o metrics.json
 
-notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
+notes: discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-manifest <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
 --module narrows the scan to named providers.
 --exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
@@ -72,7 +72,7 @@ pub(super) const TRACE_HELP_HEAD: &str = "usage:
 example (4242 is an example PID, not a detected target):
   p11scope trace --pid 4242 --duration 10s --max-events 1000
 
-notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
+notes: discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-manifest <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
 --module narrows the scan to named providers.
 --exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
@@ -126,7 +126,7 @@ example:
   sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L  # Fedora/RHEL
   sudo p11scope run --pause auto --user alice -- pkcs11-tool --module ... -L
 
-notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
+notes: discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-manifest <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
 --module narrows the scan to named providers.
 --exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
 --ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
@@ -177,7 +177,7 @@ pub(super) const INSPECT_HELP: &str = "usage:
 example (4242 is an example PID, not a detected target):
   p11scope inspect --pid 4242 --json
 
-notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
+notes: discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-manifest <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
 --module narrows the scan to named providers.
 --exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
 Inspect reports mapped providers and discovery evidence; a mapping does not prove a call.
@@ -231,7 +231,7 @@ example (4242 is an example PID, not a detected target):
   p11scope inventory --cgroup <path> --capture native --duration 30s --diagnostics inventory-debug.jsonl --diagnostics-pid 4242 -o inventory.json
   sudo p11scope inventory --system --duration 30s
 
-notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
+notes: discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-manifest <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
 Choose exactly one of --pid, --cgroup, or --system; --cgroup includes descendants.
 Idle cgroup usage remains unknown: endpoint samples do not prove continuous membership.
 Cgroup discovery is bounded and cooperative; --max-scan-pids limits deep scans, not the cgroup tree.

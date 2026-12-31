@@ -545,14 +545,14 @@ usage:
   p11scope inventory diff BEFORE.json AFTER.json [--json] [-o DIFF.json] [-v] [--quiet]
   p11scope inventory cbom INPUT.json [--json] [-o OUT.cdx.json] [-v] [--quiet]
   p11scope doctor [--pid <n>] [--cgroup <path>] [--extra-strict] [-v] [--quiet]
-  p11scope-discover --module <provider.so> [-o <manifest.json>] [--isolation trusted|isolated]   (offline helper; executes provider code)
+  p11scope-manifest <provider.so> -o <manifest.json>   (manifest writer; only reads the file, never runs it)
 
-discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file.
+discovery scans the target's mapped memory - no manifest and no script are required for providers whose function table is in the file.
 Live capture needs root; inspect, inventory diff, inventory cbom and inventory --capture scan do not.
 Default text output is concise: the main results, one coverage line, and a hint. -v, --verbose shows full detail; --quiet prints only the summary head.
 Complete output: --json on inspect/inventory (incl. inventory diff, cbom); -o FILE on profile/run/inventory; trace streams text to -o FILE or -o -; inventory streams --event-log; doctor is text-only.
 --help and --version also answer to -h and -V.
-Environment (advanced; normally unset): P11SCOPE_BROAD_ADMIT, P11SCOPE_LOADER_ENV_SANITIZED, P11SCOPE_DISABLE_FILE_LEARNING; docs/usage.md documents every P11SCOPE_* input.
+Environment (advanced; normally unset): P11SCOPE_BROAD_ADMIT, P11SCOPE_DISABLE_FILE_LEARNING; docs/usage.md documents every P11SCOPE_* input.
 
 examples:
   sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L

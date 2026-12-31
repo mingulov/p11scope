@@ -688,7 +688,7 @@ fn identity_of_in_mountinfo_with_reread(
 ///
 /// The one shared implementation lives in `p11scope_manifest::identity`
 /// (trait and seam, real mmap probe, bounded `/proc/self/maps` reader with
-/// its parser); the observer and `p11scope-discover` both use it. This
+/// its parser); the observer uses it for every identity read. This
 /// module keeps only a thin budget-charging adapter so the observer's
 /// `CaptureWorkBudget` accounting stays exactly as it was: the adapter
 /// delegates 1:1 — deadline poll, per-chunk and per-line work units, bytes

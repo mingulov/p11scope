@@ -851,8 +851,8 @@
             );
         }
         // Scoped guidance carries its own example. Capture helps name the
-        // offline helper for providers that build their table at run time;
-        // doctor (no capture) names no helper workflow.
+        // manifest script for providers that build their table at run time;
+        // doctor (no capture) names no manifest workflow.
         for topic in [
             HelpTopic::Profile,
             HelpTopic::Trace,
@@ -864,7 +864,7 @@
             assert!(
                 text.contains(
                     "Providers that build the table at run time need a manifest: run \
-                     p11scope-discover --module <provider.so> -o <manifest.json> and pass \
+                     p11scope-manifest <provider.so> -o <manifest.json> and pass \
                      --manifest <manifest.json>."
                 ),
                 "{topic:?}"
@@ -872,5 +872,5 @@
         }
         let doctor = HelpTopic::Doctor.text();
         assert!(doctor.contains("example"), "Doctor");
-        assert!(!doctor.contains("p11scope-discover"), "Doctor");
+        assert!(!doctor.contains("p11scope-manifest"), "Doctor");
     }

@@ -227,11 +227,6 @@
         "value": "1"
       },
       {
-        "effect": "p11scope-discover loader-environment marker; a forged value is rejected, never trusted",
-        "name": "P11SCOPE_LOADER_ENV_SANITIZED",
-        "value": "1"
-      },
-      {
         "effect": "disables kernel file-open learning under --system; exactly \"1\" disables it, anything else keeps learning on",
         "name": "P11SCOPE_DISABLE_FILE_LEARNING",
         "value": "1"

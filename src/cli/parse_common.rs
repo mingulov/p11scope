@@ -235,8 +235,8 @@ pub fn parse(argv: impl IntoIterator<Item = impl Into<OsString>>) -> Result<Comm
         }
         Some("--help" | "-h") => Err(CliError::Help(HelpTopic::Global)),
         Some("discover") => Err(usage_err(
-            "`p11scope discover` is not a subcommand: run `p11scope-discover --module <provider.so> \
-             -o <manifest.json>` (offline helper; executes provider code)",
+            "`p11scope discover` is not a subcommand: run `p11scope-manifest <provider.so> \
+             -o <manifest.json>` (manifest writer; only reads the file)",
         )),
         Some("help") => Err(parse_help_topic(argv)),
         Some(other) => Err(usage_err(format!("unknown subcommand: {other}"))),

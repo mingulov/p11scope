@@ -17,7 +17,7 @@ pub(crate) fn parse_manifest_text(text: &str, path: &Path) -> Result<Manifest> {
     if document.get("schema").and_then(serde_json::Value::as_str) != Some(SCHEMA) {
         bail!(
             "manifest schema mismatch: got {:?}, this build expects {SCHEMA:?}; \
-             rerun `p11scope-discover` to rediscover the module",
+             make a new manifest with `p11scope-manifest <provider.so> -o <manifest.json>`",
             document.get("schema")
         );
     }

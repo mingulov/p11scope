@@ -171,14 +171,14 @@ fn bare_argv_prints_global_help() {
 }
 
 #[test]
-fn removed_discover_points_to_helper() {
+fn removed_discover_points_to_script() {
     refusal(
         invoke(&["discover"]),
-        "p11scope-discover --module",
+        "p11scope-manifest <provider.so>",
         "Try 'p11scope --help'.",
     );
     let text = String::from_utf8(invoke(&["discover"]).stderr).unwrap();
-    assert!(text.contains("executes provider code"), "{text}");
+    assert!(text.contains("only reads the file"), "{text}");
 }
 
 #[test]

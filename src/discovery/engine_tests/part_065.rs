@@ -33,8 +33,8 @@ fn a_stale_recorded_identity_never_resolves_to_another_objects_pin() {
              live pin happens to share the identity it recorded"
     );
 }
-/// `p11scope-discover` writes `objects[].path` as the `--module` argument was
-/// spelled and `provenance_objects[].path` as `/proc/self/maps` renders it — the
+/// A manifest writer spells `objects[].path` as its input argument was
+/// spelled and `provenance_objects[].path` as the file was found — the
 /// resolved target. Any provider named through a symlink (`libykcs11.so` →
 /// `.so.2.x`, usrmerge `/lib` → `/usr/lib`) therefore has two different pathnames
 /// in one manifest, and a retarget that looked the pin up by the provenance path

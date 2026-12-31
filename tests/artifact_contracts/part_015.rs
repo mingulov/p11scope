@@ -11,7 +11,7 @@ fn usage_documents_every_subcommand_and_capture_needs_no_manifest() {
         "-- CMD [ARGS...]",
         "p11scope inspect --pid",
         "p11scope doctor",
-        "p11scope-discover --module",
+        "p11scope-manifest <provider.so>",
     ] {
         assert!(
             p11scope::cli::USAGE.contains(line),
@@ -20,7 +20,7 @@ fn usage_documents_every_subcommand_and_capture_needs_no_manifest() {
     }
     assert!(
         p11scope::cli::USAGE
-            .contains("discovery scans the target's mapped memory - no manifest and no helper")
+            .contains("discovery scans the target's mapped memory - no manifest and no script")
     );
 
     let bin = env!("CARGO_BIN_EXE_p11scope");

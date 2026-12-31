@@ -136,11 +136,6 @@ pub const P11SCOPE_ENV_VARS: &[(&str, &str)] = &[
          \"1\" keeps the narrow default",
     ),
     (
-        "P11SCOPE_LOADER_ENV_SANITIZED",
-        "p11scope-discover loader-environment marker; a forged value is \
-         rejected, never trusted",
-    ),
-    (
         "P11SCOPE_DISABLE_FILE_LEARNING",
         "disables kernel file-open learning under --system; exactly \"1\" \
          disables it, anything else keeps learning on",

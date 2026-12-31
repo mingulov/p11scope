@@ -253,7 +253,6 @@ URETPROBE_OVERRIDE_FLAG = "--allow-uretprobe-on-confined-target"
 # SYSPLAN residual F-26: capture-visible environment switches.
 P11SCOPE_ENV_VARS = {
     "P11SCOPE_BROAD_ADMIT",
-    "P11SCOPE_LOADER_ENV_SANITIZED",
     "P11SCOPE_DISABLE_FILE_LEARNING",
 }
 # SYSPLAN residual F-12: machine-readable lane discriminators.

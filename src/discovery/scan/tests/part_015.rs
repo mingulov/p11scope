@@ -804,12 +804,12 @@ fn e09_runtime_interface_repeats_are_view_scoped_and_content_sensitive() {
 /// Every bounded/incomplete outcome — ceilings, stops, refusals, partial
 /// reads — truncates, and unknown future reasons fail closed.
 #[test]
-fn no_table_skip_reason_ends_with_the_discover_action() {
+fn no_table_skip_reason_ends_with_the_manifest_action() {
     assert_eq!(
         no_table_found_reason("/usr/lib64/pkcs11/libsofthsm2.so", false),
         "no function table was found in its file-backed data; a table built at run time in \
              .bss or on the heap is outside the memory scan's reach; to observe it, run \
-             p11scope-discover --module /usr/lib64/pkcs11/libsofthsm2.so -o <manifest.json> and \
+             p11scope-manifest /usr/lib64/pkcs11/libsofthsm2.so -o <manifest.json> and \
              pass --manifest <manifest.json>"
     );
     let hinted = no_table_found_reason("/opt/p11.so", true);
@@ -819,7 +819,7 @@ fn no_table_skip_reason_ends_with_the_discover_action() {
     );
     assert!(
         hinted.ends_with(
-            "; to observe it, run p11scope-discover --module /opt/p11.so -o <manifest.json> \
+            "; to observe it, run p11scope-manifest /opt/p11.so -o <manifest.json> \
                  and pass --manifest <manifest.json>"
         ),
         "{hinted:?} must end with the action naming its own path"
@@ -832,7 +832,7 @@ fn no_table_found_reason_quotes_paths_needing_shell_quoting() {
     let spaced = no_table_found_reason("/opt/my providers/p11.so", false);
     assert!(
         spaced.ends_with(
-            "; to observe it, run p11scope-discover --module '/opt/my providers/p11.so' -o \
+            "; to observe it, run p11scope-manifest '/opt/my providers/p11.so' -o \
                  <manifest.json> and pass --manifest <manifest.json>"
         ),
         "{spaced:?} must quote a path with spaces"
@@ -840,7 +840,7 @@ fn no_table_found_reason_quotes_paths_needing_shell_quoting() {
     assert!(!spaced.contains('\n'), "{spaced:?} must stay one line");
     let quoted = no_table_found_reason("/opt/p11's;rm/x.so", false);
     assert!(
-        quoted.contains("--module '/opt/p11'\\''s;rm/x.so' -o"),
+        quoted.contains("p11scope-manifest '/opt/p11'\\''s;rm/x.so' -o"),
         "{quoted:?} must escape the quote and stay one shell word"
     );
 }

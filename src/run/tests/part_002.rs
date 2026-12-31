@@ -834,7 +834,7 @@ fn child_environment_removes_only_p11scope_controlled_variables() {
         (OsString::from("SUDO_HOME"), OsString::from("/root")),
         (OsString::from("SUDO_TTY"), OsString::from("/dev/pts/0")),
         (
-            OsString::from("P11SCOPE_LOADER_ENV_SANITIZED"),
+            OsString::from("P11SCOPE_BROAD_ADMIT"),
             OsString::from("1"),
         ),
         (
@@ -870,7 +870,7 @@ fn child_env_removal_notice_names_variables_never_values() {
         (OsString::from("SUDO_UID"), OsString::from("1000")),
         (OsString::from("HOME"), OsString::from("/home/user")),
         (
-            OsString::from("P11SCOPE_LOADER_ENV_SANITIZED"),
+            OsString::from("P11SCOPE_BROAD_ADMIT"),
             OsString::from("s3cret-value"),
         ),
         (OsString::from("SUDO_COMMAND"), OsString::from("s3cret-cmd")),
@@ -880,7 +880,7 @@ fn child_env_removal_notice_names_variables_never_values() {
     assert!(notice.contains("SUDO_UID"), "{notice:?}");
     assert!(notice.contains("SUDO_COMMAND"), "{notice:?}");
     assert!(
-        notice.contains("P11SCOPE_LOADER_ENV_SANITIZED"),
+        notice.contains("P11SCOPE_BROAD_ADMIT"),
         "{notice:?}"
     );
     assert!(!notice.contains("1000"), "{notice:?}");

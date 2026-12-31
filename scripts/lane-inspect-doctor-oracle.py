@@ -19,7 +19,7 @@ def tableless_reason(path):
     return (
         "no function table was found in its file-backed data; a table built at run time "
         "in .bss or on the heap is outside the memory scan's reach; to observe it, run "
-        f"p11scope-discover --module {path} -o <manifest.json> and pass --manifest <manifest.json>"
+        f"p11scope-manifest {path} -o <manifest.json> and pass --manifest <manifest.json>"
     )
 
 
@@ -103,7 +103,7 @@ SCANNED_TABLELESS = {
             "reason": (
                 "no function table was found in its file-backed data; a table built at run time "
                 "in .bss or on the heap is outside the memory scan's reach; to observe it, run "
-                "p11scope-discover --module /usr/lib64/pkcs11/libsofthsm2.so -o <manifest.json> "
+                "p11scope-manifest /usr/lib64/pkcs11/libsofthsm2.so -o <manifest.json> "
                 "and pass --manifest <manifest.json>"
             ),
         }

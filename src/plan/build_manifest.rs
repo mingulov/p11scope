@@ -7,8 +7,8 @@ use super::*;
 /// Which `provenance_objects[]` record carries the identity of an `objects[]` record.
 /// Matching by equal path and identity first, then by one unique whole-file hash, is
 /// what `validate_structure` guarantees. The two paths are *not* the same string in
-/// general — `p11scope-discover` writes `objects[].path` as the `--module` argument
-/// was spelled and `provenance_objects[].path` as `/proc/self/maps` renders it, which
+/// general — a manifest writer spells `objects[].path` as its input argument was
+/// spelled and `provenance_objects[].path` as the file was found, which
 /// differ for any provider named by symlink. A digest shared by multiple non-path
 /// records is incomparable rather than first-wins authority.
 ///

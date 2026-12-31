@@ -280,17 +280,17 @@
 
     /// Refused flags a scoped help may still name, each with its reason:
     /// inspect's notes point at the capture `--manifest` workflow (quoting
-    /// the helper's own `-o`), and run's notes name the scope flags only
+    /// the script's own `-o`), and run's notes name the scope flags only
     /// to say run takes no scope.
     fn cross_referenced_flag(topic: HelpTopic, flag: &str) -> Option<&'static str> {
         match (topic, flag) {
             (HelpTopic::Inspect, "--manifest") => Some(
-                "inspect notes point at the capture workflow (p11scope-discover -o <manifest.json>, \
+                "inspect notes point at the capture workflow (p11scope-manifest -o <manifest.json>, \
                  capture --manifest); inspect itself takes no manifest",
             ),
             (HelpTopic::Inspect, "-o") => Some(
-                "the -o in inspect notes belongs to the quoted helper invocation \
-                 (p11scope-discover -o <manifest.json>); inspect itself takes no -o",
+                "the -o in inspect notes belongs to the quoted script invocation \
+                 (p11scope-manifest -o <manifest.json>); inspect itself takes no -o",
             ),
             (HelpTopic::Run, "--pid" | "--cgroup" | "--system") => {
                 Some("run notes name the scope flags only to say run takes no scope")
@@ -406,15 +406,15 @@
         }
     }
 
-    /// The global help's offline-helper line names `--isolation`, like the
-    /// helper's own `--help` and usage.md do.
+    /// The global help's manifest-writer line names the script and its
+    /// promise: it only reads the provider file, never runs it.
     #[test]
-    fn global_help_names_discover_isolation() {
+    fn global_help_names_manifest_script() {
         assert!(
             USAGE.contains(
-                "p11scope-discover --module <provider.so> [-o <manifest.json>] [--isolation trusted|isolated]"
+                "p11scope-manifest <provider.so> -o <manifest.json>   (manifest writer; only reads the file, never runs it)"
             ),
-            "global help omits the helper's --isolation flag: {USAGE}"
+            "global help omits the manifest script: {USAGE}"
         );
     }
 
@@ -468,8 +468,13 @@
         // Ctrl-C abandoned observer cleanup)` on the exit-codes line
         // (+54); no other drift.
         // 3215 / 0x2f914fa58db7f308 (second stop): ` or SIGTERM` in that clause (+11).
-        assert_eq!(USAGE.len(), 3215);
-        assert_eq!(hash, 0x2f914fa58db7f308);
+        // 3155 / 0x69fb7d3ee6025877 (manifest script): diff vs the
+        // 3215/0x2f914fa58db7f308 pin is exactly the discover line
+        // replaced by the script line (-29), `, P11SCOPE_LOADER_ENV_SANITIZED`
+        // off the Environment line (-31), and `helper` to `script` on the
+        // discovery line (+0, same length); no other drift.
+        assert_eq!(USAGE.len(), 3155);
+        assert_eq!(hash, 0x69fb7d3ee6025877);
         assert_eq!(HelpTopic::Global.text(), USAGE.to_string());
     }
 
@@ -811,11 +816,7 @@
     // listed in --help/usage.
     #[test]
     fn help_lists_every_p11scope_env_switch() {
-        for var in [
-            "P11SCOPE_BROAD_ADMIT",
-            "P11SCOPE_LOADER_ENV_SANITIZED",
-            "P11SCOPE_DISABLE_FILE_LEARNING",
-        ] {
+        for var in ["P11SCOPE_BROAD_ADMIT", "P11SCOPE_DISABLE_FILE_LEARNING"] {
             assert!(USAGE.contains(var), "help never names {var}");
         }
     }

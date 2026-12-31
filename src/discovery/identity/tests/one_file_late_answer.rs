@@ -74,7 +74,7 @@
             assert_eq!((folded, rows.len(), pass.pinned().count()), (0, 1, 2), "{rows:?}");
             assert_eq!(
                 crate::render::capture_skipped_out(&rows[0]).reason,
-                crate::render::SHARED_OVERLAY_UNCERTAINTY,
+                crate::report_reasons::SHARED_OVERLAY_UNCERTAINTY,
                 "{rows:?}"
             );
             assert_eq!(keys.map(|key| identity_under(&pass, key)), before);

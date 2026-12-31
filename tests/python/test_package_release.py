@@ -82,8 +82,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.ledger = self.receipt / "artifacts/release-artifacts.sha256"
         self.hashes = {}
         for name in PACKAGE.ARTIFACTS:
-            data = (b"\x7fELFobserver" if name == "p11scope" else
-                    b"\x7fELFmusl-helper" if name.endswith("-musl") else b"\x7fELFglibc-helper")
+            data = b"\x7fELF" + name.encode()
             (self.dist / name).write_bytes(data)
             (self.dist / name).chmod(0o600)
             self.hashes[name] = digest(data)
@@ -245,7 +244,7 @@ class PackageReleaseTests(unittest.TestCase):
         docs = [*PACKAGE.LICENSES, "notices/notices.json",
                 *(f"notices/{name}" for name in self.notice_manifest["files"]),
                 "RELEASE.json", "copyright"]
-        # DEB data: same observer and glibc helper bytes, docs under
+        # DEB data: same observer and script bytes, docs under
         # /usr/share/doc/p11scope, no set-id bits, no private bytes.
         deb_root = self.base / "deb-root"
         deb_root.mkdir()
@@ -375,7 +374,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.package()
         deb = self.output / "p11scope_0.1.0_amd64.deb"
         rpm = self.output / "p11scope-0.1.0-1.x86_64.rpm"
-        # The bundled glibc helper needs glibc 2.34: apt must refuse
+        # The package needs glibc 2.34: apt must refuse
         # older systems at install time instead of failing at runtime.
         fields = subprocess.run(
             ["dpkg-deb", "-f", str(deb), "Package", "Version", "Depends", "Installed-Size"],
@@ -497,7 +496,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
 
     def test_license_rollup_matches_manifests_and_owner_boundaries(self):
         rollup = PACKAGE.license_rollup(self.root, self.notice_manifest)
-        # Owner decision, pinned: observer/helper GPL-3.0-or-later, BPF
+        # Owner decision, pinned: observer/script GPL-3.0-or-later, BPF
         # programs GPL-2.0-only, shared definitions GPL-2.0-or-later.
         self.assertEqual(rollup["first_party"], [
             ("*", "GPL-3.0-or-later"),

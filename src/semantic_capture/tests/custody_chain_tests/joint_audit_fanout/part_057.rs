@@ -165,12 +165,14 @@ fn joint_machine_receipt_model_sizes_and_collect_growth() {
     // +8: the names of that file, which hear when its hooks have to leave.
     // +8: the same in the opened file that hooks are set through, which looks up
     // its file below an overlay there.
+    // +16 (R82 file birth): the identity carries the file's birth, so a
+    // remembered answer tells a successor under reused numbers apart.
     // Re-audited: the worst-case 1,024-partition transaction below
     // still binds within the 160 MiB pool at this size, so the
     // reservation holds.
     assert_eq!(
         size_of::<crate::semantic_capture::CurrentPartitionReceipt>(),
-        736
+        752
     );
     assert_eq!(size_of::<crate::semantic_capture::TickOutcome>(), 784);
     assert_eq!(size_of::<crate::inventory_semantics::LaneNegative>(), 16);

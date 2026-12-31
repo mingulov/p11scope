@@ -429,7 +429,14 @@ fn launch_path_check_detects_replacement_rewrite_and_removal() {
     let path = dir.path().join("tool");
     std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
     let file = File::open(&path).unwrap();
-    let opened = Stamp::of(&file.metadata().unwrap());
+    // Like the production parent: a raw `stat` stamp, like-for-like
+    // with the pre-exec check, which cannot name a birth.
+    let opened = {
+        use std::os::unix::io::AsRawFd as _;
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::fstat(file.as_raw_fd(), &mut stat) }, 0);
+        Stamp::of_stat(&stat)
+    };
     let current = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).unwrap();
     assert_eq!(launch_path_check(&current, opened), None);
     // An in-place rewrite with a new size mismatches.

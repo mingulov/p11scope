@@ -24,7 +24,7 @@ import tempfile
 import tomllib
 
 sys.dont_write_bytecode = True
-ARTIFACTS = ("p11scope", "p11scope-discover", "p11scope-discover-glibc", "p11scope-discover-musl")
+ARTIFACTS = ("p11scope",)
 LICENSES = ("LICENSE", "COPYRIGHT", "LICENSES/GPL-2.0-only.txt", "LICENSES/GPL-2.0-or-later.txt")
 # The trusted build-release.sh receipt covers one official selection per capture mode.
 OFFICIAL_P11SCOPE_FEATURES = {
@@ -32,8 +32,8 @@ OFFICIAL_P11SCOPE_FEATURES = {
     "p0": ("stub-object-attributes",),
 }
 OFFICIAL_SCOPE = {
-    "full": "FULL official build with object-attribute capture enabled. Live capture requires a Multi-capable Linux x86-64 host (normally 6.6+ or working backports), BTF and privileges; safe scoped Singles is available on eligible hosts. Offline/helper commands do not require live capability. `--system` selects whole-machine scope. Consult release notes for qualified lanes and known limitations.",
-    "p0": "P0 official build with object-attribute capture disabled. Live capture requires a Multi-capable Linux x86-64 host (normally 6.6+ or working backports), BTF and privileges; safe scoped Singles is available on eligible hosts. Offline/helper commands do not require live capability. `--system` selects whole-machine scope. Consult release notes for qualified lanes and known limitations.",
+    "full": "FULL official build with object-attribute capture enabled. Live capture requires a Multi-capable Linux x86-64 host (normally 6.6+ or working backports), BTF and privileges; safe scoped Singles is available on eligible hosts. Offline commands do not require live capability. `--system` selects whole-machine scope. Consult release notes for qualified lanes and known limitations.",
+    "p0": "P0 official build with object-attribute capture disabled. Live capture requires a Multi-capable Linux x86-64 host (normally 6.6+ or working backports), BTF and privileges; safe scoped Singles is available on eligible hosts. Offline commands do not require live capability. `--system` selects whole-machine scope. Consult release notes for qualified lanes and known limitations.",
 }
 
 
@@ -98,18 +98,13 @@ def source_identity(root: Path):
         raise ValueError("source worktree must be clean")
     head = git(root, "rev-parse", "HEAD").decode().strip()
     tree = git(root, "rev-parse", "HEAD^{tree}").decode().strip()
-    versions = []
-    for name in ("Cargo.toml", "crates/discover/Cargo.toml"):
-        # Both version fields are intentionally restricted to an ordinary release.
-        text = git(root, "show", f"HEAD:{name}").decode()
-        package = text.split("[package]", 1)[1].split("\n[", 1)[0]
-        found = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$', package, re.M)
-        if not found:
-            raise ValueError(f"invalid release version in {name}")
-        versions.append(found[1])
-    if versions[0] != versions[1]:
-        raise ValueError("observer and helper versions differ")
-    return head, tree, versions[0]
+    # The version field is intentionally restricted to an ordinary release.
+    text = git(root, "show", "HEAD:Cargo.toml").decode()
+    package = text.split("[package]", 1)[1].split("\n[", 1)[0]
+    found = re.search(r'^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$', package, re.M)
+    if not found:
+        raise ValueError("invalid release version in Cargo.toml")
+    return head, tree, found[1]
 
 
 def receipt_facts(receipt: Path, head: str, tree: str):
@@ -326,12 +321,13 @@ def write_archive(path: Path, prefix: str, payload):
 
 
 # System packages reuse the exact tarball bytes (no second build). The
-# observer is the static musl binary; the helper is the glibc binary
-# because DEB/RPM target glibc distributions (Debian/Ubuntu, Fedora/RHEL)
-# where a musl-dynamic helper would not execute without a musl loader.
-# The musl helper stays tarball-only for musl systems (Alpine uses apk).
+# observer is the static musl binary; the manifest script ships beside
+# it from the source tree (bound by the source tree hash, not the
+# artifact ledger: it is never built). DEB/RPM target glibc
+# distributions (Debian/Ubuntu, Fedora/RHEL) with python3 for the script.
 SYSTEM_PACKAGE_OBSERVER = "p11scope"
-SYSTEM_PACKAGE_HELPER = "p11scope-discover-glibc"
+SYSTEM_PACKAGE_SCRIPT = "scripts/p11scope-manifest.py"
+SYSTEM_PACKAGE_SCRIPT_NAME = "p11scope-manifest"
 SYSTEM_PACKAGE_MAINTAINER = "mingulov <mingulov@users.noreply.github.com>"
 SYSTEM_PACKAGE_SUMMARY = "Non-interposing PKCS#11 observer on eBPF uprobes"
 SYSTEM_PACKAGE_URL = "https://github.com/mingulov/p11scope"
@@ -457,7 +453,7 @@ def license_rollup(root: Path, manifest):
 def debian_copyright(rollup) -> bytes:
     """Machine-readable Debian copyright for the shipped binary bundle."""
     descriptions = {
-        "*": "The userspace observer and helper are free software",
+        "*": "The userspace observer and manifest script are free software",
         "crates/ebpf/*": "The embedded eBPF programs are free software",
         "crates/ebpf-common/*": "The shared BPF/userspace definitions are free software",
     }
@@ -534,7 +530,7 @@ def package_tool_versions() -> dict:
     }
 
 
-def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
+def build_deb(staging: Path, observer: bytes, script: bytes, docs,
               version: str, capture_mode: str, epoch: int) -> bytes:
     dpkg_deb = shutil.which("dpkg-deb")
     if not dpkg_deb:
@@ -547,7 +543,7 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
                f"Description: {description}\n")
     files = {"DEBIAN/control": (control.encode(), 0o644),
              "usr/bin/p11scope": (observer, 0o755),
-             "usr/bin/p11scope-discover": (helper, 0o755)}
+             "usr/bin/p11scope-manifest": (script, 0o755)}
     for name, (data, mode) in docs.items():
         files[f"usr/share/doc/p11scope/{name}"] = (data, mode)
     # Installed-Size counts the installed payload only: control metadata
@@ -558,7 +554,7 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
     ) // 1024
     control = (f"Package: p11scope\nVersion: {version}\nSection: utils\n"
                f"Priority: optional\nArchitecture: amd64\n"
-               f"Depends: libc6 (>= 2.34)\nInstalled-Size: {installed_kib}\n"
+               f"Depends: libc6 (>= 2.34), python3\nInstalled-Size: {installed_kib}\n"
                f"Maintainer: {SYSTEM_PACKAGE_MAINTAINER}\n"
                f"Description: {description}\n")
     files["DEBIAN/control"] = (control.encode(), 0o644)
@@ -569,7 +565,7 @@ def build_deb(staging: Path, observer: bytes, helper: bytes, docs,
     return regular(output)
 
 
-def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
+def build_rpm(staging: Path, observer: bytes, script: bytes, docs,
               version: str, capture_mode: str, epoch: int,
               license_expression: str) -> bytes:
     rpmbuild = shutil.which("rpmbuild")
@@ -582,7 +578,7 @@ def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
         (top / name).mkdir(parents=True, exist_ok=True)
     buildroot = staging / "rpmbuild-root"
     files = {"usr/bin/p11scope": (observer, 0o755),
-             "usr/bin/p11scope-discover": (helper, 0o755)}
+             "usr/bin/p11scope-manifest": (script, 0o755)}
     for name, (data, mode) in docs.items():
         files[f"usr/share/doc/p11scope/{name}"] = (data, mode)
     write_tree(buildroot, files, epoch)
@@ -601,7 +597,7 @@ def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
     doc_dir_entries = "\n".join(f"%dir {directory}" for directory in doc_dirs)
     spec = (f"Name: p11scope\nVersion: {version}\nRelease: 1\n"
             f"Summary: {SYSTEM_PACKAGE_SUMMARY}\nLicense: {license_expression}\n"
-            f"URL: {SYSTEM_PACKAGE_URL}\nBuildArch: x86_64\n"
+            f"URL: {SYSTEM_PACKAGE_URL}\nBuildArch: x86_64\nRequires: python3\n"
             "%global __os_install_post %{nil}\n"
             "%description\n"
             f"{SYSTEM_PACKAGE_SUMMARY}.\n"
@@ -609,7 +605,7 @@ def build_rpm(staging: Path, observer: bytes, helper: bytes, docs,
             "Installed files carry no file capabilities, set-id bits,\n"
             "services or maintainer scripts.\n"
             "See /usr/share/doc/p11scope/RELEASE.json for build provenance.\n"
-            "%files\n/usr/bin/p11scope\n/usr/bin/p11scope-discover\n"
+            "%files\n/usr/bin/p11scope\n/usr/bin/p11scope-manifest\n"
             "%dir /usr/share/doc/p11scope\n"
             f"{doc_dir_entries}\n"
             f"{doc_entries}\n"
@@ -676,9 +672,12 @@ def package(root: Path, receipt: Path, notices: Path, source: Path, output: Path
     with tempfile.TemporaryDirectory(prefix="p11scope-system-", dir=parent) as staging_name:
         staging = Path(staging_name)
         staging.chmod(0o700)
-        deb_data = build_deb(staging, binaries[SYSTEM_PACKAGE_OBSERVER], binaries[SYSTEM_PACKAGE_HELPER],
+        script = regular(root / SYSTEM_PACKAGE_SCRIPT)
+        if not script.startswith(b"#!/usr/bin/env -S python3 -I -S\n"):
+            raise ValueError("manifest script lost its locked interpreter line")
+        deb_data = build_deb(staging, binaries[SYSTEM_PACKAGE_OBSERVER], script,
                              system_docs, package_version, capture_mode, epoch)
-        rpm_data = build_rpm(staging, binaries[SYSTEM_PACKAGE_OBSERVER], binaries[SYSTEM_PACKAGE_HELPER],
+        rpm_data = build_rpm(staging, binaries[SYSTEM_PACKAGE_OBSERVER], script,
                              system_docs, package_version, capture_mode, epoch,
                              rollup["rpm_license"])
     provenance = dict(pre_provenance)
@@ -696,13 +695,15 @@ def package(root: Path, receipt: Path, notices: Path, source: Path, output: Path
     output.mkdir(mode=0o700)
     try:
         builds = (
-            (f"p11scope-{package_version}-x86_64-linux-musl", "p11scope", "p11scope"),
-            (f"p11scope-discover-{package_version}-x86_64-linux-gnu", "p11scope-discover", "p11scope-discover-glibc"),
-            (f"p11scope-discover-{package_version}-x86_64-linux-musl", "p11scope-discover", "p11scope-discover-musl"),
+            (f"p11scope-{package_version}-x86_64-linux-musl", (
+                ("p11scope", binaries["p11scope"]),
+                (SYSTEM_PACKAGE_SCRIPT_NAME, script),
+            )),
         )
-        for prefix, installed_name, artifact in builds:
+        for prefix, members in builds:
             payload = dict(common)
-            payload[installed_name] = (binaries[artifact], 0o755)
+            for installed_name, data in members:
+                payload[installed_name] = (data, 0o755)
             write_archive(output / f"{prefix}.tar.gz", prefix, payload)
         (output / source_name).write_bytes(source_data)
         (output / deb_name).write_bytes(deb_data)

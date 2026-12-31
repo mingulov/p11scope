@@ -41,7 +41,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.originals = {"third-party/archives/aya-0.14.0.crate": b"pinned upstream archive"}
         self.inputs = {
             "Cargo.toml": b'[package]\nname="p11scope"\nversion="0.1.0"\nlicense="GPL-3.0-or-later"\n',
-            "crates/discover/Cargo.toml": b'[package]\nname="p11scope-discover"\nversion="0.1.0"\nlicense="GPL-3.0-or-later"\n',
+            "scripts/p11scope-manifest.py": b"#!/usr/bin/env -S python3 -I -S\nprint(\"fixture manifest script\")\n",
             "crates/ebpf/Cargo.toml": b'[package]\nname="p11scope-ebpf"\nversion="0.0.0"\nlicense="GPL-2.0-only"\n',
             "crates/ebpf-common/Cargo.toml": b'[package]\nname="p11scope-ebpf-common"\nversion="0.0.0"\nlicense="GPL-2.0-or-later"\n',
             "LICENSE": b"project license\n",
@@ -56,8 +56,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.recipe = {
             "schema_version": 1,
             "files": {"llvm-license.txt": {"sha256": digest(b"upstream license"), "url": "https://example.test/license"}},
-            "musl": [{"sha256": digest(b"musl source"), "version": "1.2.3"},
-                     {"sha256": digest(b"helper musl source"), "version": "1.2.5"}],
+            "musl": [{"sha256": digest(b"musl source"), "version": "1.2.3"}],
             "native_runtime": {"revision": "fixture LLVM revision"},
             "toolchains": [{
                 "name": name, "rustc_verbose_version": f"fixture {name}",
@@ -107,7 +106,6 @@ class PackageReleaseTests(unittest.TestCase):
             "licenses/dependency.txt": b"dependency license",
             "licenses/upstream/llvm-license.txt": b"upstream license",
             "licenses/musl-1.2.3-source.tar.gz": b"musl source",
-            "licenses/musl-1.2.5-source.tar.gz": b"helper musl source",
             "licenses/p11scope-GPL-3.0-or-later.txt": self.inputs["LICENSE"],
         }
         for name in ("GPL-2.0-only", "GPL-2.0-or-later"):
@@ -191,8 +189,6 @@ class PackageReleaseTests(unittest.TestCase):
         self.package(second)
         expected = {
             "p11scope-0.1.0-x86_64-linux-musl.tar.gz",
-            "p11scope-discover-0.1.0-x86_64-linux-gnu.tar.gz",
-            "p11scope-discover-0.1.0-x86_64-linux-musl.tar.gz",
             "p11scope-0.1.0-source.tar.gz",
             "p11scope_0.1.0_amd64.deb", "p11scope-0.1.0-1.x86_64.rpm",
             "RELEASE.json", "SHA256SUMS",
@@ -204,7 +200,7 @@ class PackageReleaseTests(unittest.TestCase):
         self.assertIn("FULL", release["scope"])
         self.assertIn("object-attribute capture enabled", release["scope"])
         self.assertIn("Multi-capable Linux x86-64 host", release["scope"])
-        self.assertIn("Offline/helper commands", release["scope"])
+        self.assertIn("Offline commands", release["scope"])
         packages = release["packages"]
         self.assertEqual(packages["deb"]["file"], "p11scope_0.1.0_amd64.deb")
         self.assertEqual(packages["rpm"]["file"], "p11scope-0.1.0-1.x86_64.rpm")
@@ -224,12 +220,13 @@ class PackageReleaseTests(unittest.TestCase):
                 embedded_release = archive.extractfile(name[:-7] + "/RELEASE.json").read()
                 self.assertEqual(embedded_release, release_bytes)
                 self.assertEqual(json.loads(embedded_release)["p11scope_features"], [])
-                binary_name = "p11scope-discover" if "discover" in name else "p11scope"
-                binary = archive.getmember(name[:-7] + "/" + binary_name)
+                binary = archive.getmember(name[:-7] + "/p11scope")
                 self.assertEqual(binary.mode, 0o755)
-                artifact = ("p11scope-discover-musl" if "discover" in name and "musl" in name else
-                            "p11scope-discover-glibc" if "discover" in name else "p11scope")
-                self.assertEqual(archive.extractfile(binary).read(), (self.dist / artifact).read_bytes())
+                self.assertEqual(archive.extractfile(binary).read(), (self.dist / "p11scope").read_bytes())
+                script = archive.getmember(name[:-7] + "/p11scope-manifest")
+                self.assertEqual(script.mode, 0o755)
+                self.assertEqual(archive.extractfile(script).read(),
+                                 self.inputs["scripts/p11scope-manifest.py"])
                 self.assertTrue(any(m.name.endswith("/LICENSE") for m in archive))
                 self.assertTrue(any(m.name.endswith("/COPYRIGHT") for m in archive))
                 self.assertTrue(any(m.name.endswith("/notices/NOTICES.md") for m in archive))
@@ -256,10 +253,10 @@ class PackageReleaseTests(unittest.TestCase):
                        check=True, capture_output=True, timeout=30)
         self.assertEqual((deb_root / "usr/bin/p11scope").read_bytes(),
                          (self.dist / "p11scope").read_bytes())
-        self.assertEqual((deb_root / "usr/bin/p11scope-discover").read_bytes(),
-                         (self.dist / "p11scope-discover-glibc").read_bytes())
+        self.assertEqual((deb_root / "usr/bin/p11scope-manifest").read_bytes(),
+                         self.inputs["scripts/p11scope-manifest.py"])
         self.assertEqual((deb_root / "usr/bin/p11scope").stat().st_mode & 0o7777, 0o755)
-        self.assertEqual((deb_root / "usr/bin/p11scope-discover").stat().st_mode & 0o7777, 0o755)
+        self.assertEqual((deb_root / "usr/bin/p11scope-manifest").stat().st_mode & 0o7777, 0o755)
         deb_docs = deb_root / "usr/share/doc/p11scope"
         self.assertTrue((deb_docs / "LICENSE").is_file())
         self.assertTrue((deb_docs / "notices/NOTICES.md").is_file())
@@ -291,10 +288,10 @@ class PackageReleaseTests(unittest.TestCase):
         listing = subprocess.run(["dpkg-deb", "-c", str(deb)], check=True,
                                  capture_output=True, text=True, timeout=30).stdout
         self.assertIn("./usr/bin/p11scope\n", listing)
-        self.assertIn("./usr/bin/p11scope-discover\n", listing)
+        self.assertIn("./usr/bin/p11scope-manifest\n", listing)
         # Exact data set: any stray payload (a service unit, cron file,
         # ...) fails here, not just maintainer scripts.
-        expected_data = {"./usr/bin/p11scope", "./usr/bin/p11scope-discover"}
+        expected_data = {"./usr/bin/p11scope", "./usr/bin/p11scope-manifest"}
         expected_data.update(f"./usr/share/doc/p11scope/{name}" for name in docs)
         expected_dirs = {"./"}
         for path in expected_data:
@@ -327,10 +324,10 @@ class PackageReleaseTests(unittest.TestCase):
             name, file_digest, mode = line.split("|")
             entries[name] = (file_digest, int(mode, 8))
         self.assertEqual(entries["/usr/bin/p11scope"][0], digest((self.dist / "p11scope").read_bytes()))
-        self.assertEqual(entries["/usr/bin/p11scope-discover"][0],
-                         digest((self.dist / "p11scope-discover-glibc").read_bytes()))
+        self.assertEqual(entries["/usr/bin/p11scope-manifest"][0],
+                         digest(self.inputs["scripts/p11scope-manifest.py"]))
         self.assertEqual(entries["/usr/bin/p11scope"][1] & 0o7777, 0o755)
-        self.assertEqual(entries["/usr/bin/p11scope-discover"][1] & 0o7777, 0o755)
+        self.assertEqual(entries["/usr/bin/p11scope-manifest"][1] & 0o7777, 0o755)
         pre_public = (json.dumps({k: v for k, v in release.items() if k != "packages"},
                                  sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode()
         self.assertEqual(entries["/usr/share/doc/p11scope/RELEASE.json"][0], digest(pre_public))
@@ -351,11 +348,11 @@ class PackageReleaseTests(unittest.TestCase):
         file_list = subprocess.run(["rpm", "-qlp", str(rpm)], check=True,
                                    capture_output=True, text=True, timeout=30).stdout
         self.assertIn("/usr/bin/p11scope\n", file_list)
-        self.assertIn("/usr/bin/p11scope-discover\n", file_list)
+        self.assertIn("/usr/bin/p11scope-manifest\n", file_list)
         self.assertIn("/usr/share/doc/p11scope/LICENSE\n", file_list)
         # Exact file set, as on the DEB side: a stray service unit or
         # other payload addition fails here.
-        expected_rpm = {"/usr/bin/p11scope", "/usr/bin/p11scope-discover",
+        expected_rpm = {"/usr/bin/p11scope", "/usr/bin/p11scope-manifest",
                         "/usr/share/doc/p11scope"}
         expected_rpm.update(f"/usr/share/doc/p11scope/{name}" for name in docs)
         # Owned doc subdirs (%dir): every intermediate directory rpm
@@ -385,7 +382,7 @@ class PackageReleaseTests(unittest.TestCase):
             check=True, capture_output=True, text=True, timeout=30).stdout
         self.assertIn("Package: p11scope\n", fields)
         self.assertIn("Version: 0.1.0\n", fields)
-        self.assertIn("Depends: libc6 (>= 2.34)\n", fields)
+        self.assertIn("Depends: libc6 (>= 2.34), python3\n", fields)
         # Installed-Size is the installed payload in KiB, rounded up,
         # recomputed here from the extracted bytes, not the formula.
         payload = self.base / "deb-payload"
@@ -395,7 +392,7 @@ class PackageReleaseTests(unittest.TestCase):
         installed = sum(path.stat().st_size for path in payload.rglob("*") if path.is_file())
         self.assertIn(f"Installed-Size: {(installed + 1023) // 1024}\n", fields)
         # Both package formats render the same derived rollup: the owner
-        # boundaries (observer/helper GPL-3.0-or-later, BPF GPL-2.0-only,
+        # boundaries (observer GPL-3.0-or-later, BPF GPL-2.0-only,
         # shared definitions GPL-2.0-or-later) plus the distinct notice
         # inventory expressions. Compared byte-exact below.
         license_text = subprocess.run(
@@ -405,6 +402,10 @@ class PackageReleaseTests(unittest.TestCase):
             license_text,
             "GPL-3.0-or-later AND GPL-2.0-only AND GPL-2.0-or-later"
             " AND Apache-2.0 AND MIT AND (MIT OR BSD-3-Clause)\n")
+        requires = subprocess.run(
+            ["rpm", "-qp", "--requires", str(rpm)],
+            check=True, capture_output=True, text=True, timeout=30).stdout
+        self.assertIn("python3", requires.split())
         copyright_text = (payload / "usr/share/doc/p11scope/copyright").read_text()
         self.assertEqual(copyright_text, """Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: p11scope
@@ -413,7 +414,7 @@ Source: https://github.com/mingulov/p11scope
 Files: *
 Copyright: 2026 Denis Mingulov <denis@mingulov.com>
 License: GPL-3.0-or-later
- The userspace observer and helper are free software under GPL-3.0-or-later.
+ The userspace observer and manifest script are free software under GPL-3.0-or-later.
  The full text is installed under /usr/share/doc/p11scope/.
 
 Files: crates/ebpf/*
@@ -506,13 +507,12 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
         # The same values read straight from the manifests, independent of
         # the rollup's own parsing.
         expected = {}
-        for rel in ("Cargo.toml", "crates/discover/Cargo.toml", "crates/ebpf/Cargo.toml",
+        for rel in ("Cargo.toml", "crates/ebpf/Cargo.toml",
                     "crates/ebpf-common/Cargo.toml"):
             with open(self.root / rel, "rb") as stream:
                 expected[rel] = tomllib.load(stream)["package"]["license"]
         self.assertEqual(expected, {
             "Cargo.toml": "GPL-3.0-or-later",
-            "crates/discover/Cargo.toml": "GPL-3.0-or-later",
             "crates/ebpf/Cargo.toml": "GPL-2.0-only",
             "crates/ebpf-common/Cargo.toml": "GPL-2.0-or-later",
         })
@@ -544,8 +544,6 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
                         self.output, capture_mode="p0")
         expected = {
             "p11scope-0.1.0+p0-x86_64-linux-musl.tar.gz",
-            "p11scope-discover-0.1.0+p0-x86_64-linux-gnu.tar.gz",
-            "p11scope-discover-0.1.0+p0-x86_64-linux-musl.tar.gz",
             "p11scope-0.1.0+p0-source.tar.gz",
             "p11scope_0.1.0+p0_amd64.deb", "p11scope-0.1.0+p0-1.x86_64.rpm",
             "RELEASE.json", "SHA256SUMS",
@@ -612,15 +610,13 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
         self.assertIn("FULL", release["scope"])
         self.assertIn("object-attribute capture enabled", release["scope"])
         self.assertIn("Multi-capable Linux x86-64 host", release["scope"])
-        self.assertIn("Offline/helper commands", release["scope"])
+        self.assertIn("Offline commands", release["scope"])
         self.assertIn("`--system` selects whole-machine scope.", release["scope"])
         self.assertIn("Consult release notes for qualified lanes and known limitations.",
                       release["scope"])
         self.assertNotIn("system-wide tracing remains preview", release["scope"])
         self.assertNotIn("stub-object-attributes", json.dumps(release))
-        for name in ("p11scope-0.1.0-x86_64-linux-musl.tar.gz",
-                     "p11scope-discover-0.1.0-x86_64-linux-gnu.tar.gz",
-                     "p11scope-discover-0.1.0-x86_64-linux-musl.tar.gz"):
+        for name in ("p11scope-0.1.0-x86_64-linux-musl.tar.gz",):
             with tarfile.open(self.output / name) as archive:
                 embedded = json.loads(archive.extractfile(name[:-7] + "/RELEASE.json").read())
             self.assertEqual(embedded["p11scope_features"], [])
@@ -720,7 +716,7 @@ License: Apache-2.0 and MIT and (MIT OR BSD-3-Clause)
 
     def test_symlink_artifact_refuses(self):
         (self.dist / "p11scope").unlink()
-        (self.dist / "p11scope").symlink_to(self.dist / "p11scope-discover")
+        (self.dist / "p11scope").symlink_to(self.root / "scripts/p11scope-manifest.py")
         self.refused("regular|symbolic|symlink")
 
     def test_notice_change_or_unlisted_file_refuses(self):

@@ -190,8 +190,7 @@ class ReleaseArtifactLedgerTests(unittest.TestCase):
         self.base = Path(temporary.name)
         self.dist = self.base / "dist"
         self.dist.mkdir(mode=0o700)
-        self.inputs = {"p11scope": b"observer", "p11scope-discover": b"glibc",
-                       "p11scope-discover-glibc": b"glibc", "p11scope-discover-musl": b"musl"}
+        self.inputs = {"p11scope": b"observer"}
         for name, content in self.inputs.items():
             (self.dist / name).write_bytes(content)
         self.ledger = self.base / "release-artifacts.sha256"
@@ -223,22 +222,23 @@ class ReleaseArtifactLedgerTests(unittest.TestCase):
         self.assertNotEqual(self.command("record").returncode, 0)
         self.assertEqual(self.ledger.read_bytes(), b"keep")
 
-    def test_changed_binary_and_alias_mismatch_refuse(self):
+    def test_changed_binary_and_extra_file_refuse(self):
         digest = self.record()
         (self.dist / "p11scope").write_bytes(b"different")
         self.assertNotEqual(self.command("verify", digest).returncode, 0)
         self.ledger.unlink()
-        (self.dist / "p11scope-discover").write_bytes(b"other helper")
+        (self.dist / "p11scope-manifest").write_bytes(b"unexpected second artifact")
         result = self.command("record")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("alias", result.stderr)
+        self.assertIn("exactly the expected file", result.stderr)
         self.assertFalse(self.ledger.exists())
 
-    def test_duplicate_missing_unknown_or_reordered_ledger_rows_refuse(self):
+    def test_duplicate_missing_or_unknown_ledger_rows_refuse(self):
         self.record()
         rows = self.ledger.read_bytes().splitlines(keepends=True)
+        # No reordered case: the one-row ledger has no order to disturb.
         for content in (b"".join(rows + rows[:1]), b"".join(rows[:-1]),
-                        b"".join(reversed(rows)), b"".join(rows).replace(b"  p11scope\n", b"  other\n")):
+                        b"".join(rows).replace(b"  p11scope\n", b"  other\n")):
             with self.subTest(content=content):
                 self.ledger.write_bytes(content)
                 result = self.command("verify", hashlib.sha256(content).hexdigest())

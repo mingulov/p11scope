@@ -162,7 +162,7 @@ fn official_build_is_safe_only() {
     let official = between(
         &release,
         "=== p11scope: isolated safe-only official static build ===",
-        "=== p11scope-discover: dynamic glibc + dynamic musl builds ===",
+        "=== packaged manifest script smoke ===",
     );
     // The rustup shim dispatches on argv[0], so its resolved non-symlink path
     // is not invocable as cargo and a `+toolchain` selector cannot survive

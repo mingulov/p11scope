@@ -39,19 +39,6 @@ fn assert_python3_isolated(path: &str, source: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn assert_lane14_selected_python_isolated(source: &str) -> Result<(), String> {
-    for operation in ["capture", "recheck"] {
-        require_contract_marker(
-            source,
-            &format!(
-                r#""$LANE14_PYTHON" -I scripts/prepared-dependency-evidence.py {operation} \"#
-            ),
-            "selected Lane 14 isolated Python invocation",
-        )?;
-    }
-    Ok(())
-}
-
 fn assert_bpf_snapshot_dependency_preparation(driver: &str) -> Result<(), String> {
     let prepare = r#"command(["python3", "-I", "scripts/prepare-dependencies.py"]"#;
     let root_fetch = r#""fetch", "--locked", "--manifest-path", str(logical / "Cargo.toml")"#;

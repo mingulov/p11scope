@@ -91,12 +91,9 @@ fn receipt_receipt_drivers_execute_behavioral_self_tests() {
         "nonoracle-total-change-accepted",
     ];
     const LANE14_CASES: &[&str] = &[
-        "single-terminal-owner-and-bound-child-facts-exact-accepted",
-        "nested-lane14-facts-interface-without-second-status-exact-accepted",
+        "single-terminal-owner-exact-accepted",
         "second-terminal-owner-rejected",
-        "missing-nested-facts-rejected",
-        "replaced-nested-facts-rejected",
-        "p11scope-p11scope-discover-p11scope-discover-glibc-p11scope-discover-musl-exact-accepted",
+        "p11scope-exact-accepted",
         "executable-inventory-mutation-rejected",
         "softhsm-record-count-68-exact-accepted",
         "softhsm-record-count-mutation-rejected",
@@ -165,7 +162,6 @@ fn receipt_receipt_drivers_execute_behavioral_self_tests() {
         "docker",
         "file",
         "p11scope",
-        "p11scope-discover",
         "rustup",
         "setpriv",
         "sudo",

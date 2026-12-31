@@ -36,8 +36,8 @@ gh run list --workflow ci.yml --branch "$p11scope_ci_ref" \
 ## Build / package / export (official paths only)
 
 - `scripts/build-release.sh <absent-evidence-root>` is the ONLY path to
-  official bytes: safe-only static musl observer + glibc/musl discover
-  helpers in digest-pinned containers, with canary/attach/hostile smokes.
+  official bytes: safe-only static musl observer, with canary/attach/hostile
+  smokes. The manifest script ships from the source tree.
   Accept only on exit 0 + receipt `status` 0 + `facts.log`
   `terminal_status`/`checker_status` 0. Binaries land in `work/dist/`.
 - `scripts/package-release.py` makes the three versioned tarballs plus
@@ -63,7 +63,7 @@ gh run list --workflow ci.yml --branch "$p11scope_ci_ref" \
    same patch as any registration it needs (none if it extends an already
    registered suite).
 2. Doc freshness: `RELEASING.md` still walks through v0.2.0 end to end;
-   `Cargo.toml` + `crates/discover/Cargo.toml` say 0.3.0; `CHANGELOG.md`
+   `Cargo.toml` says 0.3.0; `CHANGELOG.md`
    has NO `## [Unreleased]` v0.4 section. T11 must update version,
    commands, limitations, manifests/README/changelog/runbook, support /
    permission / retention wording and schema/privacy status, then check

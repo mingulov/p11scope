@@ -3,22 +3,17 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
 # v0.3.0 release build.
 #
-# Produces the two artifact shapes the design calls for:
+# Produces the artifact shape the design calls for:
 #   - p11scope            fully static musl build (the observer never
 #                          dlopens the target provider, so static is safe
 #                          and gives a single dependency-free binary)
-#   - p11scope-discover   dynamic glibc AND dynamic musl builds (a static
-#                          helper cannot dlopen a provider .so sanely, so
-#                          discover is intentionally never static)
+# Manifests come from scripts/p11scope-manifest.py, which only reads the
+# provider file; it ships in the packages straight from the source tree.
 #
-# The dynamic host attach gate and container discover builds stay isolated
-# from the dedicated safe-only target directory used for the official observer.
+# The dynamic host attach gate stays isolated from the dedicated
+# safe-only target directory used for the official observer.
 #   - scripts/verify-attach-e2e.sh        proves dynamic attach+capture
 #     correctness end to end against spike/expected.txt.
-#   - scripts/verify-discover-containers.sh  builds p11scope-discover for
-#     glibc (rust:1-bookworm -> run in ubuntu:24.04) and dynamic musl
-#     (rust:1-alpine), and smoke-runs each against SoftHSM2 inside its
-#     own container.
 #
 # NOTE: musl static-PIE binaries report as "static-pie linked" under
 # `file`, not "statically linked" -- both mean static (no dynamic
@@ -785,8 +780,6 @@ receipt_receipt_run() {
     OFFICIAL_TARGET="$WORK/release-official"
     CANARY_WORK="$WORK/canaries"
     ATTACH_WORK=$WORK
-    DISCOVER_BASE=$WORK
-    DISCOVER_WORK="$DISCOVER_BASE/discover"
     if [ "$RELEASE_BUILD_JOBS" = cargo-default ]; then
         release_body > "$RECEIPT_ROOT/stdout.log" 2> "$RECEIPT_ROOT/stderr.log"
     else
@@ -797,13 +790,6 @@ receipt_receipt_run() {
             release_body > "$RECEIPT_ROOT/stdout.log" 2> "$RECEIPT_ROOT/stderr.log"
     fi
     receipt_stage build:finalize
-    exec 8< "$RECEIPT_ROOT/artifacts/discover.facts"
-    RECEIPT_CHILD_FACTS_ID=$(stat -Lc %d:%i /proc/$$/fd/8) || exit 1
-    [ "$RECEIPT_CHILD_FACTS_ID" = "$(awk -F '\t' '$1=="facts_identity"{print $2; exit}' /proc/$$/fd/8)" ] || exit 1
-    [ "$(stat -Lc %u:%a:%h /proc/$$/fd/8)" = "$(id -u):600:1" ] || exit 1
-    RECEIPT_CHILD_FACTS_HASH=$(receipt_digest /proc/$$/fd/8) || exit 1
-    receipt_fact child_facts_identity "$RECEIPT_CHILD_FACTS_ID"
-    receipt_fact child_facts_sha256 "$RECEIPT_CHILD_FACTS_HASH"
     # csf_19fb2f: the receipt capture is bound to the literal path the static
     # smoke wrote; find remains only as a guard that the observed-capture
     # population under work/ is exactly the three known files (two attach-e2e
@@ -918,50 +904,19 @@ echo "--- ldd: p11scope (static musl) ---"
 ldd "$P11SCOPE_STATIC" || true   # diagnostic only; file(1) above is the enforced static-link check
 cp "$P11SCOPE_STATIC" "$DIST/p11scope"
 
-receipt_stage build:discover '=== p11scope-discover: dynamic glibc + dynamic musl builds ==='
-set --
-if [ "$RELEASE_BUILD_JOBS" != cargo-default ]; then
-    set -- --jobs "$RELEASE_BUILD_JOBS"
-fi
-P11SCOPE_RECEIPT_WORK="$DISCOVER_BASE" \
-    sh scripts/verify-discover-containers.sh "$@" \
-    --lane14-facts "$RECEIPT_ROOT/artifacts/discover.facts"
-GLIBC_DISCOVER=$DISCOVER_WORK/glibc-build/release/p11scope-discover
-MUSL_DISCOVER=$DISCOVER_WORK/musl-build/release/p11scope-discover
-
-echo "--- file: p11scope-discover (glibc) ---"
-"$T4_TOOL_file" "$GLIBC_DISCOVER"
-echo "--- ldd: p11scope-discover (glibc) ---"
-ldd "$GLIBC_DISCOVER"
-echo "--- smoke run: p11scope-discover (glibc), on host ---"
-"$GLIBC_DISCOVER" --module /usr/lib/softhsm/libsofthsm2.so -o "$DIST/.smoke-manifest-glibc.json"
-n=$(grep -c '"name": "C_' "$DIST/.smoke-manifest-glibc.json")
-test "$n" = 68 || { echo "expected 68 function records, got $n"; exit 1; }
-echo "glibc discover host smoke run: $n/68 function records OK"
-rm -f "$DIST/.smoke-manifest-glibc.json"
-cp "$GLIBC_DISCOVER" "$DIST/p11scope-discover-glibc"
-cp "$GLIBC_DISCOVER" "$DIST/p11scope-discover"
-
-echo "--- file: p11scope-discover (musl) ---"
-"$T4_TOOL_file" "$MUSL_DISCOVER"
-echo "musl-dynamic file/ldd/smoke run already verified inside the alpine" \
-     "container by verify-discover-containers.sh above -- this (glibc)" \
-     "host has no musl dynamic linker to exec it directly."
-cp "$MUSL_DISCOVER" "$DIST/p11scope-discover-musl"
-
-# Bind the exact copied bytes before any packaged helper/static smoke. The
+# Bind the exact copied bytes before any packaged script/static smoke. The
 # receipt keeps this ledger private; a public packager verifies its digest and
-# the four files before restoring executable modes in its own staging tree.
+# the file before restoring executable modes in its own staging tree.
 RECEIPT_ARTIFACTS_SHA256=$("$T4_TOOL_python3" -I scripts/release-artifacts.py record \
     --dist "$DIST" --ledger "$RECEIPT_ROOT/artifacts/release-artifacts.sha256")
 receipt_fact release_artifacts_sha256 "$RECEIPT_ARTIFACTS_SHA256"
 
-receipt_stage build:helper-smoke '=== packaged discovery helper smoke ==='
-"$DIST/p11scope-discover" --module /usr/lib/softhsm/libsofthsm2.so \
-    -o "$DIST/.smoke-manifest-helper.json"
-n=$(grep -c '"name": "C_' "$DIST/.smoke-manifest-helper.json")
+receipt_stage build:script-smoke '=== packaged manifest script smoke ==='
+"$T4_TOOL_python3" -I -S scripts/p11scope-manifest.py /usr/lib/softhsm/libsofthsm2.so \
+    -o "$DIST/.smoke-manifest-script.json"
+n=$(grep -c '"name": "C_' "$DIST/.smoke-manifest-script.json")
 test "$n" = 68 || { echo "expected 68 function records, got $n"; exit 1; }
-rm -f "$DIST/.smoke-manifest-helper.json"
+rm -f "$DIST/.smoke-manifest-script.json"
 
 receipt_stage build:static-smoke '=== p11scope: smoke run of the packaged STATIC artifact itself ==='
 "$DIST/p11scope" --help >/dev/null
@@ -1003,7 +958,7 @@ wait_for_hardened_target() {
 }
 
 export SOFTHSM2_CONF="$WORK/softhsm2.conf"
-"$DIST/p11scope-discover" --module "$MODULE" -o "$WORK/release-manifest.json"
+"$T4_TOOL_python3" -I -S scripts/p11scope-manifest.py "$MODULE" -o "$WORK/release-manifest.json"
 
 TARGET_UID=$(id -u)
 TARGET_GID=$(id -g)

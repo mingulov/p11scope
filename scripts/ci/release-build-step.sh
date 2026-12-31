@@ -73,7 +73,7 @@ build_stage_token() {
         build_token=$(cat "$build_record" 2>/dev/null) || build_token=
     fi
     case "$build_token" in
-        build:preflight|build:privacy-gate|build:attach-e2e|build:static-build|build:discover|build:helper-smoke|build:static-smoke|build:hostile-smoke|build:dist|build:finalize)
+        build:preflight|build:privacy-gate|build:attach-e2e|build:static-build|build:script-smoke|build:static-smoke|build:hostile-smoke|build:dist|build:finalize)
             if printf '%s\n' "$build_token" | cmp -s - "$build_record" 2>/dev/null; then
                 printf '%s' "$build_token"
             else

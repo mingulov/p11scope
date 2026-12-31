@@ -80,12 +80,9 @@ with tempfile.TemporaryDirectory() as raw:
     except BlockingIOError: blocked=True
     mark(common[25],blocked and not (work/"runtime-ran").exists());a.close();fcntl.flock(b,fcntl.LOCK_EX|fcntl.LOCK_NB);mark(common[26],valid());mark(common[27],stat.S_IMODE(os.fstat(b.fileno()).st_mode)==0o600);b.close()
     mark(common[28],(work/"fixture").read_text()=="evidence\n");mark(common[29],seq==["facts","capture","checker","cleanup","status"]);mark(common[30],state=={"head":"h","input":"i","ephemeral":"pid:start","cleanup":True})
-lane = """single-terminal-owner-and-bound-child-facts-exact-accepted
-nested-lane14-facts-interface-without-second-status-exact-accepted
+lane = """single-terminal-owner-exact-accepted
 second-terminal-owner-rejected
-missing-nested-facts-rejected
-replaced-nested-facts-rejected
-p11scope-p11scope-discover-p11scope-discover-glibc-p11scope-discover-musl-exact-accepted
+p11scope-exact-accepted
 executable-inventory-mutation-rejected
 softhsm-record-count-68-exact-accepted
 softhsm-record-count-mutation-rejected
@@ -113,41 +110,37 @@ nightly-toolchain-closure-exact-accepted
 isolated-python-invocations-exact-accepted
 tab-or-newline-root-rejected-status-77""".splitlines()
 
-good={"owners":1,"child_status":False,"facts":["43:99","hash"],"executables":["p11scope","p11scope-discover","p11scope-discover-glibc","p11scope-discover-musl"],"softhsm":68,"fixture":[68,92,104],"static":[68,68,136]}
+good={"owners":1,"executables":["p11scope"],"softhsm":68,"fixture":[68,92,104],"static":[68,68,136]}
 def lane_valid(d):
-    return d["owners"]==1 and d["child_status"] is False and d["facts"]==["43:99","hash"] and d["executables"]==good["executables"] and d["softhsm"]==68 and d["fixture"]==[68,92,104] and d["static"]==[68,68,136]
-mark(lane[0],lane_valid(good));mark(lane[1],good["child_status"] is False and len(good["facts"])==2)
-d=copy.deepcopy(good);d["owners"]=2;mark(lane[2],not lane_valid(d))
-d=copy.deepcopy(good);d["facts"]=[];mark(lane[3],not lane_valid(d))
-d=copy.deepcopy(good);d["facts"][0]="43:replacement";mark(lane[4],not lane_valid(d))
-mark(lane[5],lane_valid(good))
-d=copy.deepcopy(good);d["executables"].pop();mark(lane[6],not lane_valid(d))
-mark(lane[7],lane_valid(good));d=copy.deepcopy(good);d["softhsm"]=67;mark(lane[8],not lane_valid(d))
-mark(lane[9],lane_valid(good));d=copy.deepcopy(good);d["fixture"][1]=91;mark(lane[10],not lane_valid(d))
-mark(lane[11],lane_valid(good));d=copy.deepcopy(good);d["static"][2]=135;mark(lane[12],not lane_valid(d))
+    return d["owners"]==1 and d["executables"]==good["executables"] and d["softhsm"]==68 and d["fixture"]==[68,92,104] and d["static"]==[68,68,136]
+mark(lane[0],lane_valid(good))
+d=copy.deepcopy(good);d["owners"]=2;mark(lane[1],not lane_valid(d))
+mark(lane[2],lane_valid(good))
+d=copy.deepcopy(good);d["executables"].pop();mark(lane[3],not lane_valid(d))
+mark(lane[4],lane_valid(good));d=copy.deepcopy(good);d["softhsm"]=67;mark(lane[5],not lane_valid(d))
+mark(lane[6],lane_valid(good));d=copy.deepcopy(good);d["fixture"][1]=91;mark(lane[7],not lane_valid(d))
+mark(lane[8],lane_valid(good));d=copy.deepcopy(good);d["static"][2]=135;mark(lane[9],not lane_valid(d))
 private_work=root/"work"
 paths={
     "work":private_work,"dist":private_work/"dist",
     "official":private_work/"release-official","canary":private_work/"canaries",
-    "attach":private_work,"discover_base":private_work,
-    "discover":private_work/"discover",
+    "attach":private_work,
 }
-mark(lane[13],paths=={
+mark(lane[10],paths=={
     "work":private_work,"dist":private_work/"dist",
     "official":private_work/"release-official","canary":private_work/"canaries",
-    "attach":private_work,"discover_base":private_work,
-    "discover":private_work/"discover",
+    "attach":private_work,
 } and all(path==private_work or private_work in path.parents for path in paths.values()))
 poisoned_values=(base/"poison-dist",base/"poison-official")
-mark(lane[14],all(value not in paths.values() for value in poisoned_values))
+mark(lane[11],all(value not in paths.values() for value in poisoned_values))
 owner_pid=os.getpid();body_pid=os.getpid();finalizer_owners=1
-mark(lane[15],body_pid==owner_pid and finalizer_owners==1)
+mark(lane[12],body_pid==owner_pid and finalizer_owners==1)
 cleanup_sequence=["body","cleanup","facts","status"]
 body_status=0;cleanup_status=1;terminal_status=cleanup_status if body_status==0 else body_status
-mark(lane[16],terminal_status!=0 and cleanup_sequence[-1]=="status" and cleanup_sequence.count("status")==1)
+mark(lane[13],terminal_status!=0 and cleanup_sequence[-1]=="status" and cleanup_sequence.count("status")==1)
 legacy_defaults={"canary":"target/canaries","attach":"target/e2e"}
 supplied={"canary":str(paths["canary"]),"attach":str(paths["attach"])}
-mark(lane[17],all(value.startswith("/") for value in supplied.values())
+mark(lane[14],all(value.startswith("/") for value in supplied.values())
      and all(not value.startswith("/") for value in legacy_defaults.values()))
 inherited=dict.fromkeys(("RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","CARGO_TARGET_DIR","CARGO_BUILD_TARGET",
                          "CARGO_HOME","RUSTUP_HOME","RUSTUP_TOOLCHAIN","RUSTC_WRAPPER","CC","CFLAGS",
@@ -157,7 +150,7 @@ inherited=dict.fromkeys(("RUSTFLAGS","CARGO_ENCODED_RUSTFLAGS","CARGO_TARGET_DIR
 def preflight_accepts(status,configs,env):
     return status=="" and not configs and not any(env.values())
 body_ran=False
-mark(lane[18],preflight_accepts("",[],inherited)
+mark(lane[15],preflight_accepts("",[],inherited)
      and not preflight_accepts("?? .cargo/config.toml",[],inherited)
      and not preflight_accepts("",[str(private_work/".cargo/config.toml")],inherited)
      and all(not preflight_accepts("",[],dict(inherited,**{name:"/poisoned"})) for name in inherited)
@@ -166,8 +159,8 @@ recorded={"cargo":("/usr/lib/toolchain/cargo","sha-a"),"sudo":("/usr/bin/sudo","
 def tools_unchanged(observed): return observed==recorded
 replaced=dict(recorded,cargo=("/usr/lib/toolchain/cargo","sha-c"))
 repathed=dict(recorded,sudo=("/tmp/shadow/sudo","sha-b"))
-mark(lane[19],tools_unchanged(dict(recorded)) and not tools_unchanged(replaced))
-mark(lane[20],not tools_unchanged(repathed))
+mark(lane[16],tools_unchanged(dict(recorded)) and not tools_unchanged(replaced))
+mark(lane[17],not tools_unchanged(repathed))
 # csf_19fb2f: the capture binding names its source literally. Selection by
 # sorted-glob order would pick observed-scan.json ('-'<'.', 'c'<'t'), never
 # the release's own static-smoke output; any population other than the exact
@@ -179,18 +172,18 @@ def capture_binding(entries):
     if observed_names(entries)!=["observed-scan.json","observed-static-smoke.json","observed.json"]:
         raise SystemExit("unexpected observed capture set")
     return "observed-static-smoke.json"
-mark(lane[21],capture_binding(work_entries)=="observed-static-smoke.json"
+mark(lane[18],capture_binding(work_entries)=="observed-static-smoke.json"
      and observed_names(work_entries)[0]!="observed-static-smoke.json")
 try: capture_binding(work_entries+["observed-decoy.json"]); decoy_rejected=False
 except SystemExit: decoy_rejected=True
-mark(lane[22],decoy_rejected)
+mark(lane[19],decoy_rejected)
 framed="argv\tpython3 -I scripts/check-capture-evidence.py clean-metrics-manifest-only observed-static-smoke.json spike/expected.txt\nstatus\t0"
 aggregate="=== release privacy gate ===\n=== build-release: ALL OK ==="
 def checker_evidence_framed(text):
     lines=text.splitlines()
     return (len(lines)>=2 and lines[0].startswith("argv\t") and "check-capture-evidence.py" in lines[0]
             and lines[-1].startswith("status\t") and lines[-1].split("\t",1)[1].isdigit())
-mark(lane[23],checker_evidence_framed(framed) and not checker_evidence_framed(aggregate))
+mark(lane[20],checker_evidence_framed(framed) and not checker_evidence_framed(aggregate))
 # csf_014eb65 / shadow findings 3+6: the receipt chain runs sealed. The ten
 # inherited build inputs are refused by name first, then the whole reached
 # command inventory is pinned and re-exec'd under an exact environment
@@ -198,23 +191,23 @@ mark(lane[23],checker_evidence_framed(framed) and not checker_evidence_framed(ag
 seal_steps=["refuse-inherited-build-inputs","pin-reached-command-inventory","seal","verify-seal",
             "prepare-root","git-head","pin-tools","tool-ledger","body"]
 def seal_before(a,b): return seal_steps.index(a)<seal_steps.index(b)
-mark(lane[24],all(seal_before("refuse-inherited-build-inputs",step) for step in ("seal","prepare-root","git-head"))
+mark(lane[21],all(seal_before("refuse-inherited-build-inputs",step) for step in ("seal","prepare-root","git-head"))
      and all(seal_before("seal",step) for step in ("verify-seal","prepare-root","git-head","pin-tools","body")))
 sealed_environment={"HOME","LC_ALL","OLDPWD","P11SCOPE_RECEIPT_CALLER_ARGV0","P11SCOPE_RECEIPT_CALLER_PATH",
                     "P11SCOPE_RECEIPT_SEALED","P11SCOPE_RECEIPT_SEALED_BIN","PATH","PWD","TMPDIR"}
 steering={"RUSTC_WORKSPACE_WRAPPER","P11SCOPE_SMALL_RING","PYTHONPATH","PYTHONHOME","GIT_DIR",
           "GIT_WORK_TREE","GIT_INDEX_FILE","GIT_CONFIG_GLOBAL","DOCKER_HOST","LANG"}
 def seal_accepts(names): return names==sealed_environment
-mark(lane[25],seal_accepts(set(sealed_environment)) and not seal_accepts(sealed_environment|steering)
+mark(lane[22],seal_accepts(set(sealed_environment)) and not seal_accepts(sealed_environment|steering)
      and not sealed_environment&steering)
-mark(lane[26],not seal_accepts({"P11SCOPE_RECEIPT_SEALED"}|steering)
+mark(lane[23],not seal_accepts({"P11SCOPE_RECEIPT_SEALED"}|steering)
      and "prepare-root" not in seal_steps[:seal_steps.index("verify-seal")])
 reached={"git","awk","sort","xargs","realpath","find","cp","sh","stat","id","mkdir","flock","cmp",
          "chmod","date","sync","rm","grep","ldd","cat","ls","cc","gcc","env","ln","mktemp"}
 floor={"cargo","docker","file","jq","python3","rustup","setpriv","sudo","sha256sum"}
-mark(lane[27],not reached<=floor and bool(reached-floor) and reached<=reached|floor)
+mark(lane[24],not reached<=floor and bool(reached-floor) and reached<=reached|floor)
 finalization=["body","evidence-checks","sync-staged-status","remove-sealed-bin","terminal-status"]
-mark(lane[28],finalization.index("sync-staged-status")<finalization.index("remove-sealed-bin")
+mark(lane[25],finalization.index("sync-staged-status")<finalization.index("remove-sealed-bin")
      <finalization.index("terminal-status") and finalization[-1]=="terminal-status")
 # The shipped observer embeds an eBPF object built by a second toolchain, so
 # the recorded release pair (`.release-rust-version`) is not the effective build closure on its own.
@@ -222,7 +215,7 @@ stable_closure={"toolchain_cargo","toolchain_rustc"}
 nightly_closure={"toolchain_nightly_cargo","toolchain_nightly_rustc","toolchain_nightly_sysroot",
                  "toolchain_nightly_rust_src","toolchain_bpf_linker"}
 def closure_bound(rows): return stable_closure|nightly_closure<=rows
-mark(lane[29],closure_bound(stable_closure|nightly_closure) and not closure_bound(stable_closure)
+mark(lane[26],closure_bound(stable_closure|nightly_closure) and not closure_bound(stable_closure)
      and not closure_bound((stable_closure|nightly_closure)-{"toolchain_nightly_rust_src"}))
 # `sitecustomize`/PYTHONHOME run before the first line of a checker. The seal
 # drops those variables and `-I` refuses them again for any invocation that
@@ -230,11 +223,11 @@ mark(lane[29],closure_bound(stable_closure|nightly_closure) and not closure_boun
 # names it have to be present at every python3 call site.
 python_sites=["self-test-model","finalizer-heredoc","check-bpf-map-defs","check-capture-evidence"]
 def isolated(flagged): return set(flagged)==set(python_sites)
-mark(lane[30],isolated(python_sites) and not isolated(python_sites[:-1])
+mark(lane[27],isolated(python_sites) and not isolated(python_sites[:-1])
      and framed.startswith("argv\tpython3 -I "))
 root_with_controls = "/tmp/evidence\troot"
 root_with_newline = "/tmp/evidence\nroot"
-mark(lane[31], "\t" in root_with_controls and "\n" in root_with_newline)
+mark(lane[28], "\t" in root_with_controls and "\n" in root_with_newline)
 
 if len(rows)!=len(common)+len(lane) or len(rows)!=len(set(rows)): raise SystemExit("row coverage")
 report.parent.mkdir(parents=True,exist_ok=True);fd=os.open(report,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)

@@ -120,7 +120,7 @@ class PreparedReleaseDriverTests(unittest.TestCase):
                     self.assertFalse(Path(str(fixture.prefix) + ".final.receipt.json").exists())
 
     def test_release_finalizer_rejects_artifact_changes_after_smoke(self):
-        for scenario in ("artifact-bytes", "artifact-ledger", "artifact-alias",
+        for scenario in ("artifact-bytes", "artifact-ledger", "artifact-extra",
                          "artifact-missing", "artifact-symlink"):
             with self.subTest(scenario=scenario):
                 fixture = self.fixture(scenario)

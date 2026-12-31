@@ -15,10 +15,11 @@ fn release_runs_every_python3_in_isolated_mode() {
         .match_indices("T4_TOOL_python3")
         .map(|(at, _)| &release[at..])
         .collect();
-    // Eleven since the official journal object gained its map-policy check.
+    // Thirteen since the packaged manifest script gained its two smoke
+    // invocations (system softhsm plus the observed module).
     assert_eq!(
         sites.len(),
-        11,
+        13,
         "the pinned-interpreter call sites moved; re-check each one for -I"
     );
     for site in sites {
@@ -46,27 +47,9 @@ fn release_runs_every_python3_in_isolated_mode() {
         "scripts/lib.sh",
         "scripts/verify-canaries.sh",
         "scripts/verify-attach-e2e.sh",
-        "scripts/verify-discover-containers.sh",
     ] {
         let source = read(path);
         assert_python3_isolated(path, &source).unwrap();
-        if path == "scripts/verify-discover-containers.sh" {
-            assert_lane14_selected_python_isolated(&source).unwrap();
-            for invocation in [
-                "\"$LANE14_PYTHON\" -I scripts/prepared-dependency-evidence.py capture \\",
-                "\"$LANE14_PYTHON\" -I scripts/prepared-dependency-evidence.py recheck \\",
-            ] {
-                assert!(
-                    source.contains(invocation),
-                    "selected Lane 14 Python call is not isolated"
-                );
-                let unisolated = source.replacen(invocation, &invocation.replace(" -I", ""), 1);
-                assert!(
-                    assert_lane14_selected_python_isolated(&unisolated).is_err(),
-                    "removing isolation from either selected Lane 14 call must fail"
-                );
-            }
-        }
     }
     assert_python3_isolated("lookup", "command -v python3").unwrap();
     assert_python3_isolated("lookup", "LANE14_PYTHON=$(command -v python3) || exit 77").unwrap();

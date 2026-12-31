@@ -11,13 +11,10 @@ numbers below are placeholders for the v0.4 values T11 sets live.
 
 - [ ] Receipt root with `facts.log` (`terminal_status` 0,
   `checker_status` 0, `head` == candidate SHA), `stdout.log`,
-  `stderr.log`, `artifacts/`, `work/dist/` holding `p11scope`,
-  `p11scope-discover-glibc`, `p11scope-discover-musl`,
-  `p11scope-discover`.
-- [ ] Public assets: three versioned `.tar.gz` (observer musl, discover
-  gnu, discover musl), source tarball, `.deb`, `.rpm`, top-level
-  `RELEASE.json`, `SHA256SUMS`. glibc and musl helpers remain separately
-  labeled.
+  `stderr.log`, `artifacts/`, `work/dist/` holding `p11scope`.
+- [ ] Public assets: one versioned observer-musl `.tar.gz`, source
+  tarball, `.deb`, `.rpm`, top-level `RELEASE.json`, `SHA256SUMS`.
+  The manifest script ships inside each archive from the source tree.
 
 ## 1. Ledger and provenance
 
@@ -27,7 +24,7 @@ python3 -c "import json;print(json.load(open('<public-assets>/RELEASE.json'))['s
 sha256sum <receipt>/work/dist/p11scope*   # bind bytes to every later lane
 ```
 
-- [ ] `SHA256SUMS` verifies all six archives (three `.tar.gz`, source,
+- [ ] `SHA256SUMS` verifies all four archives (observer `.tar.gz`, source,
   `.deb`, `.rpm`) + `RELEASE.json`.
 - [ ] `RELEASE.json` provenance matches the receipt (builder, toolchains,
   source SHA); no private receipt paths leak into public metadata.
@@ -43,8 +40,8 @@ for a in <public-assets>/*.tar.gz; do
 done
 ```
 
-- [ ] One same-named top-level directory per archive; executable named
-  `p11scope` / `p11scope-discover` mode `0755`; license texts + `notices/`
+- [ ] One same-named top-level directory per archive; `p11scope` and
+  `p11scope-manifest` mode `0755`; license texts + `notices/`
   + `RELEASE.json` present; member set exactly as intended.
 
 ## 3. Executable smoke (right binary, right host)
@@ -54,7 +51,7 @@ done
 "$rx"/<observer-dir>/p11scope --help | head -20
 file "$rx"/<observer-dir>/p11scope        # static / static-pie, no interpreter
 ldd "$rx"/<observer-dir>/p11scope 2>&1    # "statically linked" / "not a dynamic executable"
-file "$rx"/<gnu-dir>/p11scope-discover    # dynamically linked, glibc
+"$rx"/<observer-dir>/p11scope-manifest --help | head -5
 ```
 
 - [ ] Version/help/provenance answer from the EXTRACTED bytes (record the
@@ -62,20 +59,20 @@ file "$rx"/<gnu-dir>/p11scope-discover    # dynamically linked, glibc
   `test_recipient_install_uses_extracted_absolute_bytes` automate this — C8
   closed). Official bytes are FULL by default with `--capture-mode p0` as the
   explicit P0 option; qualify the packaged FULL bytes on the release candidate.
-- [ ] musl dynamic helper smoke runs on a compatible musl host/container;
+- [ ] The manifest script answers `--help` from the extracted bytes;
   archive inspection still happens on the build host.
 
 ## 4. Installed journeys on packaged bytes
 
 - [ ] G14 applicable RSA ledger journey, G20 applicable E16 journey, G22
   applicable all-mode journey — each against the extracted observer +
-  matching libc helper, with nonempty expected labels and false-name
-  twins where applicable. A lane that builds its own binary stays source
-  qualification.
+  a manifest from the extracted script, with nonempty expected labels
+  and false-name twins where applicable. A lane that builds its own
+  binary stays source qualification.
 
 ## 5. Refusal twins (actionable, not silent)
 
-- [ ] Wrong libc helper, missing dependency, changed package input each
+- [ ] Damaged script, missing dependency, changed package input each
   produce the documented actionable refusal (record stderr + exit code).
 
 ## 6. Source recipient

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
-"""Bind the four release artifacts to a canonical SHA256SUMS ledger."""
+"""Bind the release artifact to a canonical SHA256SUMS ledger."""
 
 import argparse
 import hashlib
@@ -12,10 +12,7 @@ import stat
 import sys
 
 
-ARTIFACTS = (
-    "p11scope", "p11scope-discover", "p11scope-discover-glibc",
-    "p11scope-discover-musl",
-)
+ARTIFACTS = ("p11scope",)
 
 
 def _directory(path: Path) -> None:
@@ -58,10 +55,8 @@ def _digests(dist: Path) -> dict[str, str]:
     _directory(dist)
     before = dist.stat()
     if {entry.name for entry in dist.iterdir()} != set(ARTIFACTS):
-        raise ValueError("release artifact directory must contain exactly the four expected files")
+        raise ValueError("release artifact directory must contain exactly the expected file")
     digests = {name: _read(dist / name) for name in ARTIFACTS}
-    if digests["p11scope-discover"] != digests["p11scope-discover-glibc"]:
-        raise ValueError("release artifact helper alias differs from the glibc helper")
     _directory(dist)
     if _identity(before) != _identity(dist.stat()):
         raise ValueError("release artifact directory changed while reading")

@@ -111,7 +111,7 @@ fn raw_scan_metadata_does_not_exclude_the_loader_zero_fill_tail() {
             .arg(&path)
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../discover/tests/fixture/version_matrix.c"
+                "/../../tests/fixtures/discover/version_matrix.c"
             ))
             .status()
             .unwrap()

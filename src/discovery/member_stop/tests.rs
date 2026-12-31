@@ -666,3 +666,82 @@ pub(super) fn layer_below() -> Option<std::path::PathBuf> {
 pub(crate) fn let_the_layer_below_have(file: Option<std::path::PathBuf>) {
     LAYER_BELOW.set(file);
 }
+
+/// The stamp of one refused file under `number`, born at `born_secs`.
+fn refused_at(number: u64, born_secs: u64) -> scopekit_identity::Stamp {
+    scopekit_identity::Stamp::joined(
+        7,
+        scopekit_identity::file::change::Pin::from_parts(number, 1024, (100, 5)),
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(born_secs)),
+    )
+}
+
+/// R82: a refusal is for one birth of its numbers, so a new file
+/// under a refused number stops and stages instead of staying refused.
+#[test]
+fn a_new_file_under_a_refused_number_is_not_refused() {
+    let mut state = MemberStopState::default();
+    state.note_refused(refused_at(9, 100));
+    assert!(
+        !state.refused.contains(&as_refused(&refused_at(9, 200).into())),
+        "a new birth under a refused number is not refused"
+    );
+    assert!(
+        state.refused.contains(&as_refused(&refused_at(9, 100).into())),
+        "the refused birth stays refused"
+    );
+}
+
+/// R82: a staged key is for one birth of its numbers, so a new file
+/// under a staged number reads no staged key.
+#[test]
+fn a_new_file_under_a_staged_number_reads_no_staged_key() {
+    let key = ObjectKey {
+        device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
+        inode: 7,
+    };
+    let id = |born_secs| {
+        StatFileId::from_word(
+            7,
+            9,
+            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(born_secs)),
+        )
+        .into()
+    };
+    let mut state = MemberStopState::default();
+    state.note_staged_key(id(100), key);
+    assert_eq!(
+        state.staged_keys.get(&id(200)),
+        None,
+        "a new birth under a staged number reads no staged key"
+    );
+    assert_eq!(
+        state.staged_keys.get(&id(100)),
+        Some(&key),
+        "the staged birth still reads its key"
+    );
+}
+
+/// R82: stop staging is for one birth of its numbers, so a new file
+/// under a stop-staged number owes its own first-use row.
+#[test]
+fn a_new_file_under_a_stop_staged_number_owes_its_row() {
+    let id = |born_secs| {
+        StatFileId::from_word(
+            7,
+            9,
+            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(born_secs)),
+        )
+        .into()
+    };
+    let mut state = MemberStopState::default();
+    state.note_stop_staged(id(100));
+    assert!(
+        !state.staged_by_stop(&id(200)),
+        "a new birth under a stop-staged number owes its own row"
+    );
+    assert!(
+        state.staged_by_stop(&id(100)),
+        "the staged birth stays staged"
+    );
+}

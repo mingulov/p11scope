@@ -216,3 +216,100 @@ impl LearnCache {
         next == LEARN_UNSETTLED_STRIKES && prev != LEARN_UNSETTLED_STRIKES
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stamped(born_secs: u64) -> FileGeneration {
+        scopekit_identity::Stamp::joined(
+            7,
+            scopekit_identity::file::change::Pin::from_parts(9, 1024, (100, 5)),
+            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(born_secs)),
+        )
+    }
+
+    /// R82: the numbers returned with a new file of the same stamp,
+    /// and nobody holds the old one: the old verdict must not count.
+    #[test]
+    fn a_new_file_under_a_decided_stamp_is_checked_again() {
+        let mut cache = LearnCache::new();
+        cache.note_decided(stamped(100), false);
+        assert!(
+            cache.needs_check(stamped(200)),
+            "a new birth under a decided stamp is checked again"
+        );
+        assert_eq!(cache.decided_provider(stamped(200)), None);
+        assert!(
+            !cache.needs_check(stamped(100)),
+            "the same birth stays decided"
+        );
+    }
+
+    /// R82: same, for a parked doubt.
+    #[test]
+    fn a_new_file_under_a_doubted_stamp_is_examined_again() {
+        let mut cache = LearnCache::new();
+        cache.note_doubted(stamped(100), "exports proof is partial");
+        assert_eq!(cache.doubted_reason(stamped(200)), None);
+        assert!(cache.doubted_reason(stamped(100)).is_some());
+    }
+
+    /// R82: same, for the admission that survives in-place rewrites.
+    #[test]
+    fn a_new_file_under_admitted_numbers_is_not_admitted() {
+        let mut cache = LearnCache::new();
+        cache.note_admitted(stamped(100).numbers());
+        assert!(
+            !cache.was_admitted(stamped(200).numbers()),
+            "a new birth under admitted numbers is not admitted"
+        );
+        assert!(cache.was_admitted(stamped(100).numbers()));
+    }
+
+    /// R82: same, for churn strikes: the new file strikes fresh.
+    #[test]
+    fn a_new_file_under_struck_numbers_strikes_fresh() {
+        let mut cache = LearnCache::new();
+        assert!(!cache.strike_unstable(stamped(100).numbers()));
+        assert!(!cache.strike_unstable(stamped(100).numbers()));
+        assert!(
+            !cache.strike_unstable(stamped(200).numbers()),
+            "a new birth under struck numbers strikes fresh"
+        );
+    }
+
+    /// R82 on a real file system: delete the admitted file with nobody
+    /// holding it open, make a new one, and ask whether the new one
+    /// counts as admitted. Red before the repair where the numbers
+    /// return (ext4, xfs); vacuous where they do not (run it with
+    /// TMPDIR on ext4).
+    #[test]
+    fn a_reused_number_is_not_admitted_on_a_real_file_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("libcycle.so");
+        std::fs::write(&path, b"bytes").unwrap();
+        let first = std::fs::File::open(&path).unwrap();
+        let stamp_before = crate::fanotify::file_generation(&first).unwrap();
+        drop(first);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"bytes").unwrap();
+        let second = std::fs::File::open(&path).unwrap();
+        let stamp_after = crate::fanotify::file_generation(&second).unwrap();
+        drop(second);
+        if stamp_before.numbers().bare_numbers() != stamp_after.numbers().bare_numbers() {
+            eprintln!("no immediate number reuse on this file system; run with TMPDIR on ext4");
+            return;
+        }
+        if stamp_before.numbers() == stamp_after.numbers() {
+            eprintln!("the new file has the same birth; nothing to tell apart");
+            return;
+        }
+        let mut cache = LearnCache::new();
+        cache.note_admitted(stamp_before.numbers());
+        assert!(
+            !cache.was_admitted(stamp_after.numbers()),
+            "a reused number is not admitted"
+        );
+    }
+}

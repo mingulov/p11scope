@@ -12,7 +12,7 @@ fn privileged_d4_btrfs_same_line_remap_backend_parity() {
     use scopekit_identity::file::map_files::map_files_identity;
     use crate::discovery::kernel_identity::IdentitySession;
     use sha2::{Digest, Sha256};
-    use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+    use std::os::unix::fs::FileExt as _;
 
     fn file_identity(file: &std::fs::File) -> StatFileId {
         let metadata = file.metadata().unwrap();

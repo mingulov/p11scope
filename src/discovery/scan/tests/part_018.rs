@@ -866,3 +866,63 @@ fn preopen_consult_skips_when_root_differs() {
         "a differing-root group keeps the full path"
     );
 }
+
+/// R82: the numbers return with a new file of the same stamp, and nobody
+/// holds the old one: the new birth misses the old facts instead of
+/// reusing them, while the old birth still hits. The birth travels
+/// inside the key's stamp.
+#[test]
+fn preopen_facts_for_a_new_birth_under_one_stamp_miss() {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reused.so");
+    std::fs::write(&path, b"fake library bytes").unwrap();
+    let metadata = std::fs::metadata(&path).unwrap();
+    let old = PreopenFileKey::for_target(
+        crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        Device { major: 8, minor: 1 },
+        9,
+        &metadata,
+    );
+    let other = scopekit_identity::Stamp::joined(
+        metadata.dev(),
+        scopekit_identity::file::change::pin_from_metadata(&metadata),
+        Some(UNIX_EPOCH + Duration::from_secs(9_999_999_999)),
+    );
+    let new = PreopenFileKey {
+        stamp: other,
+        ..old
+    };
+    // The test pins a differing birth; the far-future one never equals
+    // the real file's own birth or its missing one.
+    assert_ne!(old.stamp, new.stamp);
+    let facts = elf_export_facts(ElfAbi::Lp64, vec![("C_GetFunctionList".into(), 7)]);
+    let limits = || inventory_limits(8 << 20, 1 << 20, 4096, 32768, 4096, 512);
+    let mut budget = CaptureWorkBudget::for_inventory(limits());
+    let window = budget.begin_window(WindowId::new(1), u64::MAX).unwrap();
+    let _scan = budget.checkpoint(window.clone()).unwrap();
+    assert!(
+        budget.note_preopen_facts(
+            old,
+            PreopenEntry {
+                facts: facts.clone(),
+                stored_ns: 1_000,
+            },
+        ),
+        "the first pass stores one pre-open entry"
+    );
+    assert_eq!(
+        budget.preopen_facts_for(&new, 1_000),
+        None,
+        "a new birth under one stamp misses the old facts"
+    );
+    assert_eq!(
+        budget.preopen_facts_for(&old, 1_000),
+        Some(facts),
+        "the old birth still hits"
+    );
+}

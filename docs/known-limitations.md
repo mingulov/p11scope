@@ -247,8 +247,9 @@ every call of SoftHSM, NSS `softokn3` and OpenSC, also when the file
 exports only one way to ask for its table (`C_GetFunctionList`, `C_GetInterface`,
 `C_GetInterfaceList`, or the `NSC_`/`FC_` names of NSS). A table entry that is
 not the exported function of the same name, as OpenSC's `C_GetInfo`, is hooked
-at both places and counted once. Kryoptic was not re-measured. It does **not**
-help in these cases:
+at both places and counted once. Kryoptic was not re-measured. In the recorded
+runs of this command with OpenSC and with NSS the report counted all 43 calls
+and still read partial. The command does **not** help in these cases:
 
 - p11-kit's proxy, and a library that makes its table while it runs: 1 of 43
   calls was counted with `profile` and `trace`.

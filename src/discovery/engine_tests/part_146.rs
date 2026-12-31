@@ -385,7 +385,7 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
     // Both scheduler arms read the maintained count: the held twin admits
     // one fewer newcomer than the free twin on the ordinary arm.
     let me = std::process::id();
-    let pids = [me, 4_000_001, 4_000_002];
+    let pids = [me, FAKE_PID, FAKE_PID_2];
     let (held_desired, held_evicted) = held.select_over_cap_desired(&pids);
     let (free_desired, free_evicted) = free.select_over_cap_desired(&pids);
     assert!(
@@ -399,7 +399,7 @@ fn carried_fix1_held_ids_maintained_without_table_sweep() {
     );
     assert_eq!(
         free_desired,
-        BTreeSet::from([me, 4_000_001]),
+        BTreeSet::from([me, FAKE_PID]),
         "the free slot admits one newcomer"
     );
 }

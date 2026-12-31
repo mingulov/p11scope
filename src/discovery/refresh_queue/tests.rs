@@ -3,6 +3,7 @@
 //! split-from: src/discovery/refresh_queue.rs
 
 use super::*;
+use crate::discovery::engine::FAKE_PID_FLOOR;
 
 /// Owner 3b table: the retirement prover maps live state to
 /// the one justification it admits, or nothing when the
@@ -124,7 +125,7 @@ fn refresh_queue_relief_and_serial_exhaustion() {
     let mut queue = RefreshQueue::new();
     let views: Vec<ProcessView> = Vec::new();
     for offset in 0..MAX_PENDING_REFRESH {
-        let pid = 4_000_000 + offset as u32;
+        let pid = FAKE_PID_FLOOR + offset as u32;
         let intake = queue.request(pid, Some(100), false, None, &views, false, None);
         assert!(matches!(intake, RefreshIntake::Accepted { .. }));
     }
@@ -292,17 +293,17 @@ fn relief_waiter_proof_table() {
     ] {
         let mut queue = RefreshQueue::new();
         for offset in 0..MAX_PENDING_REFRESH {
-            let pid = 4_000_000 + offset as u32;
+            let pid = FAKE_PID_FLOOR + offset as u32;
             let intake = queue.request(pid, Some(100), false, None, &views, false, None);
             assert!(matches!(intake, RefreshIntake::Accepted { .. }));
         }
         assert_eq!(
             queue.relieve_one(&views, false, Some(proof)),
-            live.then_some(4_000_000),
+            live.then_some(FAKE_PID_FLOOR),
             "proof {proof:?} grants iff live"
         );
         assert_eq!(
-            queue.get(&4_000_000).is_some(),
+            queue.get(&FAKE_PID_FLOOR).is_some(),
             !live,
             "proof {proof:?} evicts the victim iff live"
         );
@@ -325,7 +326,7 @@ fn relief_waiter_spend_mirrors_view_presence() {
     ] {
         let mut queue = RefreshQueue::new();
         for offset in 0..MAX_PENDING_REFRESH {
-            let pid = 4_000_000 + offset as u32;
+            let pid = FAKE_PID_FLOOR + offset as u32;
             let intake = queue.request(
                 pid,
                 Some(100),

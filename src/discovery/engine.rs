@@ -140,6 +140,8 @@ mod initial_plan;
 mod leader_exit;
 mod learn;
 mod loader;
+#[cfg(test)]
+pub(crate) use loader::FAKE_PID_FLOOR;
 pub(crate) mod module_only;
 mod owned_watch;
 mod pressure;

@@ -356,13 +356,14 @@ impl RetainedFileFacts {
             validated: false,
             seq: 0,
         };
+        use crate::discovery::engine::FAKE_PID_FLOOR;
         let mut budget =
             CaptureWorkBudget::default().with_retained_file_facts(RetainedFileFacts::default());
         for index in 0..super::super::scan_pass::MAX_DECODE_CURSORS as u32 {
-            assert!(budget.record_decode_cursor(key(4_000_000 + index), cursor()));
+            assert!(budget.record_decode_cursor(key(FAKE_PID_FLOOR + index), cursor()));
         }
-        budget.drop_decode_cursors_for_pid(4_000_000);
-        assert!(budget.record_decode_cursor(key(4_100_000), cursor()));
+        budget.drop_decode_cursors_for_pid(FAKE_PID_FLOOR);
+        assert!(budget.record_decode_cursor(key(FAKE_PID_FLOOR + 100_000), cursor()));
         budget.take_retained_file_facts()
     }
 

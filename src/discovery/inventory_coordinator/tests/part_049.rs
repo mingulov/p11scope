@@ -549,7 +549,7 @@ fn complete_walk_forgets_departed_resume_history_pairs() {
         .into_iter()
         // The fixture's fake generations all start at 9; a real
         // member (the scene's child, any pid) never does.
-        .filter(|(key, _)| key.pid >= 4_000_000 && key.start_time == 9)
+        .filter(|(key, _)| key.pid >= crate::discovery::engine::FAKE_PID_FLOOR && key.start_time == 9)
         .collect();
     assert!(
         fake.is_empty(),
@@ -561,7 +561,7 @@ fn complete_walk_forgets_departed_resume_history_pairs() {
             .cgroup_pass.cgroup_file_facts
             .resume_history_pairs_for_test()
             .iter()
-            .all(|(pid, start_time)| *pid < 4_000_000 || *start_time != 9),
+            .all(|(pid, start_time)| *pid < crate::discovery::engine::FAKE_PID_FLOOR || *start_time != 9),
         "no dead generation's history pair stays"
     );
 }
@@ -844,7 +844,7 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
         .with_retained_file_facts(crate::discovery::scan::RetainedFileFacts::default());
     for index in 0..65u32 {
         let key = crate::discovery::scan_pass::DecodeCursorKey {
-            pid: 3_900_000 + index,
+            pid: crate::discovery::engine::FAKE_PID_FLOOR + index,
             start_time: 9,
             file: crate::discovery::scan::InspectedFileKey {
                 device: scopekit_procfs::maps::Device { major: 8, minor: 1 },

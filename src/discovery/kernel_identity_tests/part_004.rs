@@ -517,18 +517,18 @@ fn d3c_three_target_attempts_include_phase_d() {
 fn d3c_phase_d_borrows_original_pidfd() {
     // A promotion for a PID that cannot be reopened numerically must still
     // prove by kernel on the original retained pidfd.
-    const BOGUS: u32 = 4_000_000;
-    assert!(crate::attach::identity_iter::scope_word_bit(BOGUS).is_some());
-    assert!(
-        crate::attach::identity_iter::open_pidfd(BOGUS).is_err(),
-        "the bogus promotion PID exists; this cell proves nothing"
-    );
+    // It has to be a number that the kernel could give, so take the highest
+    // one that no process holds now.
+    let bogus = (1..crate::attach::identity_iter::SCOPE_WORDS as u32 * 64)
+        .rev()
+        .find(|pid| crate::attach::identity_iter::open_pidfd(*pid).is_err())
+        .expect("a free process number");
     let world = d3c_world();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut session = fixture_session();
     let (world_map, identities) = d3c_world_map(
         &world,
-        &[(BOGUS, vec![0]), (5301, vec![0]), (5302, vec![0])],
+        &[(bogus, vec![0]), (5301, vec![0]), (5302, vec![0])],
     );
     let events = Arc::new(std::sync::Mutex::new(SegmentEvents::default()));
     let (mut installed, pass) = d3c_install(
@@ -540,7 +540,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
         &[(0, ANCHOR_OK, 0), (1, ANCHOR_OK, 0)],
         vec![FixtureTarget::Bytes(gen_target(
             1,
-            &[(BOGUS, segment_range(0), 0)],
+            &[(bogus, segment_range(0), 0)],
         ))],
         deadline,
     );
@@ -570,7 +570,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
         &pass.runs,
         &pass.owner,
         &prove_set,
-        BOGUS,
+        bogus,
         &mut budget,
     );
     assert_kernel_slot(&promoted, Slot(0));
@@ -579,7 +579,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
         events.lock().unwrap().fallback.is_empty(),
         "the borrowed-fd promotion fell back to userspace"
     );
-    let bogus_pin = events.lock().unwrap().pin_fds[&BOGUS];
+    let bogus_pin = events.lock().unwrap().pin_fds[&bogus];
     assert_eq!(
         pass.runs.lock().unwrap().pidfds,
         [Some(bogus_pin)],

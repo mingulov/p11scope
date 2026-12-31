@@ -69,6 +69,10 @@ if [ "$mode" != "no-results" ]; then
             pass=false; qual=expected-failure
             detail="typed witness_keep_proof_withheld (rc=101 42ms)"
         fi
+        case " ${FAKE_KNOWN_FAILING:-} " in *" $cell "*)
+            pass=false; qual=expected-failure
+            detail="typed (rc=101 42ms)";;
+        esac
         printf '{"cell": "%s", "pass": %s, "detail": "%s", "qualification": "%s"}\n' \
             "$cell" "$pass" "$detail" "$qual" >> "$out/cells/results.jsonl"
         i=$((i + 1))

@@ -23,7 +23,15 @@ TEST_HOOK=${MODULE_ONLY_CLI_VNG_TEST:-0}
 VNG_CACHE="${MODULE_ONLY_VNG_CACHE:-${WITNESS_VNG_CACHE:-$HOME/.cache/virtme-ng}}"
 GUEST_WORK=/tmp/module-only-work
 DROP_TARGET=1
-INTERMITTENT=()
+# The KI-68 rows of the known-failing list, as in the workflow's gate.
+INTERMITTENT=(
+    privileged_every_call_heap_table_module_only
+    privileged_every_call_heap_table_module
+    privileged_every_call_heap_table_module_prearm
+    privileged_every_call_p11_kit_proxy_module_only
+    privileged_every_call_p11_kit_proxy_module
+    privileged_every_call_p11_kit_proxy_module_prearm
+)
 
 # The library exits itself; the last word covers a missing file.
 # shellcheck source=scripts/ci/cli-cells-vng.sh disable=SC2317

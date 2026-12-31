@@ -296,6 +296,7 @@ fn a_program_that_uses_a_library_with_one_function_that_cannot_be_hooked() {
         false,
         engine.publish.plan().skipped.iter(),
         &failures,
+        &[],
     );
     told.verdict();
     assert_eq!(told.completeness, "PARTIAL");

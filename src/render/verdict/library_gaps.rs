@@ -27,6 +27,14 @@ const CENSUS_TIMEOUT: &str =
 const ONLY_TABLE_GETTERS: &str = "calls may be missing: no function table was found in it, \
                                   and only the functions that hand the table out are hooked";
 
+/// The file offers interfaces, and what they hand out was not found in it.
+const NO_INTERFACE_TABLE: &str = "calls may be missing: it hands out interfaces, and no 3.x \
+                                  function table was found in it";
+/// The program asked for the table and called nothing else here: the table
+/// it got may be one without hooks.
+const ONLY_GETTERS_CALLED: &str =
+    "calls may be missing: only the functions that hand its table out were called";
+
 /// Whether a `modules_skipped` row leaves some functions of its file watched.
 pub(in crate::render) fn is_partly_watched(reason: &str) -> bool {
     crate::plan::is_partial_coverage(reason)
@@ -145,6 +153,7 @@ pub(crate) fn add_library_gaps<'a>(
     module_only: bool,
     skips: impl IntoIterator<Item = &'a Skipped>,
     attach_failures: &[(u32, String)],
+    reports: &[crate::metrics::SlotReport],
 ) {
     let mut rows: BTreeSet<(String, String)> = BTreeSet::new();
     let has_table = |path: &str| {
@@ -249,6 +258,16 @@ pub(crate) fn add_library_gaps<'a>(
                     ),
                 ));
             }
+        } else if module_only && module.source == "prearm" {
+            let offers_interfaces = INTERFACE_GETTER_NAMES
+                .iter()
+                .any(|name| exported.contains(name));
+            let has_3x = module.tables.iter().any(|table| table.version.0 == 3);
+            if offers_interfaces && !has_3x {
+                rows.insert((module.path.clone(), NO_INTERFACE_TABLE.into()));
+            } else if only_getters_called(module.id, reports) {
+                rows.insert((module.path.clone(), ONLY_GETTERS_CALLED.into()));
+            }
         }
     }
     for (name, reason) in rows {
@@ -257,6 +276,17 @@ pub(crate) fn add_library_gaps<'a>(
             discovery.modules_skipped.push(row);
         }
     }
+}
+
+/// Whether the library has other functions hooked, and only the ones that
+/// hand its table out were called.
+fn only_getters_called(module: plan::ModuleId, reports: &[crate::metrics::SlotReport]) -> bool {
+    let (getters, others): (Vec<_>, Vec<_>) = reports
+        .iter()
+        .filter(|report| report.module == Some(module))
+        .partition(|report| report.names.iter().all(|name| getter_kind(name).is_some()));
+    let called = |report: &&crate::metrics::SlotReport| report.calls > 0 || report.in_flight > 0;
+    !others.is_empty() && getters.iter().any(called) && !others.iter().any(called)
 }
 
 /// The functions every provider has, and those of 3.0 for a file that offers

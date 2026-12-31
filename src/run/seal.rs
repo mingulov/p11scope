@@ -568,6 +568,7 @@ pub(crate) fn evidence_for(
         engine.module_only_active(),
         plan.skipped.iter().chain(&backstop),
         attach_failures,
+        reports,
     );
     // v0.7.2 metrics disclosure (controller ruling, option B): the
     // metrics lane never arms file learning, so providers mapped

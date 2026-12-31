@@ -7,6 +7,8 @@
  *   EXPORT_NSS                         only NSC_GetFunctionList and FC_GetFunctionList
  *   EXPORT_ALL                         every C_ function
  *   HEAP_TABLE (with EXPORT_GFL)       the table is made while running
+ *   HEAP_300 (with EXPORT_GFL and GI)  a fixed 2.40 table; the 3.0 table is
+ *                                      made while running, of other functions
  *   FORWARD (with EXPORT_GFL)          the table leads into another library
  *   BACKEND                            that other library (b_ names)
  * Every function answers CKR_OK and nothing else.
@@ -161,9 +163,29 @@ FUNCTIONS_300(DECLARE)
 
 #ifndef HEAP_TABLE
 static struct table_240 table_240 = { { 2, 40 }, TABLE_240 };
+#ifndef HEAP_300
 static struct table_300 table_300 = { { 3, 0 }, TABLE_300 };
+#endif
 static struct table_240 *get_240(void) { return &table_240; }
+#ifndef HEAP_300
 static struct table_300 *get_300(void) { return &table_300; }
+#else
+#define OTHER(name) HIDDEN ck_ulong r_##name(void) { last_called = ID_##name; return 0; }
+FUNCTIONS_240(OTHER)
+FUNCTIONS_300(OTHER)
+#define FILL_OTHER(name) t->entry[ID_##name] = (ck_fn)r_##name;
+static struct table_300 *get_300(void)
+{
+    static struct table_300 *t;
+    if (!t) {
+        t = calloc(1, sizeof *t);
+        t->version.major = 3;
+        FUNCTIONS_240(FILL_OTHER)
+        FUNCTIONS_300(FILL_OTHER)
+    }
+    return t;
+}
+#endif
 #else
 /* Filled entry by entry from addresses that only the running program knows. */
 #define FILL(name) t->entry[ID_##name] = (ck_fn)C_##name;

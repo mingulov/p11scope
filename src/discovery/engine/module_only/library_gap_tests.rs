@@ -495,7 +495,7 @@ fn a_found_library_without_a_table_or_a_probe_is_named() {
 
     let mut discovery = engine.publish.discovery().clone();
     let failed = [(engine.publish.plan.slots[0].index, "refused".to_string())];
-    crate::render::add_library_gaps(&mut discovery, &engine.publish.plan, true, [], &failed);
+    crate::render::add_library_gaps(&mut discovery, &engine.publish.plan, true, [], &failed, &[]);
     // The file exports the function whose probe was refused, so this is the
     // only row about it.
     let about_whole: Vec<&str> = discovery
@@ -671,4 +671,69 @@ fn a_refused_pin_budget_is_named_once() {
         .filter(|skip| skip.subject == "staged files")
         .collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
+}
+
+/// The provider of the module-only cells, built with `defines`.
+fn cell_provider(dir: &std::path::Path, file: &str, defines: &[&str]) -> PathBuf {
+    let so = dir.join(file);
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-fno-ipa-icf", "-o"])
+        .arg(&so)
+        .args(defines)
+        .arg("tests/fixtures/module-only/provider.c")
+        .status()
+        .expect("run cc");
+    assert!(built.success(), "cc failed for {file}");
+    so
+}
+
+/// A program can ask a file with a fixed 2.40 table for interfaces and get a
+/// 3.0 table built while running: none of its functions has a hook.
+#[test]
+fn a_library_whose_interfaces_have_no_table_in_the_file_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let mixed = cell_provider(
+        dir.path(),
+        "mixed.so",
+        &["-DEXPORT_GFL", "-DEXPORT_GI", "-DHEAP_300"],
+    );
+    let fixed = cell_provider(dir.path(), "fixed.so", &["-DEXPORT_GFL", "-DEXPORT_GI"]);
+    let engine = module_only_capture(&[mixed.clone(), fixed.clone()]);
+    assert_eq!(
+        rows_about(&engine, &mixed),
+        [
+            "calls may be missing: it hands out interfaces, and no 3.x function table \
+          was found in it"
+        ]
+    );
+    assert_eq!(rows_about(&engine, &fixed), Vec::<String>::new());
+}
+
+/// A program that asked for the table and called nothing else in the file
+/// may be calling through a table that has no hooks.
+#[test]
+fn a_library_of_which_only_the_table_getter_was_called_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixed = cell_provider(dir.path(), "fixed.so", &["-DEXPORT_GFL"]);
+    let engine = module_only_capture(std::slice::from_ref(&fixed));
+    let plan = engine.publish.plan();
+    let rows = |called: &[&str]| {
+        let reports: Vec<_> = (plan.slots.iter())
+            .map(|slot| {
+                let calls = u64::from(called.iter().any(|name| slot.names == [*name]));
+                let stats = p11scope_ebpf_common::SlotStats {
+                    entered: calls,
+                    returned: calls,
+                    ..p11scope_ebpf_common::SlotStats::ZERO
+                };
+                crate::metrics::slot_report(plan, slot, stats, Default::default(), 0)
+            })
+            .collect();
+        let mut discovery = engine.publish.discovery().clone();
+        crate::render::add_library_gaps(&mut discovery, plan, true, [], &[], &reports);
+        discovery.modules_skipped.len()
+    };
+    assert_eq!(rows(&[]), 0);
+    assert_eq!(rows(&["C_GetFunctionList", "C_GetSlotList"]), 0);
+    assert_eq!(rows(&["C_GetFunctionList"]), 1);
 }

@@ -196,7 +196,7 @@ impl AttachPlan {
         }
         // Returning objects without a live module: the still-retired slot
         // memory donates the historical id when the exact object returns,
-        // when the same verified file identity returns (dev/ino/sha and
+        // when the same verified file identity returns (its identity, digest and
         // path match), or when the same file key+path returns and no
         // still-present module owns that id. One id is donated at most
         // once.
@@ -257,7 +257,7 @@ impl AttachPlan {
 
     /// Historical module id for a returning provider: a still-retired
     /// slot that named the exact object, or the same verified file
-    /// identity (dev/ino/sha) at the same path, under one module id
+    /// (identity and digest) at the same path, under one module id
     /// donates that id, so the returnee keeps its historical module
     /// identity across pin churn and its reclaimed indices stay owned by
     /// one module (no false ambiguity). Multi-module retired slots cannot

@@ -883,3 +883,11 @@ pub(crate) fn files_named_by_their_own_numbers() -> impl Drop {
         Some(super::kernel_key::KernelFile::new(key, 0xef53))
     })
 }
+
+/// The container that `minor` stands for ended: nobody uses its names, and the
+/// file goes on under another one.
+pub(crate) fn end_view(pins: &mut PinnedObjects, minor: u64) {
+    pins.raw_to_id
+        .retain(|raw, _| raw.key.device.minor != minor);
+    fold_same_kernel_files(pins);
+}

@@ -547,21 +547,6 @@ impl RetainedInventoryTarget {
         self.entry.raw.key
     }
 
-    /// Whether this device and inode name the held file: the key it is filed under, or the
-    /// one the kernel showed for it in `/proc` maps when it was opened. The
-    /// two differ on overlayfs before Linux 6.8, and an object that is filed
-    /// under the first can be filed under the second after it was retained.
-    /// The same question as [`PinnedObjects::object_matches_key`].
-    pub(crate) fn matches_key(&self, dev: (u64, u64), ino: u64) -> bool {
-        self.entry.is_named_by(&BTreeSet::from([ObjectKey {
-            device: Device {
-                major: dev.0,
-                minor: dev.1,
-            },
-            inode: ino,
-        }]))
-    }
-
     /// The retained pathname, for messages only.
     #[cfg(test)]
     pub(crate) fn path(&self) -> &str {

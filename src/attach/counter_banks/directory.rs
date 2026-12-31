@@ -68,8 +68,7 @@ pub(super) fn retained_binding(
         return Err(BankRefusal::Ownership);
     }
     if let Some(expected) = plan.and_then(|plan| plan.borrowed_target_object_of(slot))
-        && (expected.sha256.as_deref() != Some(digest)
-            || !held.matches_key(expected.dev, expected.ino))
+        && (expected.sha256.as_deref() != Some(digest) || held.identity() != expected.identity)
     {
         return Err(BankRefusal::Ownership);
     }

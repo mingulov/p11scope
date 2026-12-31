@@ -204,8 +204,9 @@
             let key = if count == 1 { maps_key } else { fd_key };
             assert_eq!(kept.summary(id).unwrap().key, key);
             // Hooks that hold the file from before still belong to it.
+            assert_eq!(Some(before.identity()), kept.identity(id));
             let named = |key: ObjectKey| {
-                before.matches_key((key.device.major, key.device.minor), key.inode)
+                kept.object_matches_key(id, key.device.major, key.device.minor, key.inode)
             };
             assert!(named(key));
             assert_eq!(named(maps_key), proven == Some(maps_key));

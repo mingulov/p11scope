@@ -1390,15 +1390,16 @@ shows " · provider changed" on the live line. Renaming over or unlinking the
 pinned inode is reported by the same conservative check.
 
 Inputs and outputs follow opposite symlink rules. Inputs the operator names
-or the scan selects — `--manifest`, provider objects, `p11scope-discover
---module` — follow symbolic links, because real providers are routinely
+or the scan selects — `--manifest`, provider objects, `p11scope-manifest`
+files — follow symbolic links, because real providers are routinely
 reached through versioned `.so` links; what is trusted is the regular file at
 the end, pinned by descriptor and identified by device, inode and SHA-256 as
 above. A manifest is read whole from that descriptor, and a read whose length
 differs from the file's size (the file changed while it was read) is refused.
 Outputs never follow a symbolic link at the final name: `-o` (see
 [More capture options](#more-capture-options)), `--event-log` (live file and
-rotations), and `p11scope-discover -o` refuse one and leave it as it was.
+rotations) refuse one and leave it as it was; so does `p11scope-manifest -o`,
+unless `--force` replaces the link itself.
 
 The capture retains each selected process generation through its last target
 access and through attach, checking it immediately before and after session
@@ -2516,9 +2517,6 @@ Limits that matter in pods:
   must parse only the `p11scope <semver>` prefix; the parenthesized
   flavor is part of the line.
   Takes no scope or subcommand; anything after it is a usage error.
-  `p11scope-discover --version` prints only the helper's version line
-  (`p11scope-discover <semver>`, the same release version) and exits 0;
-  anything after it is a usage error, like the observer's.
 - `--attach-backend auto|multi|singles` — the static probe backend. The
   decision comes from a functional probe, never from the kernel version.
   - `auto` (the default) uses one multi-uprobe link per attach group, with safe scoped per-offset fallback on an

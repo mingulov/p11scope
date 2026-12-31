@@ -49,12 +49,11 @@
 use crate::dev::{KernelDev, StatDev};
 #[cfg(doc)]
 use scopekit_procfs::maps::ObjectKey;
-use std::os::unix::fs::MetadataExt as _;
 
 /// A file's fstat identity: the userspace `st_dev` word plus inode,
 /// plus the birth the filesystem gave the file at creation.
 ///
-/// From `fstat`/`statx` (`metadata.dev()`, `metadata.ino()`), and from
+/// From `fstat`/`statx` (the `st_dev` word, the inode), and from
 /// `map_files` stats (which render the same domain on both sides of
 /// the 6.8 overlay change). Never compare with [`KernelFileId`] or
 /// [`ObjectKey`].

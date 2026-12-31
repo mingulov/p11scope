@@ -341,8 +341,9 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     const WHAT: &str = "closed-additions";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    // The late one is not named: a named file gets its hooks at the start.
-    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone()], WHAT);
+    // Nothing is named: a named file gets its hooks at the start, and naming
+    // only the first library would leave the second one out.
+    let (mut engine, mut session) = start_live_system_capture(Vec::new(), WHAT);
     let program = LateLoader::spawn(&fixtures, WHAT);
     let deadline = Instant::now() + SETTLE_DEADLINE;
     let view = loop {
@@ -394,8 +395,9 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
     let (planned, attached) = late_hooks(&engine, &session);
-    assert!(planned > 0, "{WHAT}: the functions that it exports are planned");
+    assert!(planned > 0, "{WHAT}: its functions are planned");
     assert_eq!(planned, attached, "{WHAT}: planned hooks are attached");
     program.call_again(WHAT);
     while !(late_initialize_hooked(&engine, &session) && engine.refresh_queue.is_empty()) {
@@ -403,8 +405,6 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Nobody named it, so its table made it a found library.
-    assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
     program.use_again(WHAT);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
@@ -563,8 +563,9 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     const WHAT: &str = "exec-storm";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    // The late one is not named: a named file gets its hooks at the start.
-    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone()], WHAT);
+    // Nothing is named: a named file gets its hooks at the start, and naming
+    // only the first library would leave the second one out.
+    let (mut engine, mut session) = start_live_system_capture(Vec::new(), WHAT);
     let storm = Storm::start(fixtures.dir.path());
     let program = LateLoader::spawn(&fixtures, WHAT);
     let started = Instant::now();

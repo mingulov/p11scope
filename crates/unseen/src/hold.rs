@@ -103,4 +103,21 @@ impl UnseenPrograms {
         life.zip(self.hold.as_ref())
             .is_some_and(|(life, hold)| hold.covers(pid, life))
     }
+
+    /// The same for the process that has the number now, also when it is so new
+    /// that nobody has reported it yet.
+    pub fn is_held_now(&self, pid: u32) -> bool {
+        let Some(hold) = &self.hold else {
+            return false;
+        };
+        let last = self.lives.get(&pid).and_then(|lives| lives.last());
+        if last.is_some_and(|life| !hold.covers(pid, life)) || self.no_room.contains(&pid) {
+            return false;
+        }
+        let newcomer = Life {
+            since: self.not_before(pid),
+            ..Life::default()
+        };
+        last.is_some_and(|life| !life.is_over()) || hold.covers(pid, &newcomer)
+    }
 }

@@ -5,7 +5,9 @@
 
 use super::file_read_tables::system_engine;
 use super::*;
-use crate::discovery::scan::{MAPPING_CHANGED_REASON, SCAN_DEADLINE_REASON};
+use crate::discovery::scan::{
+    MAPPING_CHANGED_REASON, MAPPINGS_KEPT_CHANGING_REASON, SCAN_DEADLINE_REASON,
+};
 
 const LIBRARY: &str = "/usr/lib/libz.so.1";
 
@@ -116,25 +118,46 @@ fn the_memory_of_a_held_program_that_ended_is_no_gap() {
     }
 }
 
-/// A file that moved while a held program was read waits for nothing. What a
-/// look says about unread tables still does.
+/// The loader still writes to a library while its program is read. A held
+/// program lost no call by that, whether it is looked at again or not.
 #[test]
-fn a_moved_file_of_a_held_program_leaves_no_row() {
+fn a_library_that_a_held_program_was_just_loading_leaves_no_row() {
     let row = |reason: &str| Skipped {
         subject: LIBRARY.into(),
         reason: reason.into(),
     };
     let unfinished = crate::discovery::scan::unfinished_tables_reason();
+    let empty = "memory scan refused: final mapping validation unavailable: empty";
     let view = ProcessViewId::for_test(731);
     for held in [true, false] {
         let mut engine = system_engine();
-        engine
-            .owned_watch
-            .wait_for_test(view, vec![row(MAPPING_CHANGED_REASON), row(&unfinished)]);
         if held {
-            engine.owned_watch.forget_moved_files(view);
+            engine.unseen.new_programs_are_held(FAKE_PID);
         }
+        // What the scan files at once.
+        let mut counters = DiscoveryCounters {
+            of_held_program: held,
+            ..Default::default()
+        };
+        counters.object_skips = vec![row(MAPPING_CHANGED_REASON), row(empty)];
+        let rows = engine.absorb_scan_counters(counters);
+        assert_eq!(rows.len(), 2, "both ask for another look");
+        let filed = &engine.publish.counters.object_skips;
+        assert_eq!(filed.contains(&row(MAPPING_CHANGED_REASON)), !held);
+        assert!(filed.contains(&row(empty)), "held {held}");
+
+        // What waits for the other look, and what is said without one.
+        let waiting = vec![row(MAPPING_CHANGED_REASON), row(&unfinished)];
+        engine.owned_watch.wait_for_test(view, waiting);
+        let before = row(MAPPINGS_KEPT_CHANGING_REASON);
+        let mut skipped = vec![before.clone(), before.clone(), row(empty)];
+        engine.settle_moved_files(view, FAKE_PID_2, &mut skipped, 1);
         let rows = engine.owned_watch.take_table_rows(view);
         assert_eq!(rows.len(), if held { 1 } else { 2 }, "held {held}");
+        let mut left = vec![before.clone(), before, row(empty)];
+        if held {
+            left.remove(1);
+        }
+        assert_eq!(skipped, left, "held {held}: only the scan's own rows");
     }
 }

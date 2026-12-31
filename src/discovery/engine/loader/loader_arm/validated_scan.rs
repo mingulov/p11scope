@@ -317,7 +317,11 @@ impl Engine {
         {
             self.tell_view_scanned(position, began);
         }
+        let of_held_program = scan_counters.of_held_program;
         let mut skipped = self.absorb_scan_counters(scan_counters);
+        if of_held_program {
+            skipped.retain(|row| row.reason != MAPPING_CHANGED_REASON);
+        }
         if !record_path && !found_complete {
             self.mark_partial(LOOK_SUBJECT, LOOK_INCOMPLETE);
         }

@@ -117,6 +117,7 @@ pub(in crate::discovery::engine) fn scan_and_pin_with_proof(
 ) -> Result<ScanProofResult> {
     let mount_parked_before = view.has_parked_mount_table();
     let end_loses_nothing = budget.take_end_loses_nothing();
+    counters.of_held_program = end_loses_nothing;
     let stop_before = budget.stopped_reason();
     let refusals_before = budget.refusal_counts();
     // A group already in its final exit when its scan starts can run no

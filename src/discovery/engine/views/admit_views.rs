@@ -477,9 +477,7 @@ impl Engine {
                         self.request_table_rescan(view.id(), pid);
                         failed_refresh_pids.insert(pid);
                     }
-                    if self.unseen.is_held(pid) {
-                        self.owned_watch.forget_moved_files(view.id());
-                    }
+                    self.settle_moved_files(view.id(), pid, &mut skipped, skips_before);
                     self.note_scan_observed(view.id(), view.view_admission(), &modules);
                     if complete {
                         self.note_scanned_opener(pid);

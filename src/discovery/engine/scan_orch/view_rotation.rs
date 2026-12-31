@@ -160,9 +160,7 @@ impl Engine {
                         self.request_table_rescan(*view_id, pid);
                         deferred_pids.insert(pid);
                     }
-                    if self.unseen.is_held(held_pid) {
-                        self.owned_watch.forget_moved_files(*view_id);
-                    }
+                    self.settle_moved_files(*view_id, held_pid, &mut skipped, skips_before);
                     if !hollow_ending_scan && !cut {
                         self.tell_view_scanned(position, began);
                     }

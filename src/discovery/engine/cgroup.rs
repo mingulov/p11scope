@@ -218,7 +218,8 @@ impl Engine {
     pub(super) fn mark_scan_of(&mut self, pid: u32) {
         let stopped = self.member_stops.is_held(pid);
         self.budget.set_scan_view_held(stopped);
-        self.budget.set_end_loses_nothing(self.unseen.is_held(pid));
+        self.budget
+            .set_end_loses_nothing(self.unseen.is_held_now(pid));
     }
 
     /// The process of `view` was read when the view was taken.

@@ -218,7 +218,8 @@ impl Engine {
         // An acquisition failure has already happened. Keep it even if later
         // inventory construction fails or normal exit suppresses a generic gap.
         for skipped in &counters.object_skips {
-            if skipped.reason.starts_with("memory scan refused: ") {
+            let waits = counters.of_held_program && skipped.reason == MAPPING_CHANGED_REASON;
+            if skipped.reason.starts_with("memory scan refused: ") && !waits {
                 self.mark_partial(&skipped.subject, &skipped.reason);
             }
         }

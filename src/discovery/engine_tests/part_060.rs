@@ -402,32 +402,40 @@ fn a_refused_conservative_replay_closes_the_tick() {
 /// closes the tick.
 #[test]
 fn a_retired_conservative_replay_closes_the_tick() {
-    let (child, mut engine, _) = engine_with_one_accepted_provider();
-    let mut session = ScriptedSession::default();
-    // The accepted provider's process ends inside the replay's detach; the
-    // seam kills and reaps it.
-    session.lose_generations_at_detach([Some(child.pid())]);
+    for held in [false, true] {
+        let (child, mut engine, _) = engine_with_one_accepted_provider();
+        if held {
+            engine.unseen.new_programs_are_held(FAKE_PID);
+        }
+        let mut session = ScriptedSession::default();
+        // The accepted provider's process ends inside the replay's detach; the
+        // seam kills and reaps it.
+        session.lose_generations_at_detach([Some(child.pid())]);
 
-    let (outcome, additions) = u07_replay(&mut engine, &mut session, ProcessViewId::for_test(9));
+        let (outcome, additions) =
+            u07_replay(&mut engine, &mut session, ProcessViewId::for_test(9));
 
-    assert_eq!(
-        outcome.disposition,
-        ApplyDisposition::ConservativeRetirement,
-        "the lost generation retired the replay's candidate"
-    );
-    assert!(!additions, "a retired replay closes the tick");
-    assert!(
-        engine.publish.counters.object_skips.contains(&u07_partial(
-            "live discovery generation",
-            "a process generation changed after link mutation; its targets were retired before context cleanup",
-        )),
-        "{:?}",
-        engine.publish.counters.object_skips
-    );
-    assert!(
-        session.attached_slots.is_empty(),
-        "the replay attached nothing"
-    );
+        assert_eq!(
+            outcome.disposition,
+            ApplyDisposition::ConservativeRetirement,
+            "the lost generation retired the replay's candidate"
+        );
+        assert!(!additions, "a retired replay closes the tick");
+        // A program that was held at each file without hooks lost no call.
+        assert_eq!(
+            engine.publish.counters.object_skips.contains(&u07_partial(
+                "live discovery generation",
+                "a process generation changed after link mutation; its targets were retired before context cleanup",
+            )),
+            !held,
+            "{:?}",
+            engine.publish.counters.object_skips
+        );
+        assert!(
+            session.attached_slots.is_empty(),
+            "the replay attached nothing"
+        );
+    }
 }
 
 /// U-07 fix round 1 (Minor 3b). A replay whose conservative candidate cannot

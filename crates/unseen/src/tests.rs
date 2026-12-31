@@ -689,6 +689,35 @@ fn nothing_is_missing_of_a_program_that_was_held() {
     assert_eq!(counts(&book), (0, 0, 0));
 }
 
+/// A program is looked at before anybody reported it. The answer is the same.
+#[test]
+fn a_program_that_nobody_reported_yet_is_held_too() {
+    assert!(
+        !UnseenPrograms::default().is_held_now(7),
+        "nothing is stopped"
+    );
+    let mut book = held();
+    assert!(book.is_held_now(7) && !book.is_held(7));
+    assert!(!book.is_held_now(PID), "the command itself never is");
+
+    book.went_on_unhooked(8, 25);
+    assert!(!book.is_held_now(8), "it went on without its hooks");
+    end(&mut book, 8, 30);
+    assert!(!book.is_held_now(8), "nor after its end");
+
+    end(&mut book, 9, 30);
+    assert!(book.is_held_now(9), "the number can have a new process");
+    book.hold_fails(40);
+    assert!(
+        !book.is_held_now(7) && !book.is_held_now(9),
+        "no stop works now"
+    );
+    book.hold_works_again(50);
+    assert!(!book.is_held_now(7), "it can have started before");
+    list(&mut book, &[PID], 60);
+    assert!(book.is_held_now(7), "it started after the last list");
+}
+
 #[test]
 fn what_the_command_starts_in_its_place_is_not_held() {
     let mut book = held();

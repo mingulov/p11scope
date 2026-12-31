@@ -74,6 +74,9 @@ pub(super) struct DiscoveryCounters {
     /// scan start. Nonzero means the scan saw less than a live scan would
     /// have, so it cannot settle work owed from before the group ended.
     pub(super) ending_suppressed_skips: u64,
+    /// The scanned program could use no file without hooks: neither its end nor
+    /// a file that it was just loading cost a call.
+    pub(super) of_held_program: bool,
 }
 
 impl DiscoveryCounters {

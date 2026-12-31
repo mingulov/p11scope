@@ -292,6 +292,24 @@ impl Engine {
         owed
     }
 
+    /// What a scan of `view` said about files that moved meanwhile. A program
+    /// that was held at each file without hooks lost no call by that: only
+    /// others keep the row. The rescan is owed to both.
+    pub(in crate::discovery::engine) fn settle_moved_files(
+        &mut self,
+        view: ProcessViewId,
+        pid: u32,
+        skipped: &mut Vec<Skipped>,
+        skips_before: usize,
+    ) {
+        if self.unseen.is_held_now(pid) {
+            self.owned_watch.forget_moved_files(view);
+            let own = skipped.split_off(skips_before);
+            let kept = own.into_iter();
+            skipped.extend(kept.filter(|row| row.reason != MAPPINGS_KEPT_CHANGING_REASON));
+        }
+    }
+
     /// Whether the tables of the file at `path`, which this scan of `view` has
     /// seen, are known whole from another process.
     #[expect(

@@ -193,10 +193,26 @@ impl Engine {
                 .copied()
                 .collect();
             self.retire_stale_candidate_sources(session, &mut candidate, &dropped, &mut *outcome);
-            self.mark_partial(
-                "live discovery generation",
-                "a process generation changed after link mutation; its targets were retired before context cleanup",
-            );
+            // The end of a program that was held at each file without hooks
+            // cost no call.
+            let mut views = self
+                .view_table
+                .views()
+                .iter()
+                .chain(extra_views.iter().copied());
+            let all_held =
+                stale_views_all_dead(&outcome.stale_views, self.view_table.views(), extra_views)
+                    && !views.any(|view| {
+                        outcome.stale_views.contains(&view.id())
+                            && !self.unseen.is_held_now(view.pid())
+                    });
+            let subject = "live discovery generation";
+            let reason = "a process generation changed after link mutation; its targets were retired before context cleanup";
+            if all_held {
+                self.publish.note_noise(subject, reason);
+            } else {
+                self.mark_partial(subject, reason);
+            }
         } else if !outcome.unpublished_views.is_empty() {
             let unpublished = outcome.unpublished_views.clone();
             // A checked-clean newcomer (fully scanned, no reconciled

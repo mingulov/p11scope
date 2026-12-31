@@ -343,6 +343,7 @@ impl KernelFileId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt as _;
 
     #[test]
     fn stat_key_round_trips_through_its_word() {

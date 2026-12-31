@@ -256,7 +256,10 @@ mod tests {
         assert_eq!(open.identity(), below.identity());
         assert_eq!(open.stamp(), by_path.stamp());
         assert_eq!(open.pin(), by_path.pin());
-        assert_eq!((open.size(), open.ctime(), open.kind()), (7, by_path.ctime(), FileKind::Regular));
+        assert_eq!(
+            (open.size(), open.ctime(), open.kind()),
+            (5, by_path.ctime(), FileKind::Regular)
+        );
         assert_eq!(open.links(), by_path.links());
         assert_eq!(open.mtime(), by_path.mtime());
         std::fs::remove_file(&path).unwrap();

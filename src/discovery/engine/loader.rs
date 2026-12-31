@@ -856,15 +856,15 @@ pub(crate) const FAKE_PID_FLOOR: u32 = 5_000_000;
 
 /// Made-up programs of the tests that need a few. A number that a real process
 /// can hold makes a test depend on what else runs: the code under test reads
-/// `/proc`.
+/// `/proc`. They lie far above the ranges that tests fill from the floor.
 #[cfg(test)]
-pub(crate) const FAKE_PID: u32 = FAKE_PID_FLOOR + 1;
+pub(crate) const FAKE_PID: u32 = FAKE_PID_FLOOR + 3_000_001;
 #[cfg(test)]
-pub(crate) const FAKE_PID_2: u32 = FAKE_PID_FLOOR + 2;
+pub(crate) const FAKE_PID_2: u32 = FAKE_PID_FLOOR + 3_000_002;
 #[cfg(test)]
-pub(crate) const FAKE_PID_3: u32 = FAKE_PID_FLOOR + 3;
+pub(crate) const FAKE_PID_3: u32 = FAKE_PID_FLOOR + 3_000_003;
 #[cfg(test)]
-pub(crate) const FAKE_PID_4: u32 = FAKE_PID_FLOOR + 4;
+pub(crate) const FAKE_PID_4: u32 = FAKE_PID_FLOOR + 3_000_004;
 
 #[cfg(test)]
 pub(super) fn exact_executable_mapping<'a>(

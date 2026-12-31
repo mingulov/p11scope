@@ -315,7 +315,7 @@ fn cgroup_pruned_newcomer_skips_an_exit_matched_birth() {
     engine.mark_newcomer_arrival(FAKE_PID, Some(100));
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
-    exit.pid_tgid = u64::from(4242u32) << 32;
+    exit.pid_tgid = u64::from(FAKE_PID) << 32;
     exit.hook_ts_ns = 200;
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);
@@ -823,7 +823,7 @@ fn unseeded_unknown_exit_still_gaps() {
     };
     let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
     exit.kind = DISCOVERY_KIND_LEADER_EXIT;
-    exit.pid_tgid = u64::from(4242u32) << 32;
+    exit.pid_tgid = u64::from(FAKE_PID) << 32;
     exit.hook_ts_ns = 200;
     let mut pending = PendingViewRetirements::new();
     engine.dispatch_lifecycle_record(&mut ScriptedSession::default(), &exit, &mut pending);

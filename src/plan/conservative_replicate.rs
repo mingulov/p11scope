@@ -222,11 +222,8 @@ impl ConservativePlanCursor {
             seen_as(piece.source),
             table,
         ) {
-            self.in_summary
-                .as_mut()
-                .ok_or(GraphRefusal::Identity)?
-                .tables
-                .push(table.clone());
+            let summary = self.in_summary.as_mut().ok_or(GraphRefusal::Identity)?;
+            list_table(&mut summary.tables, table.clone());
         }
         self.replicate_item += 1;
         Ok(false)
@@ -615,23 +612,4 @@ impl ConservativePlanCursor {
             retire: std::mem::take(&mut self.output_retire),
         });
     }
-}
-
-/// Merge's dedup across one object's pieces: the k-th equal item of a piece
-/// is new unless an earlier piece of the same source already had a k-th one.
-fn first_sighting<T: Clone + PartialEq>(
-    in_piece: &mut Vec<T>,
-    seen: &mut Vec<(&'static str, T, usize)>,
-    source: &'static str,
-    item: &T,
-) -> bool {
-    let occurrence = in_piece.iter().filter(|known| *known == item).count();
-    in_piece.push(item.clone());
-    let new = !seen.iter().any(|(known_source, known, known_occurrence)| {
-        *known_source == source && known == item && *known_occurrence == occurrence
-    });
-    if new {
-        seen.push((source, item.clone(), occurrence));
-    }
-    new
 }

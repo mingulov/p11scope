@@ -310,6 +310,15 @@ pub(crate) fn table_linkage(score: &TableEvidenceScore) -> &'static str {
     }
 }
 
+/// The strongest evidence first, as [`table_linkage`] asks for it.
+pub(crate) fn linkage_rank(linkage: &str) -> usize {
+    const ORDER: [&str; 4] = ["interface", "live_return", "manifest", "exports"];
+    ORDER
+        .iter()
+        .position(|known| *known == linkage)
+        .unwrap_or(ORDER.len())
+}
+
 /// Indices of `tables` strongest-evidence first. Stable: equal evidence keeps
 /// discovery order, so scoring never reorders what it cannot distinguish.
 pub(crate) fn order_tables_by_evidence(

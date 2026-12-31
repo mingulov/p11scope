@@ -37,7 +37,7 @@ use crate::discovery::identity::{
 pub use crate::discovery::scan::Skipped;
 use crate::discovery::scan::{
     ObjectExports, ScannedEntry, ScannedInterface, ScannedTable, TableEvidenceScore,
-    export_agreement, order_tables_by_evidence, published_walk, standard_ordinal,
+    export_agreement, linkage_rank, order_tables_by_evidence, published_walk, standard_ordinal,
     table_evidence_score, table_has_only_opaque_interfaces, table_linkage, table_name_authorized,
     table_observation_authorized,
 };

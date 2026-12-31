@@ -233,6 +233,48 @@ pub(super) fn seen_as(source: &'static str) -> &'static str {
     if source == "prearm" { "scan" } else { source }
 }
 
+/// The dedup across one object's pieces: the k-th equal item of a piece
+/// is new unless an earlier piece of the same source already had a k-th one.
+pub(super) fn first_sighting<T: Clone + PartialEq>(
+    in_piece: &mut Vec<T>,
+    seen: &mut Vec<(&'static str, T, usize)>,
+    source: &'static str,
+    item: &T,
+) -> bool {
+    let occurrence = in_piece.iter().filter(|known| *known == item).count();
+    in_piece.push(item.clone());
+    let new = !seen.iter().any(|(known_source, known, known_occurrence)| {
+        *known_source == source && known == item && *known_occurrence == occurrence
+    });
+    if new {
+        seen.push((source, item.clone(), occurrence));
+    }
+    new
+}
+
+/// Lists one more table of a library. A table that lies at one place of the
+/// file is one table, whether its file or a program told about it: only what
+/// is known about its publication can differ, and the strongest stays.
+pub(super) fn list_table(tables: &mut Vec<TableSummary>, table: TableSummary) {
+    let same = |known: &&mut TableSummary| {
+        table.file_offset.is_some()
+            && known.linkage != table.linkage
+            && **known
+                == TableSummary {
+                    linkage: known.linkage,
+                    ..table.clone()
+                }
+    };
+    match tables.iter_mut().find(same) {
+        Some(known) => {
+            if linkage_rank(table.linkage) < linkage_rank(known.linkage) {
+                known.linkage = table.linkage;
+            }
+        }
+        None => tables.push(table),
+    }
+}
+
 /// Canonical `+`-join over scan/manifest/prearm piece sources. Order is
 /// fixed (scan, manifest, prearm) so every combination renders exactly one
 /// way on the module record. Piece sources are closed — `lower_scanned`

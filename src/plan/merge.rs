@@ -713,16 +713,8 @@ pub(super) fn merge(
             let seen_source = seen_as(module.source);
             let mut module_tables = Vec::new();
             for table in module.tables {
-                let occurrence = module_tables
-                    .iter()
-                    .filter(|known| *known == &table)
-                    .count();
-                module_tables.push(table.clone());
-                if !seen_tables.iter().any(|(source, known, known_occurrence)| {
-                    *source == seen_source && known == &table && *known_occurrence == occurrence
-                }) {
-                    seen_tables.push((seen_source, table.clone(), occurrence));
-                    summary.tables.push(table);
+                if first_sighting(&mut module_tables, &mut seen_tables, seen_source, &table) {
+                    list_table(&mut summary.tables, table);
                 }
             }
             // Never summed across sources: the scan and a manifest describing one
@@ -733,20 +725,12 @@ pub(super) fn merge(
             summary.interfaces = summary.interfaces.max(module.interfaces);
             let mut module_surfaces = Vec::new();
             for surface in module.surfaces {
-                let occurrence = module_surfaces
-                    .iter()
-                    .filter(|known| *known == &surface)
-                    .count();
-                module_surfaces.push(surface.clone());
-                if !seen_surfaces
-                    .iter()
-                    .any(|(source, known, known_occurrence)| {
-                        *source == seen_source
-                            && known == &surface
-                            && *known_occurrence == occurrence
-                    })
-                {
-                    seen_surfaces.push((seen_source, surface.clone(), occurrence));
+                if first_sighting(
+                    &mut module_surfaces,
+                    &mut seen_surfaces,
+                    seen_source,
+                    &surface,
+                ) {
                     group_surfaces.push(surface);
                 }
             }

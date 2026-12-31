@@ -128,3 +128,30 @@ fn an_export_is_hooked_beside_a_foreign_entry_at_its_offset() {
     assert_eq!(placed.len(), 2, "{placed:?}");
     assert!(placed.contains(&module.object.0), "{placed:?}");
 }
+
+/// A named library is read from its file at the start and in its program
+/// later. Its table is one table, with the best that is known about it.
+#[test]
+fn a_table_told_by_its_file_and_by_a_program_is_one_row() {
+    let row = |linkage, file_offset| TableSummary {
+        version: (3, 2),
+        entries: 104,
+        source: "scan",
+        file_offset,
+        linkage,
+        exports_agreeing: Some(67),
+    };
+    for order in [["heuristic", "interface"], ["interface", "heuristic"]] {
+        let mut tables = Vec::new();
+        for linkage in order {
+            list_table(&mut tables, row(linkage, Some(0x70c0)));
+        }
+        assert_eq!(tables, [row("interface", Some(0x70c0))], "{order:?}");
+        list_table(&mut tables, row("exports", Some(0x8000)));
+        assert_eq!(tables.len(), 2, "another place is another table");
+    }
+    // Without a place nobody can say that two rows are one table.
+    let mut tables = vec![row("heuristic", None)];
+    list_table(&mut tables, row("interface", None));
+    assert_eq!(tables.len(), 2);
+}

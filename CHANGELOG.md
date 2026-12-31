@@ -48,9 +48,12 @@ versioned separately and are opaque, exact dispatch keys.
   that ends before the process does is now noticed too. One that lives for
   less than about 0.1 seconds can still be missed.
 - One file seen under several names or numbers (containers, overlays,
-  bind mounts, hard links, renames) is now one module everywhere: every
-  join uses the file's single fixed identity instead of device and inode
-  numbers, so calls are no longer lost or split when the first name goes.
+  bind mounts, hard links, renames) is now one module: calls are no longer
+  lost or split when the first name goes. When the kernel can say only later
+  that two files in use are one, they stay two rows for the recording, a call
+  can show at both, and the report says so.
+- Calls into a copy of a library that a container changed no longer count for
+  the original when the overlay gives both one inode number.
 - `run` could end with exit status 1 when a thread of the program ended while
   p11scope stopped it to add hooks. Such a thread is now left out. When a stop
   fails for another reason, `--pause auto` wakes the program, goes on without

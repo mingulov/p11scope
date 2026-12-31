@@ -199,6 +199,13 @@ impl StatFileId {
     pub const fn bare_numbers(self) -> (u64, u64) {
         (self.dev.word(), self.ino)
     }
+
+    /// The birth for sibling modules of this crate (stamp building).
+    /// Outside the crate the birth is never read off an identity: a
+    /// [`super::reading::FileReading`] carries it where it is needed.
+    pub(crate) const fn born(self) -> Option<std::time::SystemTime> {
+        self.born
+    }
 }
 
 /// The `statx` mask asking for the basic stats and the birth.

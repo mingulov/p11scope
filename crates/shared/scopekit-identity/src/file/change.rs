@@ -148,7 +148,7 @@ impl Stamp {
     /// legs of a remembered check name the same file the same way.
     pub fn of_identity(identity: StatFileId, pin: Pin) -> Self {
         Self {
-            id: StatFileId::from_word(identity.dev.word(), pin.ino, identity.born),
+            id: StatFileId::from_word(identity.dev.word(), pin.ino, identity.born()),
             size: pin.size,
             ctime: pin.ctime,
         }

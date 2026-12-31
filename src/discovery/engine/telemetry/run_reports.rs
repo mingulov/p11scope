@@ -151,8 +151,7 @@ impl Engine {
     ) -> bool {
         pins.file_for(object).is_some_and(|file| {
             file.metadata().is_ok_and(|meta| {
-                scopekit_identity::file::keys::StatFileId::from_metadata(&meta)
-                    == witness.numbers()
+                scopekit_identity::file::keys::StatFileId::from_metadata(&meta) == witness.numbers()
             })
         }) && pins
             .pin_for(object)

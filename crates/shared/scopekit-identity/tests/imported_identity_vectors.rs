@@ -115,7 +115,12 @@ fn scopebase_wrong_file_range_is_key_mismatch() {
     };
     let mut notes = 0;
     let mut note = || notes += 1;
-    match range_proof_verdict(&held, false, &Ok(StatFileId::from_word(37, 10, None)), &mut note) {
+    match range_proof_verdict(
+        &held,
+        false,
+        &Ok(StatFileId::from_word(37, 10, None)),
+        &mut note,
+    ) {
         RangeProofVerdict::Stranger(other) => {
             assert_eq!((other.dev.word(), other.ino), (37, 10));
         }

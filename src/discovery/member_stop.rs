@@ -496,7 +496,9 @@ impl Engine {
                 providers: vec![
                     Stamp::joined(
                         u64::MAX,
-                        scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)), None)
+                        scopekit_identity::file::change::Pin::from_parts(u64::MAX, 0, (0, 0)),
+                        None,
+                    )
                     .into(),
                 ],
                 since_ns,

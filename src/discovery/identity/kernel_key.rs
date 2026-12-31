@@ -15,8 +15,8 @@ use super::below_overlay::BelowOverlay;
 use super::{Entry, PinnedObjectId, PinnedObjects};
 use p11scope_ebpf_common::MemberFileKey;
 use scopekit_identity::Stamp;
-use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::allowlist::{BTRFS_SUPER_MAGIC, InodeNumbers, inode_numbers};
+use scopekit_identity::file::keys::StatFileId;
 use std::fs::File;
 use std::sync::{Arc, OnceLock};
 
@@ -154,7 +154,12 @@ impl PinnedObjects {
                     // The birth of the held file: it cannot have changed
                     // since the pin, so the pin-time stamp compares
                     // like-for-like with the candidate's.
-                    let born = it.file.arc().metadata().ok().and_then(|meta| meta.created().ok());
+                    let born = it
+                        .file
+                        .arc()
+                        .metadata()
+                        .ok()
+                        .and_then(|meta| meta.created().ok());
                     Stamp::joined(it.fd_dev, it.pin, born) != meant.stamp
                 }
         })

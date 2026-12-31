@@ -39,7 +39,9 @@ fn witness_sentinel_values_reach_no_render_or_stderr() {
         walk_started_ns: u64::MAX - 202,
         stamp: scopekit_identity::Stamp::joined(
             u64::MAX - 303,
-            scopekit_identity::file::change::Pin::from_parts(u64::MAX - 404, 0, (0, 0)), None),
+            scopekit_identity::file::change::Pin::from_parts(u64::MAX - 404, 0, (0, 0)),
+            None,
+        ),
     };
     plant(&mut engine, object, sentinel);
     let dir = tempfile::tempdir().expect("sentinel dir");

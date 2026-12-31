@@ -285,12 +285,9 @@ mod tests {
 
     #[test]
     fn every_part_of_a_stamp_detects() {
-        let born = |secs| {
-            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
-        };
-        let stamp = |dev, ino, size, ctime| {
-            Stamp::joined(dev, Pin::from_parts(ino, size, ctime), born(50))
-        };
+        let born = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let stamp =
+            |dev, ino, size, ctime| Stamp::joined(dev, Pin::from_parts(ino, size, ctime), born(50));
         let seen = stamp(7, 9, 1024, (100, 5));
         for other in [
             stamp(8, 9, 1024, (100, 5)),
@@ -302,10 +299,7 @@ mod tests {
             assert_ne!(seen, other);
         }
         assert_eq!(seen, stamp(7, 9, 1024, (100, 5)));
-        assert_eq!(
-            seen.numbers(),
-            StatFileId::from_word(7, 9, born(50)),
-        );
+        assert_eq!(seen.numbers(), StatFileId::from_word(7, 9, born(50)),);
         // The birth is a part too: a successor under the same numbers,
         // size and change time is another stamp.
         assert_ne!(

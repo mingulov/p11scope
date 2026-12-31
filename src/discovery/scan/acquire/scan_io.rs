@@ -366,9 +366,11 @@ impl ScanIo for ProcScanIo {
                 .map_err(std::io::Error::other));
         }
         view.with_filesystem(budget, |filesystem, budget| {
-            Ok(filesystem.mapped_file_metadata(start, end, budget).map(|metadata| {
-                scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
-            }))
+            Ok(filesystem
+                .mapped_file_metadata(start, end, budget)
+                .map(|metadata| {
+                    scopekit_identity::file::keys::StatFileId::from_metadata(&metadata)
+                }))
         })
     }
 

@@ -238,7 +238,9 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
                     key: unrelated_key,
                     identity: scopekit_identity::file::keys::StatFileId::from_word(
                         unrelated_meta.dev(),
-                        unrelated_meta.ino(), None),
+                        unrelated_meta.ino(),
+                        None
+                    ),
                     key_is_identity: false,
                 },
                 unrelated_file,

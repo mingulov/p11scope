@@ -287,7 +287,9 @@ fn dup_fd_high(fd: std::os::unix::io::RawFd) -> std::os::unix::io::RawFd {
 fn generation(dev: u64, ino: u64, size: u64, seconds: i64, nanos: i64) -> FileGeneration {
     scopekit_identity::Stamp::joined(
         dev,
-        scopekit_identity::file::change::Pin::from_parts(ino, size, (seconds, nanos)), None)
+        scopekit_identity::file::change::Pin::from_parts(ino, size, (seconds, nanos)),
+        None,
+    )
 }
 
 mod churn;

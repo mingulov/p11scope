@@ -218,14 +218,24 @@ fn staged_keys_record_every_staging_under_the_cap() {
     let mut state = MemberStopState::default();
     // Every staging records, stop-queued or not.
     state.note_staged_key(StatFileId::from_word(0, 1, None).into(), key);
-    assert_eq!(state.staged_keys.get(&StatFileId::from_word(0, 1, None).into()), Some(&key));
+    assert_eq!(
+        state
+            .staged_keys
+            .get(&StatFileId::from_word(0, 1, None).into()),
+        Some(&key)
+    );
     let key2 = ObjectKey {
         device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 8,
     };
     state.note_staged_key(StatFileId::from_word(0, 1, None).into(), key2);
     assert_eq!(state.staged_keys.len(), 1);
-    assert_eq!(state.staged_keys.get(&StatFileId::from_word(0, 1, None).into()), Some(&key2));
+    assert_eq!(
+        state
+            .staged_keys
+            .get(&StatFileId::from_word(0, 1, None).into()),
+        Some(&key2)
+    );
     // Past the cap a key goes unrecorded and counted.
     for index in 2..=(MEMBER_STOP_STAGED_CAP as u64 + 1) {
         state.note_staged_key(StatFileId::from_word(0, index, None).into(), key);
@@ -233,9 +243,9 @@ fn staged_keys_record_every_staging_under_the_cap() {
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     assert_eq!(state.stats.stop_staged_overflow, 1);
     assert!(
-        !state
-            .staged_keys
-            .contains_key(&StatFileId::from_word(0, MEMBER_STOP_STAGED_CAP as u64 + 1, None).into()),
+        !state.staged_keys.contains_key(
+            &StatFileId::from_word(0, MEMBER_STOP_STAGED_CAP as u64 + 1, None).into()
+        ),
         "the excess identity goes unrecorded"
     );
 }
@@ -261,7 +271,9 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
     };
     state.note_staged_key(StatFileId::from_word(0, 0, None).into(), moved);
     assert_eq!(
-        state.staged_keys.get(&StatFileId::from_word(0, 0, None).into()),
+        state
+            .staged_keys
+            .get(&StatFileId::from_word(0, 0, None).into()),
         Some(&moved),
         "the forward map takes the new key"
     );
@@ -276,7 +288,9 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
 fn refused_file(number: u64) -> scopekit_identity::Stamp {
     scopekit_identity::Stamp::joined(
         0,
-        scopekit_identity::file::change::Pin::from_parts(number, 0, (0, 0)), None)
+        scopekit_identity::file::change::Pin::from_parts(number, 0, (0, 0)),
+        None,
+    )
 }
 
 /// A refused staging past the refused cap stays unretained and
@@ -683,11 +697,15 @@ fn a_new_file_under_a_refused_number_is_not_refused() {
     let mut state = MemberStopState::default();
     state.note_refused(refused_at(9, 100));
     assert!(
-        !state.refused.contains(&as_refused(&refused_at(9, 200).into())),
+        !state
+            .refused
+            .contains(&as_refused(&refused_at(9, 200).into())),
         "a new birth under a refused number is not refused"
     );
     assert!(
-        state.refused.contains(&as_refused(&refused_at(9, 100).into())),
+        state
+            .refused
+            .contains(&as_refused(&refused_at(9, 100).into())),
         "the refused birth stays refused"
     );
 }

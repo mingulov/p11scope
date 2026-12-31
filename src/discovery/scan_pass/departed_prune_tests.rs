@@ -18,7 +18,9 @@ fn key(pid: u32, start_time: u64, inode: u64) -> DecodeCursorKey {
             inode,
             stamp: scopekit_identity::Stamp::joined(
                 7,
-                scopekit_identity::file::change::pin_of(&file).unwrap(), None),
+                scopekit_identity::file::change::pin_of(&file).unwrap(),
+                None,
+            ),
         },
         exec: None,
     }

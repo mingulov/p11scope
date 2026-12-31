@@ -193,14 +193,10 @@ impl StatFileId {
         let born = (statx.stx_mask & libc::STATX_BTIME != 0
             && (statx.stx_btime.tv_sec != 0 || statx.stx_btime.tv_nsec != 0))
             .then(|| {
-                u64::try_from(statx.stx_btime.tv_sec)
-                    .ok()
-                    .and_then(|secs| {
-                        std::time::UNIX_EPOCH.checked_add(std::time::Duration::new(
-                            secs,
-                            statx.stx_btime.tv_nsec,
-                        ))
-                    })
+                u64::try_from(statx.stx_btime.tv_sec).ok().and_then(|secs| {
+                    std::time::UNIX_EPOCH
+                        .checked_add(std::time::Duration::new(secs, statx.stx_btime.tv_nsec))
+                })
             })
             .flatten();
         Self {
@@ -291,9 +287,7 @@ mod tests {
 
     #[test]
     fn the_birth_tells_a_successor_from_the_deleted_file() {
-        let born = |secs| {
-            Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
-        };
+        let born = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
         let old = StatFileId::from_word(37, 9, born(100));
         let successor = StatFileId::from_word(37, 9, born(200));
         assert_ne!(old, successor);

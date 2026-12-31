@@ -648,10 +648,9 @@ fn resume_after_file_replacement_drops_and_rerequests() {
         .iter_mut()
         .find(|module| module.scanned.view == view_map)
         .unwrap();
-    let mapped = module
-        .scanned
-        .mapped_identity
-        .get_or_insert(scopekit_identity::file::keys::StatFileId::from_word(0, 0, None));
+    let mapped = module.scanned.mapped_identity.get_or_insert(
+        scopekit_identity::file::keys::StatFileId::from_word(0, 0, None),
+    );
     mapped.ino = mapped.ino.wrapping_add(1);
     let arms = engine.arm_outcomes().len();
     serve_up_to(&mut engine, GRAPH_STRIDE);

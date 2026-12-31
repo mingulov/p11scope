@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov
-"""Ordinary unprivileged operator journey with explicit observer/helper paths.
+"""Ordinary unprivileged operator journey with explicit observer/script paths.
 
 Owns a same-uid target and checks inspect identity against /proc independently.
 Optional --dashboard compiles existing mapped-provider fixtures, then delegates
@@ -80,7 +80,7 @@ def identity(document, text, pid, expected, metadata):
     require("\x1b" not in text, "redirected inspect text contains terminal controls")
 
 
-def commands(binary, helper, root):
+def commands(binary, script, root):
     for command in ([], ["inspect"], ["inventory"]):
         text = success(run([binary, *command, "--help"])).decode()
         require("usage:" in text, "help omits usage")
@@ -111,19 +111,20 @@ def commands(binary, helper, root):
     finally:
         cleanup(target)
 
+    script_argv = [sys.executable, "-I", "-S", script]
     for flag in ("--help", "-h"):
-        text = success(run([helper, flag])).decode()
-        for phrase in ("executes provider code in its own helper process", "host ABI",
-                       "explicit observer --manifest", "does not prove application use or semantic attestation"):
-            require(phrase in text, f"helper help omits {phrase!r}")
-    code, stdout, stderr = run([helper, "--module"])
-    require(code == 2 and not stdout and b"--module requires a value" in stderr,
-            "missing module argument is not a clear usage error")
-    code, stdout, stderr = run([helper, "--module", str(root / "missing-provider.so")])
-    require(code == 1 and not stdout and stderr, "missing module file did not fail cleanly")
-    require(b"Manifest written" not in stderr, "missing module falsely reported publication")
+        text = success(run([*script_argv, flag])).decode()
+        for phrase in ("never loads or runs", "Write p11scope manifests", "-o"):
+            require(phrase in text, f"script help omits {phrase!r}")
+    code, stdout, stderr = run([*script_argv, str(root / "lib.so")])
+    require(code == 2 and not stdout and b"-o/--output" in stderr,
+            "missing output argument is not a clear usage error")
+    code, stdout, stderr = run([*script_argv, str(root / "missing-provider.so"),
+                                "-o", str(root / "manifest.json")])
+    require(code != 0 and not stdout and stderr, "missing library file did not fail cleanly")
+    require(not (root / "manifest.json").exists(), "missing library falsely wrote a manifest")
     return ["help-and-invalid-scope", "owned-no-provider-inspect-text-json-proc-identity",
-            "helper-help-and-missing-module"]
+            "script-help-and-missing-file"]
 
 
 def dashboards(binary, root):
@@ -215,7 +216,7 @@ class Controls(unittest.TestCase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary")
-    parser.add_argument("--helper")
+    parser.add_argument("--script")
     parser.add_argument("--dashboard", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
@@ -223,18 +224,18 @@ def main():
         result = unittest.TextTestRunner(verbosity=2).run(
             unittest.defaultTestLoader.loadTestsFromTestCase(Controls))
         return 0 if result.wasSuccessful() else 1
-    if not args.binary or not args.helper:
-        parser.error("explicit --binary and --helper paths are required")
-    binary, helper = (str(Path(path).resolve(strict=True)) for path in (args.binary, args.helper))
+    if not args.binary or not args.script:
+        parser.error("explicit --binary and --script paths are required")
+    binary, script = (str(Path(path).resolve(strict=True)) for path in (args.binary, args.script))
     base = Path(os.environ.get("TMPDIR", "/var/tmp/p11scope-ws-tmp"))
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ordinary-journey-", dir=base) as directory:
         root = Path(directory)
-        cells = commands(binary, helper, root)
+        cells = commands(binary, script, root)
         if args.dashboard:
             cells.extend(dashboards(binary, root))
         print(json.dumps({"mode": "unprivileged-owned-operator-journey; no live call qualification",
-                          "binary": binary, "helper": helper, "passed": cells}))
+                          "binary": binary, "script": script, "passed": cells}))
     return 0
 
 

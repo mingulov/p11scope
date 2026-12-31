@@ -182,15 +182,15 @@ The complete N3/U2b/U6 installed gate remains open until that matrix is exercise
 
 The installed driver accepts repeatable absolute `--manifest` inputs for a
 provider whose supported entry points were attested by the actual trusted
-`p11scope-discover --module PROVIDER -o MANIFEST` helper. In this mode also supply
-`--manifest-helper /absolute/preverified/p11scope-discover` and
-`--helper-source-revision` with that helper's exact 40-digit source commit.
-The controller must verify the helper/compiler source and arrival bytes and
+`p11scope-manifest PROVIDER -o MANIFEST` writer. In this mode also supply
+`--manifest-helper /absolute/preverified/p11scope-manifest.py` and
+`--helper-source-revision` with that writer's exact 40-digit source commit.
+The controller must verify the writer source and arrival bytes and
 actually generate the manifest against the same held provider before starting
-the live lane; supplying these arguments is not proof of helper execution.
-The harness holds and hashes the helper, manifests and provider, checks the
+the live lane; supplying these arguments is not proof of writer execution.
+The harness holds and hashes the writer, manifests and provider, checks the
 manifest schema/module/provider hash, rejects pathname replacement, and records
-this separate helper source pin and the `explicit_trusted_manifest` mode in each
+this separate writer source pin and the `explicit_trusted_manifest` mode in each
 receipt and the summary. It forwards manifests to both real `trace` and `run
 --trace` commands, before the run child `--` boundary. The runtime still checks
 the complete manifest authority/offset contract. No-manifest mode remains

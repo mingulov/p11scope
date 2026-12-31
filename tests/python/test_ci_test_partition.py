@@ -120,7 +120,7 @@ def benign_cases():
          "    assert_ne!(std::fs::read_link(\"/proc/1/exe\").unwrap(), self_exe);\n}\n"),
         ("deps-dir sibling lookup",
          f"fn t() {{\n    let deps = {SELF};\n"
-         "    let helper = deps.parent().unwrap().join(\"p11scope-discover\");\n}\n"),
+         "    let binary = deps.parent().unwrap().join(\"p11scope\");\n}\n"),
         ("bounded interpreter read",
          f"fn t() {{\n    let executable = std::fs::File::open({SELF}).unwrap();\n"
          "    let (interp, _) = read_bounded_interpreter(&executable, 4096).unwrap();\n"

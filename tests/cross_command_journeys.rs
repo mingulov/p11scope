@@ -30,9 +30,10 @@ fn offline_journey_failure_controls_reject_false_success() {
 }
 
 #[test]
-fn ordinary_help_inspect_helper_and_scan_dashboard_journey() {
+fn ordinary_help_inspect_script_and_scan_dashboard_journey() {
     let binary = env!("CARGO_BIN_EXE_p11scope");
-    let helper = std::path::Path::new(binary).with_file_name("p11scope-discover");
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/p11scope-manifest.py");
     let output = Command::new("python3")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args([
@@ -41,11 +42,11 @@ fn ordinary_help_inspect_helper_and_scan_dashboard_journey() {
             "--binary",
             binary,
         ])
-        .arg("--helper")
-        .arg(helper)
+        .arg("--script")
+        .arg(script)
         .arg("--dashboard")
         .output()
-        .expect("execute ordinary operator journey with workspace helper built");
+        .expect("execute ordinary operator journey with the manifest script");
     assert!(
         output.status.success(),
         "ordinary journey: stdout={} stderr={}",

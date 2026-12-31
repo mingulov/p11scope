@@ -499,10 +499,11 @@ def _own_dependency(value: object) -> bool:
 def _external_manifest(table: dict) -> dict:
     """A workspace manifest without what only describes our own packages.
 
-    Everything else stays: the dependencies with their versions, features and
-    targets, the patch and feature tables, the profiles.
+    That is their names and versions, and the lints they are held to. Everything
+    else stays: the dependencies with their versions, features and targets, the
+    patch and feature tables, the profiles.
     """
-    result = {key: value for key, value in table.items() if key != "package"}
+    result = {key: value for key, value in table.items() if key not in ("package", "lints")}
     for key in ("dependencies", "dev-dependencies", "build-dependencies"):
         if key in result:
             result[key] = {name: value for name, value in result[key].items()

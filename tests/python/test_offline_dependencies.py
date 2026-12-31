@@ -584,6 +584,7 @@ class OfflineDependenciesTests(unittest.TestCase):
             ("Cargo.toml", replaced(rb'^version = "[0-9.]+"$', b'version = "99.0.0"')),
             ("Cargo.toml", replaced(rb'^(scopekit-cgroup = \{.*)$',
                                     rb'\1\nscopekit-new = { path = "crates/shared/new" }')),
+            ("Cargo.toml", replaced(rb'^(\[lints\.clippy\])$', rb'\1\nnew_lint = "allow"')),
             ("Cargo.toml", lambda data: data + b"\n# a comment\n"),
             ("Cargo.lock", lambda data: data + b'\n[[package]]\nname = "scopekit-new"\n'
              b'version = "0.0.0"\n'),

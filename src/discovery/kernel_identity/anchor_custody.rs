@@ -42,10 +42,8 @@ impl KernelAnchorExclusions {
         !self.keys.is_empty()
             && (self.unavailable
                 || keys.iter().any(|key| self.keys.contains(key))
-                || scopekit_identity::file::reading::read_open_file(file).map_or(
-                    true,
-                    |reading| self.files.contains_key(&reading.identity()),
-                ))
+                || scopekit_identity::file::reading::read_open_file(file)
+                    .map_or(true, |reading| self.files.contains_key(&reading.identity())))
     }
 }
 

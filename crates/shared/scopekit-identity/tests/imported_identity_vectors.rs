@@ -22,9 +22,9 @@ use scopekit_identity::file::guard::{
 };
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::MapFilesDir;
-use scopekit_identity::file::reading::{read_open_file, read_path};
 use scopekit_identity::file::mapped::MappedFile;
 use scopekit_identity::file::probe::{has_mappable_bytes, read_self_maps_key_for_reader};
+use scopekit_identity::file::reading::{read_open_file, read_path};
 use scopekit_procfs::maps::{Device, ObjectKey};
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;

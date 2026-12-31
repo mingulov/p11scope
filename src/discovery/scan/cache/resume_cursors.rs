@@ -36,9 +36,7 @@ pub(in crate::discovery::scan) fn cursor_file_key_for(
     }
     let reading = scopekit_identity::file::reading::read_open_file(file).ok()?;
     Some(InspectedFileKey::of_reading(
-        &reading,
-        key.device,
-        key.inode,
+        &reading, key.device, key.inode,
     ))
 }
 

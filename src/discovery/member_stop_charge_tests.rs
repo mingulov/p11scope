@@ -36,13 +36,8 @@ pub(in crate::discovery::engine) fn injected_open(
 }
 
 /// A write-only regular file: its metadata reads, its bytes never do.
-fn write_only_file() -> Result<
-    (
-        std::fs::File,
-        scopekit_identity::file::reading::FileReading,
-    ),
-    String,
-> {
+fn write_only_file()
+-> Result<(std::fs::File, scopekit_identity::file::reading::FileReading), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let path = dir.path().join("write-only");
     let file = std::fs::OpenOptions::new()

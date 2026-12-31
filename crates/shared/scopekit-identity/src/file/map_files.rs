@@ -28,8 +28,8 @@
 
 use crate::file::keys::StatFileId;
 use crate::file::mapped::MappedFile;
-use crate::file::reading;
 use crate::file::opened::file_system_magic_at;
+use crate::file::reading;
 use std::os::fd::AsRawFd as _;
 
 /// How the pin-side `map_files` open-and-prove failed, before the caller
@@ -182,7 +182,11 @@ pub fn self_mapped_file(
     file: &std::fs::File,
     note_caps: &mut dyn FnMut(),
 ) -> Result<MappedFile, String> {
-    if reading::read_open_file(file).map_err(|e| e.to_string())?.size() == 0 {
+    if reading::read_open_file(file)
+        .map_err(|e| e.to_string())?
+        .size()
+        == 0
+    {
         return Err("an empty file cannot be mapped".into());
     }
     let page =

@@ -48,7 +48,10 @@ fn stat_from_stat_matches_the_metadata_shape() {
         from_stat,
         StatFileId::from_word(stat.st_dev, stat.st_ino, None)
     );
-    assert_eq!(from_stat == owned, read_path(&path).unwrap().birth().is_none());
+    assert_eq!(
+        from_stat == owned,
+        read_path(&path).unwrap().birth().is_none()
+    );
     std::fs::remove_file(&path).ok();
 }
 

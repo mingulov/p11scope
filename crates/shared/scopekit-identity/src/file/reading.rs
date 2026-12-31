@@ -145,10 +145,7 @@ impl FileReading {
 /// it; `EPERM`: a seccomp filter refusing it), as opposed to a
 /// failure about this file.
 fn statx_refused(error: &std::io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(libc::ENOSYS | libc::EPERM)
-    )
+    matches!(error.raw_os_error(), Some(libc::ENOSYS | libc::EPERM))
 }
 
 /// One `statx` of `name` below `dirfd`, asking for the basic stats

@@ -149,10 +149,8 @@ fn a_new_file_with_the_number_of_a_deleted_one_was_not_written() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("lib.so");
     std::fs::write(&path, "old").unwrap();
-    let reading = scopekit_identity::file::reading::read_open_file(
-        &File::open(&path).unwrap(),
-    )
-    .unwrap();
+    let reading =
+        scopekit_identity::file::reading::read_open_file(&File::open(&path).unwrap()).unwrap();
     let new = reading.identity();
     let born = reading
         .birth()

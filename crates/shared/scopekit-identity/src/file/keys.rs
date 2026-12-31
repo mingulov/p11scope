@@ -414,7 +414,10 @@ mod tests {
         let id = reading.identity();
         assert_eq!((id.dev.word(), id.ino), (meta.dev(), meta.ino()));
         assert_eq!(id.bare_numbers(), (meta.dev(), meta.ino()));
-        assert_eq!(id, StatFileId::from_word(meta.dev(), meta.ino(), reading.birth()));
+        assert_eq!(
+            id,
+            StatFileId::from_word(meta.dev(), meta.ino(), reading.birth())
+        );
         // Where std names a birth the owner names the same one; where
         // std stays silent (musl, or no birth time) the owner may still
         // know it from `statx` — but never the reverse.

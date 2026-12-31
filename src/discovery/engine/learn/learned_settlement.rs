@@ -62,9 +62,7 @@ impl Engine {
         let before = candidate.opened_as();
         // Read before the path is opened. If the pin has the same times, the
         // path still led to this file then.
-        if let Ok(reading) =
-            scopekit_identity::file::reading::read_open_file(&candidate.file)
-        {
+        if let Ok(reading) = scopekit_identity::file::reading::read_open_file(&candidate.file) {
             candidate.stamp = reading.stamp();
         }
         if candidate.kernel.is_none() {
@@ -197,9 +195,7 @@ impl Engine {
         candidate: &crate::fanotify::LearnedCandidate,
     ) -> bool {
         let gone = scopekit_identity::file::reading::read_open_file(&candidate.file)
-            .map(|reading| {
-                reading.links() == 0 || reading.identity() != candidate.stamp.numbers()
-            })
+            .map(|reading| reading.links() == 0 || reading.identity() != candidate.stamp.numbers())
             .unwrap_or(true);
         gone || Self::learned_held_dentry_unlinked(candidate)
     }

@@ -22,6 +22,7 @@ use scopekit_identity::file::guard::{
 };
 use scopekit_identity::file::keys::StatFileId;
 use scopekit_identity::file::map_files::MapFilesDir;
+use scopekit_identity::file::reading::{read_open_file, read_path};
 use scopekit_identity::file::mapped::MappedFile;
 use scopekit_identity::file::probe::{has_mappable_bytes, read_self_maps_key_for_reader};
 use scopekit_procfs::maps::{Device, ObjectKey};
@@ -203,14 +204,13 @@ fn scopebase_map_files_observation_holds_its_object() {
     let file = std::fs::File::open(&path).unwrap();
     let addr = map_one_page(&file) as u64;
     let (start, end, _, _, _, _) = own_maps_row(addr);
-    let live = StatFileId::from_metadata(&file.metadata().unwrap());
+    let live = read_open_file(&file).unwrap().identity();
     let pid = std::process::id();
     match MapFilesDir::open(pid).and_then(|map_files| map_files.identity(start, end)) {
         Ok(observed) => {
             assert_eq!(
-                (observed.dev.word(), observed.ino),
-                (live.dev.word(), live.ino),
-                "the observed identity is the live fstat identity"
+                observed, live,
+                "the observed identity is the live identity, birth included"
             );
         }
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -237,8 +237,8 @@ fn scopebase_hardlink_alias_shares_identity() {
     let b = std::fs::metadata(&alias).unwrap();
     assert!(a.nlink() >= 2, "fixture unexercised: no second link");
     assert_eq!(
-        StatFileId::from_metadata(&a),
-        StatFileId::from_metadata(&b),
+        read_path(&path).unwrap().identity(),
+        read_path(&alias).unwrap().identity(),
         "alias names share one identity"
     );
     std::fs::remove_file(&alias).ok();
@@ -255,7 +255,7 @@ fn scopebase_rename_keeps_the_mapped_object() {
     let before = std::fs::metadata(&path).unwrap().ino();
     let file = std::fs::File::open(&path).unwrap();
     let pin_before = pin_of(&file).expect("pin before the rename");
-    let id_before = StatFileId::from_metadata(&file.metadata().unwrap());
+    let id_before = read_open_file(&file).unwrap().identity();
     let addr = map_one_page(&file) as u64;
     let renamed = dir.join("rb-new.bin");
     std::fs::rename(&path, &renamed).unwrap();
@@ -271,7 +271,7 @@ fn scopebase_rename_keeps_the_mapped_object() {
         "the new name stats the same object"
     );
     assert_eq!(
-        StatFileId::from_metadata(&std::fs::metadata(&renamed).unwrap()),
+        read_path(&renamed).unwrap().identity(),
         id_before,
         "rename preserves the stat identity"
     );

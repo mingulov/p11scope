@@ -10,7 +10,8 @@ use scopekit_identity::dev::StatDev;
 use scopekit_identity::file::change;
 use scopekit_identity::file::change::{pin_from_metadata, pin_from_stat, pin_of, pin_of_fd};
 use scopekit_identity::file::keys::{KernelFileId, StatFileId};
-use scopekit_identity::file::map_files::{MapFilesDir, map_files_identity};
+use scopekit_identity::file::map_files::{MapFilesDir, map_files_identity, self_mapped_file};
+use scopekit_identity::file::reading::{read_open_file, read_path};
 use scopekit_procfs::maps::{Device, ObjectKey, parse_maps};
 use std::os::unix::fs::MetadataExt as _;
 
@@ -37,17 +38,17 @@ fn stat_from_stat_matches_the_metadata_shape() {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::fstat(file.as_raw_fd(), &mut stat) }, 0);
     let from_stat = StatFileId::from_stat(&stat);
-    let from_metadata = StatFileId::from_metadata(&file.metadata().unwrap());
-    // The `MapFilesDir::identity` construction reads the same two
-    // fields as the metadata constructor; the `stat` buffer carries
-    // no birth, so only the bare numbers meet.
-    assert_eq!(from_stat.bare_numbers(), from_metadata.bare_numbers());
+    let owned = read_path(&path).unwrap().identity();
+    // A `stat` buffer carries no birth, so it meets the owner reading
+    // on the bare numbers, and fully only where the owner knows none.
+    assert_eq!(from_stat.bare_numbers(), owned.bare_numbers());
     assert_eq!(from_stat.dev.word(), stat.st_dev);
     assert_eq!(from_stat.ino, stat.st_ino);
     assert_eq!(
         from_stat,
         StatFileId::from_word(stat.st_dev, stat.st_ino, None)
     );
+    assert_eq!(from_stat == owned, read_path(&path).unwrap().birth().is_none());
     std::fs::remove_file(&path).ok();
 }
 
@@ -316,11 +317,11 @@ fn corpus_change_pins_round_trip_and_rotations_detect() {
     assert!(rotations > 0, "the change corpus must hold rotations");
 }
 
-/// A `map_files` range read through a held directory meets the same
-/// entry read through its path, birth included: the hand-rolled
-/// `statx` layout reads the same file the same way on every target.
+/// Every way to read one mapped file's identity gives the same value:
+/// held file, path, `map_files` by path, `map_files` through a held
+/// directory, and a self-mapping. The type's guarantee, on both builds.
 #[test]
-fn map_files_dir_identity_meets_the_entry_identity() {
+fn every_way_to_read_a_mapped_file_agrees() {
     let maps = std::fs::read("/proc/self/maps").unwrap();
     let entries = parse_maps(&maps).unwrap();
     let live = entries.iter().find(|entry| {
@@ -360,7 +361,21 @@ fn map_files_dir_identity_meets_the_entry_identity() {
     }
     assert_eq!(
         through_dir,
-        StatFileId::from_metadata(&meta),
-        "the hand-rolled statx reads the file's own birth"
+        read_path(path.as_ref()).unwrap().identity(),
+        "the directory reader names the file's own birth"
     );
+    let opened = std::fs::File::open(&path).unwrap();
+    assert_eq!(
+        read_open_file(&opened).unwrap().identity(),
+        through_dir,
+        "the held file names the same identity as its mapping"
+    );
+    let mut noted = false;
+    match self_mapped_file(&opened, &mut || noted = true) {
+        Ok(mapped) => assert_eq!(
+            mapped.identity, through_dir,
+            "the self-mapping names the same file"
+        ),
+        Err(error) => eprintln!("self-mapping unavailable here ({error}); noted={noted}"),
+    }
 }

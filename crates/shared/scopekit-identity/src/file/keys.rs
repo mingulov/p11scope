@@ -133,24 +133,6 @@ pub struct StatFileId {
 }
 
 impl StatFileId {
-    /// Build from opened-file metadata: `(st_dev, st_ino)` and the birth
-    /// from the same reading.
-    ///
-    /// Ports `FileIdentity::of`
-    /// (`src/discovery/identity/file_proofs_keys.rs`) and
-    /// `FileIdentity::from_metadata` (`src/output.rs`) exactly: both
-    /// read `metadata.dev()` and `metadata.ino()`. The only difference
-    /// between the two copies is the field names (`dev`/`ino` vs
-    /// `device`/`inode`); this constructor is that shape with the word
-    /// wrapped in [`StatDev`].
-    pub fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-        Self {
-            dev: StatDev::from_word(metadata.dev()),
-            ino: metadata.ino(),
-            born: metadata.created().ok(),
-        }
-    }
-
     /// Build from a raw `stat` buffer: `(st_dev, st_ino)`.
     ///
     /// Ports the `MapFilesDir::identity` construction
@@ -417,19 +399,22 @@ mod tests {
     }
 
     #[test]
-    fn metadata_reads_the_birth_with_the_numbers() {
+    fn owner_reads_the_birth_with_the_numbers() {
         let path = std::env::temp_dir().join(format!("stat-id-born-{}", std::process::id()));
         std::fs::write(&path, b"bytes").unwrap();
         let meta = std::fs::metadata(&path).unwrap();
-        let id = StatFileId::from_metadata(&meta);
+        let reading = crate::file::reading::read_path(&path).unwrap();
+        let id = reading.identity();
         assert_eq!((id.dev.word(), id.ino), (meta.dev(), meta.ino()));
         assert_eq!(id.bare_numbers(), (meta.dev(), meta.ino()));
-        match meta.created().ok() {
-            Some(born) => assert_eq!(
-                id,
-                StatFileId::from_word(meta.dev(), meta.ino(), Some(born))
-            ),
-            None => assert_eq!(id, StatFileId::from_word(meta.dev(), meta.ino(), None)),
+        assert_eq!(id, StatFileId::from_word(meta.dev(), meta.ino(), reading.birth()));
+        // Where std names a birth the owner names the same one; where
+        // std stays silent (musl, or no birth time) the owner may still
+        // know it from `statx` — but never the reverse.
+        match (reading.birth(), meta.created().ok()) {
+            (Some(known), Some(named)) => assert_eq!(known, named),
+            (None, None) | (Some(_), None) => {}
+            (None, Some(_)) => panic!("the owner missed a birth std names"),
         }
         std::fs::remove_file(&path).unwrap();
     }

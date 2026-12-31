@@ -26,8 +26,9 @@
 //! the switch: they orchestrate views, mount caches and budgets, while
 //! this module owns every proof they run.
 
-use crate::file::keys::{StatFileId, Statx};
+use crate::file::keys::StatFileId;
 use crate::file::mapped::MappedFile;
+use crate::file::reading;
 use crate::file::opened::file_system_magic_at;
 use std::os::fd::AsRawFd as _;
 
@@ -77,33 +78,6 @@ pub fn map_files_identity(pid: u32, start: u64, end: u64) -> std::io::Result<Sta
     map_files_entry_identity(&format!("/proc/{pid}/map_files/{start:x}-{end:x}"))
 }
 
-/// One `statx` of `name` relative to `dirfd` (following links),
-/// asking for the basic stats and the birth.
-pub(crate) fn statx_at(
-    dirfd: std::os::unix::io::RawFd,
-    name: &std::ffi::CStr,
-) -> std::io::Result<Statx> {
-    use crate::file::keys::STATX_WANT_BIRTH;
-    let mut buf = std::mem::MaybeUninit::<Statx>::zeroed();
-    // SAFETY: a valid directory fd, a NUL-terminated relative name,
-    // and a zeroed kernel-layout `statx` buffer read only on success.
-    if unsafe {
-        libc::syscall(
-            libc::SYS_statx,
-            dirfd,
-            name.as_ptr() as *const libc::c_char,
-            0,
-            STATX_WANT_BIRTH,
-            buf.as_mut_ptr(),
-        )
-    } != 0
-    {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: zero-initialized and filled by the successful call.
-    Ok(unsafe { buf.assume_init() })
-}
-
 /// One process's `/proc/<pid>/map_files` directory, held open so each
 /// range is one `statx` relative to it instead of a full `/proc` path
 /// walk (DR-C1b-3). The same entry, followed the same way, as
@@ -135,17 +109,14 @@ impl MapFilesDir {
 
     /// The `vm_file` identity of `[start, end)`: [`map_files_identity`]
     /// relative to the held directory (the entry is followed, as `stat`
-    /// follows it). One `statx` call, so the birth travels with the
+    /// follows it). One owner reading, so the birth travels with the
     /// numbers like [`map_files_identity`] reads them.
     pub fn identity(&self, start: u64, end: u64) -> std::io::Result<StatFileId> {
         let mut name = [0u8; MAP_FILES_NAME_LEN];
         write_map_files_name(start, end, &mut name);
         let name = std::ffi::CStr::from_bytes_until_nul(&name)
             .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        Ok(StatFileId::from_statx(&statx_at(
-            self.dir.as_raw_fd(),
-            name,
-        )?))
+        Ok(reading::read_at(self.dir.as_raw_fd(), name)?.identity())
     }
 }
 
@@ -186,8 +157,7 @@ pub fn write_map_files_name(start: u64, end: u64, out: &mut [u8; MAP_FILES_NAME_
 /// Visibility lift (the in-tree copy is private): the switch's
 /// differential tests call it directly; the logic is unchanged.
 pub fn map_files_entry_identity(entry: &str) -> std::io::Result<StatFileId> {
-    let metadata = std::fs::metadata(entry)?;
-    Ok(StatFileId::from_metadata(&metadata))
+    Ok(reading::read_path(entry.as_ref())?.identity())
 }
 
 /// [`map_files_entry_identity`] plus the filesystem magic of the same
@@ -212,7 +182,7 @@ pub fn self_mapped_file(
     file: &std::fs::File,
     note_caps: &mut dyn FnMut(),
 ) -> Result<MappedFile, String> {
-    if file.metadata().map_err(|e| e.to_string())?.len() == 0 {
+    if reading::read_open_file(file).map_err(|e| e.to_string())?.size() == 0 {
         return Err("an empty file cannot be mapped".into());
     }
     let page =
@@ -297,22 +267,26 @@ impl Drop for OwnPage {
 mod tests {
     use super::*;
 
-    /// The hand-rolled `statx` layout reads a plain file exactly as
-    /// `Metadata` does: numbers and birth. No privileges needed, so
-    /// this pins the layout on every target and lane.
+    /// A name below a held directory reads exactly as the path does:
+    /// numbers and birth. No privileges needed, so this pins the
+    /// directory reader on every target and lane.
     #[test]
-    fn statx_at_meets_metadata_on_a_plain_file() {
-        use std::os::unix::ffi::OsStrExt as _;
+    fn read_at_meets_read_path_on_a_plain_file() {
         use std::os::unix::fs::MetadataExt as _;
-        let path = std::env::temp_dir().join(format!("statx-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("statx-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file.so");
         std::fs::write(&path, b"bytes").unwrap();
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-        let statx = statx_at(libc::AT_FDCWD, &name).unwrap();
+        let held = std::fs::File::open(&dir).unwrap();
+        let name = std::ffi::CString::new("file.so").unwrap();
+        let below = reading::read_at(held.as_raw_fd(), &name).unwrap();
+        let by_path = reading::read_path(&path).unwrap();
         let meta = std::fs::metadata(&path).unwrap();
-        let id = StatFileId::from_statx(&statx);
-        assert_eq!(id.bare_numbers(), (meta.dev(), meta.ino()));
-        assert_eq!(id, StatFileId::from_metadata(&meta));
+        assert_eq!(below.identity(), by_path.identity());
+        assert_eq!(below.identity().bare_numbers(), (meta.dev(), meta.ino()));
+        assert_eq!(below.size(), meta.len());
         std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

@@ -108,15 +108,6 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// The stamp of one `stat` or `fstat` result.
-    pub fn of(metadata: &std::fs::Metadata) -> Self {
-        Self {
-            id: StatFileId::from_metadata(metadata),
-            size: metadata.len(),
-            ctime: (metadata.ctime(), metadata.ctime_nsec()),
-        }
-    }
-
     /// The stamp of one raw `stat` result. Allocates nothing: a child may call
     /// it between `fork` and `exec`. A `stat` buffer carries no birth, so
     /// the identity's birth is unknown, named once in

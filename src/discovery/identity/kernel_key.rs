@@ -154,7 +154,7 @@ impl PinnedObjects {
                     // The birth of the held file: it cannot have changed
                     // since the pin, so the pin-time stamp compares
                     // like-for-like with the candidate's.
-                    let born = scopekit_identity::file::reading::read_open_file(&it.file.arc())
+                    let born = scopekit_identity::file::reading::read_open_file(it.file.arc())
                         .ok()
                         .and_then(|reading| reading.birth());
                     Stamp::joined(it.fd_dev, it.pin, born) != meant.stamp

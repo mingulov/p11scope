@@ -42,9 +42,9 @@ impl PlainFileFixture {
         .unwrap()
     }
 
-    fn identity(file: &std::fs::Metadata) -> StatFileId {
+    fn identity(file: &std::fs::Metadata) -> scopekit_identity::file::keys::StatFileId {
         use std::os::unix::fs::MetadataExt as _;
-        StatFileId::from_word(file.dev(), file.ino(), None)
+        scopekit_identity::file::keys::StatFileId::from_word(file.dev(), file.ino(), None)
     }
 
     fn behind(&self, start: u64) -> &File {
@@ -154,7 +154,7 @@ impl ScanIo for PlainFileFixture {
         start: u64,
         _: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<StatFileId>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         let file = self.behind(start);
         Ok(file.metadata().map(|file| Self::identity(&file)))
     }

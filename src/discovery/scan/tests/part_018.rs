@@ -875,7 +875,6 @@ fn preopen_consult_skips_when_root_differs() {
 /// inside the key's stamp.
 #[test]
 fn preopen_facts_for_a_new_birth_under_one_stamp_miss() {
-    use std::os::unix::fs::MetadataExt as _;
     use std::time::{Duration, UNIX_EPOCH};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("reused.so");

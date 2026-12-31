@@ -5,6 +5,7 @@
 use super::*;
 use crate::discovery::identity::kernel_key::KernelFile;
 use scopekit_identity::file::keys::StatFileId;
+use std::os::unix::fs::MetadataExt as _;
 /// Backstop coverage classifies every service total: attached
 /// holds prove coverage, every unattached end counts (each filed
 /// its first-use row), and every other end is neutral. The table

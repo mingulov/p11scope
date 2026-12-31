@@ -115,9 +115,9 @@ impl KernelSweepWitness {
         }
     }
 
-    /// Queries spent so far: the pass advances its witness rotation
-    /// by this count, so the next pass continues past the candidates
-    /// this pass already proved.
+    /// Queries spent so far. The rotation advances by [`Self::answered`];
+    /// this count stays for the cells that pin the spent queries.
+    #[cfg(test)]
     pub(crate) fn used(&self) -> u32 {
         self.used
     }

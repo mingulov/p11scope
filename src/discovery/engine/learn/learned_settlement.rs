@@ -654,19 +654,22 @@ impl Engine {
         // the burst loudly, and backoff resumes after the prompt
         // round. No pid is trusted here (a recycled pid is never
         // named): every unproven member rescans, every retained
-        // view refreshes.
+        // view is looked at again.
         if self.owned_run.child_pid().is_some()
             && matches!(self.inputs.scope(), Scope::Cgroup { .. })
         {
             let watched = self.owned_watch.end_backoff();
             let now_ns = crate::attach::monotonic_ns();
-            let pids: Vec<u32> = self
+            // Nothing happened to these programs: one that has its loader
+            // hooks keeps them. Taken off and set again while it runs, they
+            // would leave a time without them.
+            let pids: Vec<(u32, bool)> = self
                 .view_table
                 .views()
                 .iter()
-                .map(ProcessView::pid)
+                .map(|view| (view.pid(), self.loader_view_has_live_context(view.id())))
                 .collect();
-            for pid in &pids {
+            for (pid, is_hooked) in &pids {
                 // Stop-when-full: past a provably full queue no further
                 // prompt request can succeed, so each excess attempt
                 // would only pay the refusal path (a queued-entry scan
@@ -676,7 +679,11 @@ impl Engine {
                 if self.refresh_queue.len() >= MAX_PENDING_REFRESH {
                     break;
                 }
-                self.request_refresh(*pid, now_ns);
+                if *is_hooked {
+                    self.request_look(*pid, now_ns);
+                } else {
+                    self.request_refresh(*pid, now_ns);
+                }
             }
             if crate::run::capture_diagnostics_on() {
                 eprintln!(

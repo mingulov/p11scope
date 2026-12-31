@@ -46,6 +46,21 @@ did this. `inventory` with several looks says so in a line of its own.
 What to do: record with `run`, which hooks every program of the command, or name
 the library with `--module`.
 
+<a id="ki-74"></a>
+### KI-74: On a server that gives two files one number, `inventory` can take one library for another
+
+p11scope tells mapped files apart by the device and the inode number. Some SMB
+servers, and some NFS ones, give two different files the same inode number. When
+one program maps a watched library and another file with the same number from
+such a share, `inventory` takes the places of the other file for places of the
+library: it can keep the library as loaded in that program after it is gone, or
+end the history of its sessions and keys because its places seem to have
+changed. No line of the report says so. The calls are counted at the library
+file itself, so a call of the other file is never counted as one of the library.
+
+What to do: copy the library to a local disk, or mount an SMB share with
+`noserverino`.
+
 ## Known limitations in 0.8.3
 
 These limits are known in 0.8.3. The fixes in this release are listed

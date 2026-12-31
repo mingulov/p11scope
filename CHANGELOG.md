@@ -28,6 +28,13 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- `run` could say partial although every call was counted, more often on a slow
+  machine: a program that ended while p11scope still read it counted as a gap.
+  With its stops `run` holds each program at every library until the hooks are
+  set, so its end loses nothing. Programs that went on without their hooks still
+  make the report partial.
+- A library named with `--module` was listed with its function table twice, once
+  from its file and once from a program. It is one row now.
 - The released static program waited for ever, and could not be stopped with
   Ctrl-C, when a file it was to look at was a FIFO (a named pipe). It opened files
   that it only had to look at: the C library of that build drops the flag for it.

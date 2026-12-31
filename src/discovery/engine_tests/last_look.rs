@@ -321,3 +321,42 @@ fn an_early_use_is_not_forgotten_when_the_library_left_the_plan() {
         assert_eq!(found, wanted, "{note}");
     }
 }
+
+/// "Nothing is missing" is said about the staged file only. A changed copy that is
+/// alone under its number, and that the kernel names another file, is not that one.
+#[test]
+fn a_copy_under_the_number_of_a_staged_library_is_not_that_library() {
+    use crate::discovery::engine::publish::CommittedState;
+    use crate::discovery::identity::kernel_key::KernelFile;
+    use crate::discovery::identity::test_fixture::{self, files_named_by_their_own_numbers};
+    use crate::discovery::inventory_attach_set::tests as fx;
+    let dir = tempfile::tempdir().unwrap();
+    let lib = fx::provider(&dir, "lib.so", "provider-bytes");
+    let _names = files_named_by_their_own_numbers();
+    let pins = test_fixture::real_scan_pin(&lib, None, 1, "sha-a");
+    let pin = pins.pinned().next().unwrap();
+    let own = pins.kernel_file(pin.id).expect("the kernel named the file");
+    let other = {
+        let file = p11scope_ebpf_common::MemberFileKey { dev: 1, ino: 1 };
+        KernelFile::new(file, 0xef53)
+    };
+    let mut engine = Engine::empty();
+    let modules = vec![fx::module(&pins, &lib, &fx::offsets(2))];
+    let budget = crate::capacity::InventoryBudget::new(4096, 4096 * 8).unwrap();
+    let policy = crate::plan::AdmissionPolicy::Inventory(budget);
+    engine.publish.commit(CommittedState {
+        plan: fx::lower(&modules, &pins, policy),
+        pinned: pins.clone(),
+        modules,
+        corroboration: Vec::new(),
+        manifest_fallbacks: Vec::new(),
+    });
+    let id = engine.publish.plan.modules[0].id;
+    let modules_of = |kernel| {
+        let staged = BTreeSet::from([(pin.key, kernel)]);
+        engine.publish.modules_of_staged(&staged)
+    };
+    assert_eq!(modules_of(Some(own)), BTreeSet::from([id]));
+    assert_eq!(modules_of(None), BTreeSet::from([id]));
+    assert!(modules_of(Some(other)).is_empty());
+}

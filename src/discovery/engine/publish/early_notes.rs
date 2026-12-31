@@ -5,7 +5,7 @@
 //! whose it was, the file goes on under another one.
 
 use super::*;
-use crate::discovery::identity::kernel_key::KernelFile;
+use crate::discovery::identity::kernel_key::{KernelFile, are_apart};
 
 pub(in crate::discovery::engine) type NotedFile = (ObjectKey, Option<KernelFile>);
 type ModuleIds = BTreeSet<plan::ModuleId>;
@@ -102,12 +102,50 @@ impl PublishState {
         (used_early.modules(), never_hooked.modules())
     }
 
-    /// The modules of the files that the drain staged. A file that nobody can
-    /// name any more has none, and its row stays with "a program could use it".
-    pub(super) fn modules_of_staged(&self, files: &BTreeSet<NotedFile>) -> ModuleIds {
-        let modules = files.iter();
-        let modules = modules.flat_map(|(key, kernel)| self.modules_under(*key, *kernel, true));
-        modules.collect()
+    /// The modules of the files that the drain staged. The row of such a module says
+    /// that no call is missing, so a file that may be another one has none here, and
+    /// its row stays with "a program could use it".
+    pub(in crate::discovery::engine) fn modules_of_staged(
+        &self,
+        files: &BTreeSet<NotedFile>,
+    ) -> ModuleIds {
+        let files = files.iter();
+        let files = files.filter_map(|(key, kernel)| self.only_file(*key, *kernel));
+        self.modules_of(&files.collect())
+    }
+
+    /// The planned file that alone can be the noted one.
+    fn only_file(&self, key: ObjectKey, kernel: Option<KernelFile>) -> Option<PinnedObjectId> {
+        let pins = &self.pinned;
+        if let Some(file) = self.adopted_under(key) {
+            return Some(file).filter(|file| !are_apart(pins.kernel_file(*file), kernel));
+        }
+        // Several files go by the key: only the kernel tells which one it is.
+        let kernel = kernel?;
+        let is_told = |file: &PinnedObjectId| {
+            let own = pins.kernel_file(*file);
+            own.is_some_and(|own| own.is_same(&kernel) == Some(true))
+        };
+        let files = pins.files_under(key, Some(kernel)).into_iter();
+        let mut told = files.filter(|file| is_told(file) && self.is_planned(*file));
+        told.next().filter(|_| told.next().is_none())
+    }
+
+    fn is_planned(&self, file: PinnedObjectId) -> bool {
+        self.plan.modules.iter().any(|it| it.object == file)
+    }
+
+    fn adopted_under(&self, key: ObjectKey) -> Option<PinnedObjectId> {
+        let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
+        let pins = &self.pinned;
+        pins.resolve_exact_note_target(key, &planned)
+            .or_else(|| pins.resolve_split_note_target(key, &planned))
+    }
+
+    fn modules_of(&self, files: &BTreeSet<PinnedObjectId>) -> ModuleIds {
+        let modules = self.plan.modules.iter();
+        let modules = modules.filter(|it| files.contains(&it.object));
+        modules.map(|it| it.id).collect()
     }
 
     /// The modules of the file. A copy of it can still be missing here: only when
@@ -118,18 +156,10 @@ impl PublishState {
         kernel: Option<KernelFile>,
         all_are_here: bool,
     ) -> ModuleIds {
-        let planned: Vec<_> = self.plan.modules.iter().map(|it| it.object).collect();
-        let pins = &self.pinned;
-        let only = all_are_here.then(|| {
-            pins.resolve_exact_note_target(key, &planned)
-                .or_else(|| pins.resolve_split_note_target(key, &planned))
-        });
-        let files = match only.flatten() {
+        let only = all_are_here.then(|| self.adopted_under(key));
+        self.modules_of(&match only.flatten() {
             Some(file) => BTreeSet::from([file]),
-            None => pins.files_under(key, kernel),
-        };
-        let modules = self.plan.modules.iter();
-        let modules = modules.filter(|it| files.contains(&it.object));
-        modules.map(|it| it.id).collect()
+            None => self.pinned.files_under(key, kernel),
+        })
     }
 }

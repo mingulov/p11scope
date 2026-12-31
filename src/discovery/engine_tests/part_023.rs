@@ -417,6 +417,21 @@ fn lifecycle_manifest_helper_entrypoint() {
     std::fs::write(output, serde_json::to_vec(&manifest).unwrap()).unwrap();
 }
 
+// The selection-capable twin for plan tests: same fresh exec image, but the
+// walker also records the interface-list acquisition and the ten-call
+// `C_GetInterface` matrix. It is not a separate passing test.
+#[test]
+#[ignore = "private manifest helper; invoked by selection recovery tests"]
+fn lifecycle_selection_helper_entrypoint() {
+    let provider = std::env::var_os("P11SCOPE_TEST_DISCOVERY_PROVIDER")
+        .expect("the fixture supplies its owned provider");
+    let output = std::env::var_os("P11SCOPE_TEST_DISCOVERY_MANIFEST")
+        .expect("the fixture supplies its manifest output");
+    let manifest = crate::test_support::runtime_manifest::selection_manifest(Path::new(&provider))
+        .expect("the test's own walk acquires the fixture's tables");
+    std::fs::write(output, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
 /// CPU time (user + system, in clock ticks) one process has consumed, or
 /// `None` when its `/proc` stat cannot be read or parsed.
 fn manifest_helper_cpu_ticks(pid: u32) -> Option<u64> {

@@ -10,7 +10,7 @@ pub(super) fn acquire_manifest(provider: &Path) -> Manifest {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "discovery::engine::tests::lifecycle_manifest_helper_entrypoint",
+            "discovery::engine::tests::lifecycle_selection_helper_entrypoint",
             "--ignored",
             "--nocapture",
         ])

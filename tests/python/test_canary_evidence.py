@@ -25,7 +25,6 @@ import tempfile
 import threading
 import time
 import unittest
-from collections import Counter
 from unittest import mock
 
 

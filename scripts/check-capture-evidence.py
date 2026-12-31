@@ -5,7 +5,6 @@
 
 import copy
 import json
-import os
 import re
 import sys
 import tempfile
@@ -17,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 sys.dont_write_bytecode = True
 from _canary_emit import guarded_main
 import report_reasons
-import splitsources
 
 
 COUNTERS = (
